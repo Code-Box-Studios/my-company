@@ -166,7 +166,9 @@ who.addEventListener('click', (e) => { if (e.target.closest('[data-close]') && !
 function release({ toView = false } = {}) {
   pov = povState(pov, { type: toView ? 'view' : 'escape' }); floor?.setPov(null, { toView }); floor?.select(null);
   app.selected = null; back.hidden = true; renderWho(); renderViews(); if (tab === 'staff') roster.render();
-  const f = lastFocus; lastFocus = null; if (f?.isConnected) f.focus({ preventScroll: true }); else if (document.activeElement === document.body || document.activeElement === back) $('view-btns').querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+  // The focus goes back to where it was. If that place lies in a drawer that is closed now, it goes to the drawer's button.
+  const f = lastFocus; lastFocus = null; const shut = f?.isConnected ? f.closest('[inert]') : null;
+  if (shut) $(`open-${shut.id}`)?.focus({ preventScroll: true }); else if (f?.isConnected) f.focus({ preventScroll: true }); else if (document.activeElement === document.body || document.activeElement === back) $('view-btns').querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
 }
 
 function select(id) {
@@ -175,10 +177,11 @@ function select(id) {
   app.selected = id; renderWho(); if (tab === 'staff') roster.render();
   if (id === 'limits') { floor?.select(null); if (narrow()) drawer('right', true); return; }
   const stands = floor?.has(id);
+  // On a narrow window a drawer would cover the view just taken, and "Back to the office" with it: both drawers
+  // close first, so that the button is on the screen when it takes the focus. The panel opens from "Needs you".
+  if (narrow()) { if (stands) { drawer('left', false); drawer('right', false); } else drawer('right', true); }
   if (stands) { pov = povState(pov, { type: 'click', id }); floor.setPov(id); back.hidden = false; back.focus({ preventScroll: true }); } else { floor?.select(null); }
   renderViews();
-  // On a narrow window the panel would cover the view just taken: it opens from "Needs you" when JB wants it.
-  if (narrow()) drawer('right', !stands);
 }
 back.addEventListener('click', () => release());
 

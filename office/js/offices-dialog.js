@@ -4,7 +4,7 @@ import { post, del, q } from './api.js';
 import { officeRows } from './sidebar.js';
 
 export function createOffices({ dialog, opener, app }) {
-  const body = dialog.querySelector('.body'); let editing = null; let asking = null; const errs = new Map(); let drawn = null; let gaveUpAt = 0;
+  const body = dialog.querySelector('.body'); let editing = null; let asking = null; const errs = new Map(); let drawn = null; let sameKey = false;
   body.innerHTML = `<div data-rows></div>
     <form class="oform" data-add><h4 class="full" style="font-size:13px;margin-top:4px">Add an office</h4>
       <label for="of-kind">Kind</label><select id="of-kind" name="kind"><option value="company">A company</option><option value="repo">A repo office in a company</option></select>
@@ -78,9 +78,10 @@ export function createOffices({ dialog, opener, app }) {
       errs.delete(id); await changed(); render(); said.textContent = 'The office was removed.'; form.elements.name.focus();
     }
   });
-  // Esc in a rename, or in the question before a removal, gives that up and leaves the dialog open.
-  rowsEl.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (editing || asking)) { e.preventDefault(); e.stopPropagation(); gaveUpAt = performance.now(); giveUp(); } });
-  dialog.addEventListener('cancel', (e) => { if (editing || asking) { e.preventDefault(); giveUp(); } else if (performance.now() - gaveUpAt < 400) e.preventDefault(); });
+  // Esc in a rename, or in the question before a removal, gives that up and leaves the dialog open. Only the key
+  // press that gave it up is kept from closing the dialog: the next Esc, however soon, closes it.
+  rowsEl.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (editing || asking)) { e.preventDefault(); e.stopPropagation(); sameKey = true; setTimeout(() => { sameKey = false; }, 0); giveUp(); } });
+  dialog.addEventListener('cancel', (e) => { if (editing || asking) { e.preventDefault(); giveUp(); } else if (sameKey) e.preventDefault(); });
   dialog.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) dialog.close(); });
   dialog.addEventListener('close', () => { editing = null; asking = null; errs.clear(); said.textContent = ''; drawn = null; opener.focus(); });
   opener.addEventListener('click', () => { kind(); render(); dialog.showModal(); });
