@@ -8,7 +8,7 @@ import { campus, standOf, CEO } from './campus.js';
 import { lookOf, labelInk } from './looks.js';
 import { povPose } from './pov.js';
 import { displayName } from './ceo-screen.js';
-import { Batch, floorTextures, canvasTexture, palette, clockHours, lights, desk, chair, stool, plant, shelf, sofa, poolTable, arcade, arcadeGlow, coffee, highTable, counter, lampPost, floorLamp, tree, whiteboardFrame, wall, hoopCourt, pickleCourt, bench, fountain, flowerBed, yogaMat, canteenTable, servery, vending, snackKiosk, parasolTable } from './dressing.js';
+import { Batch, floorTextures, canvasTexture, screenTexture, palette, clockHours, lights, desk, chair, stool, plant, shelf, sofa, poolTable, arcade, arcadeGlow, coffee, highTable, counter, lampPost, floorLamp, tree, whiteboardFrame, wall, hoopCourt, pickleCourt, bench, fountain, flowerBed, yogaMat, canteenTable, servery, vending, snackKiosk, parasolTable } from './dressing.js';
 import { makeFigure, figureMaterial } from './bodies.js';
 import { breakPlan } from './breaks.js';
 
@@ -45,7 +45,7 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
     glass: new THREE.MeshStandardMaterial({ color: 0x9fd3ff, transparent: true, opacity: 0.22, roughness: 0.08, metalness: 0.1, depthWrite: false }),
     wood: new THREE.MeshStandardMaterial({ map: tex.wood, roughness: 0.75, vertexColors: true }), carpet: new THREE.MeshStandardMaterial({ map: tex.carpet, roughness: 1, vertexColors: true }),
     stone: new THREE.MeshStandardMaterial({ map: tex.stone, roughness: 0.95, vertexColors: true }), grass: new THREE.MeshStandardMaterial({ map: tex.grass, roughness: 1, vertexColors: true }),
-    screen: new THREE.MeshBasicMaterial({ toneMapped: false }), figure: figureMaterial(),
+    screen: new THREE.MeshBasicMaterial({ toneMapped: false, map: screenTexture() }), figure: figureMaterial(),
   };
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.78, 28), new THREE.MeshBasicMaterial({ color: 0x7aa2ff, toneMapped: false, transparent: true, opacity: 0.9 }));
   ring.rotation.x = -Math.PI / 2; ring.visible = false; scene.add(ring);
@@ -507,6 +507,8 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
     const place = (el, x, y, z) => { v3.set(x, y, z).project(camera); const on = v3.z > -1 && v3.z < 1 && Math.abs(v3.x) < 1.15 && Math.abs(v3.y) < 1.15; el.style.display = on ? '' : 'none'; if (on) { el.style.left = `${(v3.x * 0.5 + 0.5) * w}px`; el.style.top = `${(-v3.y * 0.5 + 0.5) * h}px`; } return on; };
     // Where the bots stand close together their names would lie on each other: the name of the one further back
     // moves up until it is free. Sizes are reckoned from the text, so that no frame has to ask the page for them.
+    // On a phone, seen from far, a name is a dot in the bot's colour: the names would cover the whole campus.
+    const dots = far && w < 600; labels.classList.toggle('dots', dots);
     const tags = []; const short = far || Boolean(pov);
     // From JB's chair his screen is the thing to read: a name that would lie on it is not shown.
     let glass = null;
@@ -514,7 +516,7 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
     for (const a of actors.values()) {
       if (pov?.id === a.id) { a.el.style.display = 'none'; continue; }
       if (!place(a.el, a.x, (a.spot?.y ?? 0) + a.look.height + 0.42, a.z)) continue;
-      const tag = { a, x: parseFloat(a.el.style.left), y: parseFloat(a.el.style.top), w: short ? a.tw1 : a.tw2, h: short ? 22 : a.th2 };
+      const tag = { a, x: parseFloat(a.el.style.left), y: parseFloat(a.el.style.top), w: dots ? 12 : short ? a.tw1 : a.tw2, h: dots ? 12 : short ? 22 : a.th2 };
       if (glass && tag.x + tag.w / 2 > glass.l && tag.x - tag.w / 2 < glass.r && tag.y > glass.t && tag.y - tag.h < glass.b) { a.el.style.display = 'none'; continue; }
       tags.push(tag);
     }

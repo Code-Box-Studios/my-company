@@ -71,6 +71,16 @@ export function canvasTexture(w, h, draw, { repeat = false } = {}) {
 }
 // The same picture every time: a small generator with a fixed start, never Math.random.
 const dice = (seed) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+// What a desk screen shows: an editor with lines of code. The screen's own colour (dark when off, the bot's colour
+// while it works) is multiplied in, so one texture serves every screen.
+export const screenTexture = () => canvasTexture(256, 160, (g, w, h) => {
+  const r = dice(29); g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h); g.fillStyle = '#aeb5c8'; g.fillRect(0, 0, w, 16); g.fillStyle = '#d5d9e4'; g.fillRect(0, 16, 34, h - 16);
+  for (let y = 28, depth = 0; y < h - 8; y += 12) {
+    const roll = r(); if (roll < 0.14) continue; depth = Math.max(0, Math.min(3, depth + (roll > 0.8 ? 1 : roll < 0.3 ? -1 : 0)));
+    g.fillStyle = '#8f98b3'; g.fillRect(10, y, 14, 5);
+    let x = 44 + depth * 14; for (let i = 0, n = 1 + Math.floor(r() * 4); i < n && x < w - 30; i++) { const len = 14 + r() * 46; g.fillStyle = ['#4a5270', '#6b7391', '#39405c'][i % 3]; g.fillRect(x, y, Math.min(len, w - 12 - x), 5); x += len + 7; }
+  }
+});
 
 export function floorTextures() {
   const wood = canvasTexture(256, 256, (g, w, h) => {
