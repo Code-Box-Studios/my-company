@@ -205,7 +205,8 @@ async function cli(argv) {
   let parts; let lock;
   if (demo) {
     const { demoParts } = await import('./demo.mjs');
-    parts = await demoParts();
+    // A made-up turn lasts 12 seconds here, so that a bot can be watched walking to its desk and working there.
+    parts = await demoParts({ turnMs: 12000 });
     lock = await acquireLock(parts.cfg.stateDir);
   } else {
     const cfg = loadConfig(flag('--config') ?? CONFIG_FILE);
