@@ -7,13 +7,13 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { REPO, readResult, have, SOCAT_DIR } from './lib.mjs';
 
-const FILES = { 1: 'p01-claude-resume', 2: 'p02-codex-resume', 3: 'p03-claude-midturn', 4: 'p04-worker-limits', 5: 'p05-taqa-limits', 6: 'p06-model-effort', 7: 'p07-clickup-read', 8: 'p08-status-guard', 9: 'p09-plan-brief', 10: 'p10-setup-paths', 11: 'p11-taqa-pictures', 12: 'p12-no-sandbox-no-run' };
-const STOP = new Set([1, 2, 4, 5, 8, 9, 10, 11, 12]); // a failing "Stop" row ends the build until JB decides
+const FILES = { 1: 'p01-claude-resume', 2: 'p02-codex-resume', 3: 'p03-claude-midturn', 4: 'p04-worker-limits', 5: 'p05-taqa-limits', 6: 'p06-model-effort', 7: 'p07-clickup-read', 8: 'p08-status-guard', 9: 'p09-plan-brief', 10: 'p10-setup-paths', 11: 'p11-taqa-pictures', 12: 'p12-no-sandbox-no-run', 13: 'p13-turn-process' };
+const STOP = new Set([1, 2, 4, 5, 8, 9, 10, 11, 12, 13]); // a failing "Stop" row ends the build until JB decides
 const WHAT = {
   1: 'worker: a resumed turn remembers the first', 2: 'TA/QA: a resumed turn remembers the first', 3: 'worker: a message sent into a running turn',
   4: 'worker: limits, fresh and resumed', 5: 'TA/QA: limits, fresh and resumed', 6: 'model and effort change on a resumed conversation',
   7: 'ClickUp: the list read with tags, to its last page, and one ticket', 8: 'ClickUp status: the guard decides before the call is sent',
-  9: 'worker: a plan brief loads nothing of JB\'s and ends with a plan', 10: 'Setup paths: no secret, no hook, no code of a branch with the Dispatcher\'s rights (Task 7)', 11: 'TA/QA: a picture of a local page, inside the view', 12: 'worker: no sandbox, no run (added 2026-12-28)',
+  9: 'worker: a plan brief loads nothing of JB\'s and ends with a plan', 10: 'Setup paths: no secret, no hook, no code of a branch with the Dispatcher\'s rights (Task 7)', 11: 'TA/QA: a picture of a local page, inside the view', 12: 'worker: no sandbox, no run (added 2026-12-28)', 13: 'the turn process with the real claude: fresh, a message into the turn, resumed (added 2026-12-28)',
 };
 const DOC = path.join(REPO, 'docs', 'superpowers', 'proofs', '2026-12-29-headless.md');
 const START = '<!-- results:start -->'; const END = '<!-- results:end -->';

@@ -11,6 +11,11 @@ const fromParentSession = (name) => name === 'CLAUDECODE' || name === 'CLAUDE_PI
 const dropped = (name) => name.startsWith('HERDR_') || name.startsWith('GIT_CONFIG_') || name.endsWith('_TOKEN')
   || name === 'GH_TOKEN' || name === 'GITHUB_TOKEN' || name === 'SSH_AUTH_SOCK' || fromParentSession(name);
 
+// The few variables a bot starts from. Everything else of the shell the Dispatcher was started in stays behind:
+// the session bus, the display, editors, and whatever key somebody exported that day.
+export const PLAIN = ['HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TERM'];
+export const plainEnv = (base) => Object.fromEntries(PLAIN.filter((k) => base?.[k] != null).map((k) => [k, base[k]]));
+
 export function botEnv(base, { stateDir, deadPrefixes = DEFAULT_DEAD_PREFIXES, attempt } = {}) {
   const env = {};
   for (const [name, value] of Object.entries(base ?? {})) if (!dropped(name) && value !== undefined) env[name] = value;

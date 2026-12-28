@@ -5,17 +5,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { botEnv } from './runner/env.mjs';
+import { botEnv, plainEnv } from './runner/env.mjs';
 import { repoGit, worktreeGit, trust } from './gitrun.mjs';
 import { insideWorktree, safeRead, globToRegex } from './handoff.mjs';
 
 export { trust };
 
 const fail = (why, extra = {}) => ({ ok: false, why, ...extra });
-// Project code that Setup runs (the install, the check) starts from these names only, never from the whole
-// environment of the Dispatcher: whatever else JB's shell holds is none of an install script's business.
-const PLAIN = ['HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TERM'];
-const plainEnv = (base) => Object.fromEntries(PLAIN.filter((k) => base[k] != null).map((k) => [k, base[k]]));
+// Project code that Setup runs (the install, the check) starts from plainEnv only (src/runner/env.mjs), never from
+// the whole environment of the Dispatcher: whatever else JB's shell holds is none of an install script's business.
 const tail = (out, n = 20) => String(out ?? '').trim().split('\n').slice(-n).join('\n');
 const lst = (p) => { try { return fs.lstatSync(p); } catch { return null; } };
 const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
