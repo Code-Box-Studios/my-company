@@ -8,7 +8,10 @@ import crypto from 'node:crypto';
 import { ticketDir, insideWorktree } from './handoff.mjs';
 import { raise } from './door.mjs';
 
-export const memoryDir = (repoPath) => path.join(os.homedir(), '.claude', 'projects', path.resolve(repoPath).replaceAll('/', '-'), 'memory');
+// Claude Code names a project's folder after its path, with every character that is not a letter, a digit or a
+// dash turned into a dash (seen on this PC: ".worktrees" under a repo gives "--worktrees").
+export const projectFolder = (dir) => path.resolve(dir).replace(/[^A-Za-z0-9-]/g, '-');
+export const memoryDir = (repoPath) => path.join(os.homedir(), '.claude', 'projects', projectFolder(repoPath), 'memory');
 
 export function preamble(repoPath) {
   const dir = memoryDir(repoPath);

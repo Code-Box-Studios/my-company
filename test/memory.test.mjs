@@ -19,6 +19,7 @@ async function world(chat = []) {
 const n = { kind: 'finding', title: 'Booking page uses the v2 table', body: 'Seen in X.' };
 
 test('the memory folder is the repo path with dashes', () => assert.equal(memoryDir('/home/jess/Documents/Github/oxygenrx-frontend'), path.join(os.homedir(), '.claude/projects/-home-jess-Documents-Github-oxygenrx-frontend/memory')));
+test('a dot in the path becomes a dash too, as Claude Code does it', () => assert.equal(memoryDir('/home/jess/Documents/Github/mediva/mediva-cms/.worktrees/development'), path.join(os.homedir(), '.claude/projects/-home-jess-Documents-Github-mediva-mediva-cms--worktrees-development/memory')));
 test('the preamble says where the index is and what a finding is', () => { const p = preamble('/r/x'); assert.ok(p.includes(path.join(memoryDir('/r/x'), 'MEMORY.md'))); assert.match(p, /finding.*something a bot saw, not a rule/); assert.match(p, /cannot write/); });
 test('a finding is filed with who, ticket and date, and indexed', async () => {
   const { m, dir } = await world(); const r = await m.fileFinding(n, meta); assert.equal(r.filed, true); assert.equal(r.file, 'company-booking-page-uses-the-v2-table.md');
