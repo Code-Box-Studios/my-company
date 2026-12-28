@@ -1,1 +1,1 @@
-{"name":"my-company","private":true,"type":"module","engines":{"node":">=24"},"scripts":{"test":"node --test \"test/*.test.mjs\"","start":"node src/main.mjs","proofs":"node proofs/run-all.mjs"}}
+{"name":"my-company","private":true,"type":"module","engines":{"node":">=24"},"scripts":{"test":"node --test --test-timeout=120000 \"test/*.test.mjs\"","start":"node src/main.mjs","proofs":"node proofs/run-all.mjs"}}

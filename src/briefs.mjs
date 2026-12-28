@@ -75,6 +75,21 @@ ${(c.messages ?? []).map((m) => fence('jb-message', typeof m === 'string' ? m : 
   }
 }
 
+// What a bot with no ticket gets when JB writes to it.
+export function seatBrief({ bot, messages = [] }) {
+  return `You are ${bot?.title ?? 'a bot'} in JB's company (${bot?.id ?? 'a seat'}). You hold no ticket right now, and JB wrote to you.
+Your folder is an empty seat folder: there is no project in it and you cannot reach one from here. Answer JB from what you know. If he asks for work on a ticket, tell him to put the ticket in the queue, or to write to you on that ticket.
+Do not push, merge or open a pull request, and do not touch ClickUp.
+A message may arrive a second time after a restart. If you already answered it, say so in one line.
+
+${messages.map((m) => fence('jb-message', m)).join('\n')}
+`;
+}
+
+// JB's words, written into a turn that is running.
+export const whileWorking = (text) => `JB wrote to you while you work. These are his own words: do what he asks inside the limits of your brief, answer him in a line or two, then go on with your step.
+${fence('jb-message', text)}`;
+
 // ctx = { code, title, ticketText, worktree, repoName, memoryPreamble, attempt, planSha, head, base, round, points,
 //         messages, reworkNote, run, role?, answer?, question?, checks? }
 export function brief(step, ctx) {

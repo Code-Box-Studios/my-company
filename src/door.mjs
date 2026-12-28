@@ -2,16 +2,16 @@
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 
-// item = { ticket, bot, kind, question, choices?, blocking }. Raising again for the same ticket and kind while the
-// first is unanswered keeps the one item (with the newest words) and gives its id back.
+// item = { ticket, bot, kind, key?, question, choices?, blocking }. Raising again for the same ticket, kind and key
+// while the first is unanswered keeps the one item (with the newest words) and gives its id back.
 export async function raise(store, item, now = Date.now()) {
   let id;
   await store.update((s) => {
     s.door ??= [];
-    const same = s.door.find((d) => !d.answer && d.ticket === (item.ticket ?? null) && d.kind === item.kind);
+    const same = s.door.find((d) => !d.answer && d.ticket === (item.ticket ?? null) && d.kind === item.kind && (d.key ?? null) === (item.key ?? null));
     if (same) { id = same.id; same.question = item.question; same.choices = item.choices ?? null; same.blocking = Boolean(item.blocking) || same.blocking; return; }
     id = `door-${crypto.randomUUID()}`;
-    s.door.push({ id, ticket: item.ticket ?? null, bot: item.bot ?? null, kind: item.kind, question: String(item.question ?? ''), choices: item.choices ?? null, blocking: Boolean(item.blocking), raisedAt: now, answer: null });
+    s.door.push({ id, ticket: item.ticket ?? null, bot: item.bot ?? null, kind: item.kind, ...(item.key ? { key: item.key } : {}), question: String(item.question ?? ''), choices: item.choices ?? null, blocking: Boolean(item.blocking), raisedAt: now, answer: null });
   });
   return id;
 }

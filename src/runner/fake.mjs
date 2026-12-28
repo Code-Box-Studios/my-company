@@ -1,12 +1,14 @@
 // A runner for tests and for the demo: turns that play a script and start no process.
 // The script is a list of entries used in order, or a function (opts, n) → entry. An entry is
-// { events?, effect?: (opts) => Promise<void>, ok?: boolean, hang?: boolean, error?, sessionId? }.
-// A turn with `hang` waits until it is stopped or until finish() lets it go on; its effect runs after that.
+// { events?, afterHang?, effect?: (opts) => Promise<void>, ok?: boolean, hang?: boolean, error?, sessionId?, throw? }.
+// A turn with `hang` waits until it is stopped or until finish() lets it go on; its `afterHang` events and its
+// effect come after that. An entry with `throw` is a CLI that could not be started.
 // A script that has run out gives turns that end ok and do nothing.
 export function fakeRunner(script = []) {
   const calls = []; const open = new Set(); const spawnHooks = []; let n = 0;
   function startTurn(opts) {
     const entry = (typeof script === 'function' ? script(opts, n) : script[n]) ?? {}; n += 1;
+    if (entry.throw) { calls.push({ ...opts, sent: [], hanging: false, ended: true, done: Promise.resolve() }); throw new Error(entry.throw); }
     const listeners = []; const sent = []; let stopped = false; let release;
     const hung = new Promise((r) => { release = r; });
     const call = { ...opts, sent, hanging: Boolean(entry.hang), ended: false };
@@ -18,6 +20,7 @@ export function fakeRunner(script = []) {
       emit({ kind: 'session', sessionId });
       for (const e of entry.events ?? []) { if (stopped) break; emit(e); }
       if (entry.hang && !stopped) await hung;
+      for (const e of entry.afterHang ?? []) { if (stopped) break; emit(e); }
       if (!stopped && entry.effect) await entry.effect(opts);
       const ok = !stopped && entry.ok !== false;
       const error = stopped ? 'stopped' : ok ? null : entry.error ?? 'the turn failed';

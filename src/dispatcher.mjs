@@ -9,11 +9,11 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import * as realGit from './git.mjs';
-import { worktreeGit } from './gitrun.mjs';
+import { worktreeGit, repoGit } from './gitrun.mjs';
 import { STEPS, nextMove, placeTicket } from './stages.mjs';
-import { brief } from './briefs.mjs';
+import { brief, seatBrief, whileWorking } from './briefs.mjs';
 import { readFacts, ticketDir, FILES, clear, sha } from './handoff.mjs';
-import { team, freeTeam, settings } from './staff.mjs';
+import { team, freeTeam, settings, bot as staffBot } from './staff.mjs';
 import { setStatus, owned } from './status.mjs';
 import { raise, find } from './door.mjs';
 import { collect } from './memory.mjs';
@@ -24,6 +24,7 @@ const OPEN = ['queued', 'setup', 'steps', 'finish']; // the stages of a ticket t
 const AFTER_CODE = new Set(['review-code', 'double-check', 'fix-instructions', 'answer-junior']); // steps that must leave the code alone
 const DROP = new Set(['Drop it', 'Leave this ticket to me']);
 const REPLACE = "Replace them with the company's copies";
+const TEAM_ROLES = ['senior', 'junior', 'taqa'];
 // What is changed in a worktree and not committed, as one hash: the names git lists as changed, new or deleted,
 // and what is in each. Two readings that are equal mean nobody touched the project in between.
 function treePrint(worktree) {
@@ -50,6 +51,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   const turns = new Map();   // bot id → { turn, ticket, attempt, step }
   const feeds = new Map();   // bot id → what it last said, thought and did, for the office
   const jobs = new Map();    // ticket id → the work under way for it; never two at once for one ticket
+  const seatJobs = new Map(); // bot id → a seat chat being started
+  const ends = new Set();    // what is still being written down for turns that have ended
   const again = () => { if (poke) poke(); };
   // One Setup at a time in one repository: git does not take two worktrees being made in it at once.
   const repoTurn = new Map();
@@ -66,9 +69,57 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   async function toDoor(t, kind, question, { choices = null, bot = null } = {}) {
     const id = await raise(store, { ticket: t.id, bot, kind, question: `${t.code}: ${question}`, choices, blocking: true }, now());
     // A ticket that is on hold stays behind the hold's own item: answering this one must not let it go.
-    await patch(t.id, (x) => { if (!x.waiting?.hold) x.waiting = { door: id }; x.pending = null; });
+    await patch(t.id, (x) => { if (!x.waiting?.hold) x.waiting = { ...(x.waiting?.jb ? { jb: true } : {}), door: id }; x.pending = null; });
     emit({ type: 'door', id, ticket: t.id });
     return 'wait';
+  }
+
+  // ---------- JB's messages ----------
+
+  const msgs = () => store.get().chat ?? [];
+  const roleOf = (m) => { const r = m.role ?? staffBot(m.to)?.role; return TEAM_ROLES.includes(r) ? r : 'senior'; };
+  // The ticket a bot's team holds now, if any.
+  const holderOf = (b) => (b?.team == null ? null : Object.values(store.get().tickets).find((t) => t.team === b.team) ?? null);
+
+  // Inside a state update. Messages a turn has taken are answered when the turn ended ok. One written into a
+  // running turn counts only when the bot did something after it went in; else it waits again.
+  function ack(st, attempt, unseen = []) {
+    for (const m of st.chat ?? []) {
+      if (m.attempt !== attempt || m.state !== 'sent') continue;
+      if (unseen.includes(m.id)) { m.state = 'waiting'; m.attempt = null; } else m.state = 'acked';
+      delete m.counted;
+    }
+  }
+  // Inside a state update. The messages of an attempt wait again. A turn that failed counts as a try, and the
+  // second try that fails makes the message `failed`; a turn that was cut off or never ran does not count.
+  function unsend(st, attempt, failedTurn) {
+    const failed = [];
+    for (const m of st.chat ?? []) {
+      if (m.attempt !== attempt || m.state !== 'sent') continue;
+      if (!failedTurn && m.counted) m.tries = Math.max(0, (m.tries ?? 1) - 1);
+      delete m.counted; m.attempt = null;
+      if (failedTurn && (m.tries ?? 0) >= 2) { m.state = 'failed'; failed.push({ ...m }); } else m.state = 'waiting';
+    }
+    return failed;
+  }
+  // A message is never dropped: one that could not be delivered is shown to JB with its words.
+  async function chatFailed(m) {
+    const id = await raise(store, { ticket: m.ticket ?? null, bot: m.to ?? null, kind: 'chat-failed', key: m.id, question: `A message to ${m.to ?? 'the bot'} could not be delivered after two tries: ${clip(m.text, 600)}`, choices: ['OK'], blocking: false }, now());
+    emit({ type: 'door', id, ticket: m.ticket ?? null });
+  }
+  // Inside a state update: these messages go into the turn of `attempt`, in its brief.
+  function take(st, ids, attempt, to) {
+    for (const m of st.chat ?? []) if (ids.includes(m.id)) Object.assign(m, { state: 'sent', attempt, tries: (m.tries ?? 0) + 1, counted: true, ...to });
+  }
+
+  // What waits for a ticket: messages about it, and messages to a bot of the team that holds it. One role at a
+  // time, the oldest message first.
+  function dueChat(t) {
+    if (!t.worktree) return null;
+    const mine = msgs().filter((m) => m.state === 'waiting' && (m.ticket === t.id || (m.ticket == null && m.to && staffBot(m.to)?.team === t.team))).sort((a, b) => a.at - b.at);
+    if (!mine.length) return null;
+    const role = roleOf(mine[0]);
+    return { role, messages: mine.filter((m) => roleOf(m) === role) };
   }
 
   // ---------- tickets in and out ----------
@@ -120,6 +171,19 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     return done ? { ok: true } : { ok: false, why: 'the ticket is not one the bots have built' };
   }
 
+  // JB wrote about a ticket no team holds. It waits for the next free team, before the queue, only to be talked about.
+  async function bringBack(id) {
+    let done = false;
+    await store.update((st) => {
+      const t = st.tickets[id];
+      if (!t || t.stage !== 'built' || t.team != null) return;
+      Object.assign(t, { stage: 'queued', returning: 'chat', why: null, returnedAt: now() });
+      done = true;
+    });
+    if (done) { emit({ type: 'ticket', id }); again(); }
+    return done ? { ok: true } : { ok: false, why: 'the ticket is not one the bots have built' };
+  }
+
   async function pause(on) { await store.update((st) => { st.paused = Boolean(on); }); emit({ type: 'paused', on: Boolean(on) }); if (!on) again(); }
 
   // Returning work first, then the queue, for as long as a team is free.
@@ -162,9 +226,37 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     return { run, state };
   }
 
+  // The worktree, its settings file and its dependencies. → { made } or { out } when the ticket cannot go on now.
+  async function prepare(t, repo) {
+    const gate = gated(t);
+    let made;
+    try {
+      made = await inRepo(repo.name, () => git.setupWorktree(repo, { code: t.code, title: t.title, replace: Boolean(t.replace) }, {
+        stateDir: cfg.stateDir, sandboxed: gate.run, tools: cfg.tools,
+        recorded: (wt) => store.get().worktrees?.[wt] ?? null,
+        record: (wt, key) => store.update((st) => { st.worktrees = { ...st.worktrees, [wt]: { depsKey: key, ticket: t.id, at: now() } }; }),
+      }));
+    } catch (e) { made = { ok: false, why: `Setup broke: ${e?.message ?? e}` }; }
+    if (onHold(t.id)) return { out: 'wait' };
+    if (!made.ok) {
+      if (gate.state.busy) return { out: await pend(t.id, 'setup', gate.state.busy) };
+      return { out: await toDoor(t, 'setup', `Setup failed: ${made.why}`, { choices: made.choices ?? ['Try again', 'Drop it'] }) };
+    }
+    await patch(t.id, (x) => { x.worktree = made.worktree; x.branch = made.branch; x.base = made.base; x.replace = false; });
+    return { made };
+  }
+
   async function runSetup(t) {
     const repo = repoOf(t);
     if (!repo) return toDoor(t, 'setup', `no repo named ${t.repo} is configured.`, { choices: ['Drop it'] });
+    if (t.returning === 'chat') {
+      // Back only to be talked about: its worktree is made ready again, and ClickUp is left alone.
+      const ready = await prepare(t, repo);
+      if (ready.out) return ready.out;
+      await patch(t.id, (x) => { x.stage = 'steps'; x.step = null; x.pending = null; });
+      emit({ type: 'ticket', id: t.id });
+      return 'again';
+    }
     // 1. The ticket as it is now. It may have been reassigned while it waited.
     const who = await clickup.me();
     if (!who.ok) return who.busy ? pend(t.id, 'setup', who.why) : toDoor(t, 'setup', `ClickUp could not be read (${who.why}). Nothing was set up.`, { choices: ['Try again', 'Drop it'] });
@@ -175,21 +267,9 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     if (onHold(t.id)) return 'wait';
 
     // 2. The worktree, its settings file and its dependencies.
-    const gate = gated(t);
-    let made;
-    try {
-      made = await inRepo(repo.name, () => git.setupWorktree(repo, { code: t.code, title: t.title, replace: Boolean(t.replace) }, {
-        stateDir: cfg.stateDir, sandboxed: gate.run, tools: cfg.tools,
-        recorded: (wt) => store.get().worktrees?.[wt] ?? null,
-        record: (wt, key) => store.update((st) => { st.worktrees = { ...st.worktrees, [wt]: { depsKey: key, ticket: t.id, at: now() } }; }),
-      }));
-    } catch (e) { made = { ok: false, why: `Setup broke: ${e?.message ?? e}` }; }
-    if (onHold(t.id)) return 'wait';
-    if (!made.ok) {
-      if (gate.state.busy) return pend(t.id, 'setup', gate.state.busy);
-      return toDoor(t, 'setup', `Setup failed: ${made.why}`, { choices: made.choices ?? ['Try again', 'Drop it'] });
-    }
-    await patch(t.id, (x) => { x.worktree = made.worktree; x.branch = made.branch; x.base = made.base; x.replace = false; });
+    const ready = await prepare(t, repo);
+    if (ready.out) return ready.out;
+    const made = ready.made;
 
     // 3. The status. setStatus reads the task again before it writes.
     const moved = await setStatus(t.id, 'in progress', clickup, cfg);
@@ -217,48 +297,59 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     };
   }
 
-  function wire(turn, t, b, role, attempt, step, gate) {
-    const feed = { bot: b.id, ticket: t.id, code: t.code, step, attempt, startedAt: now(), say: '', think: '', thinking: false, acts: [], refused: [], notes: [], model: null, spoke: false };
-    feeds.set(b.id, feed); turns.set(b.id, { turn, ticket: t.id, attempt, step });
+  // Listens to a turn: keeps the bot's feed for the office, and writes down its end.
+  function wire(turn, { b, attempt, step, gate, ticket = null, code = null, onSession, onEnd }) {
+    const feed = { bot: b.id, ticket, code, step, attempt, startedAt: now(), say: '', think: '', thinking: false, acts: [], refused: [], notes: [], model: null, spoke: false, events: 0 };
+    const cur = { turn, ticket, attempt, step, feed, injected: [] };
+    feeds.set(b.id, feed); turns.set(b.id, cur);
     let handled = Promise.resolve();
-    running.set(attempt, { stop: async () => { await turn.stop(); await handled; }, ticket: t.id, bot: b.id });
+    running.set(attempt, { stop: async () => { await turn.stop(); await handled; }, ticket, bot: b.id });
     turn.on((e) => {
-      if (e.kind === 'session') { feed.model = e.model ?? feed.model; if (e.sessionId) patch(t.id, (x) => { x.sessions = { ...x.sessions, [role]: { id: e.sessionId, live: true } }; }).catch(log); }
-      else if (e.kind === 'say') { feed.say = e.text; feed.thinking = false; feed.spoke = true; }
-      else if (e.kind === 'think') { feed.thinking = true; if (e.text) feed.think = e.text; feed.spoke = true; }
-      else if (e.kind === 'act') { feed.acts = [...feed.acts.slice(-19), { tool: e.tool, summary: e.summary, at: now() }]; feed.thinking = false; feed.spoke = true; }
+      if (e.kind === 'session') { feed.model = e.model ?? feed.model; if (e.sessionId) Promise.resolve(onSession(e.sessionId)).catch(log); }
+      else if (e.kind === 'say') { feed.say = e.text; feed.thinking = false; feed.spoke = true; feed.events += 1; }
+      else if (e.kind === 'think') { feed.thinking = true; if (e.text) feed.think = e.text; feed.spoke = true; feed.events += 1; }
+      else if (e.kind === 'act') { feed.acts = [...feed.acts.slice(-19), { tool: e.tool, summary: e.summary, at: now() }]; feed.thinking = false; feed.spoke = true; feed.events += 1; }
       else if (e.kind === 'refused') feed.refused = [...feed.refused.slice(-9), `${e.tool}: ${e.summary}`];
       else if (e.kind === 'note') { feed.notes = [...feed.notes.slice(-4), e.text]; if (e.model) feed.model = e.model; }
-      emit({ type: 'turn', bot: b.id, ticket: t.id, attempt, event: e });
+      emit({ type: 'turn', bot: b.id, ticket, attempt, event: e });
     });
-    handled = turn.done.then(async (res) => {
-      const release = await gate; release();
-      running.delete(attempt); if (turns.get(b.id)?.attempt === attempt) turns.delete(b.id);
-      feed.endedAt = now(); feed.ok = res.ok;
-      ended.set(attempt, { ...res, spoke: feed.spoke });
-      emit({ type: 'turn-ended', bot: b.id, ticket: t.id, attempt, ok: res.ok });
-      again();
-    }).catch(log);
+    handled = turn.done.then((res) => {
+      const writing = (async () => {
+        const release = await gate; release();
+        feed.endedAt = now(); feed.ok = res.ok;
+        // A message written into the turn that the bot did nothing after has not been seen.
+        const unseen = cur.injected.filter((x) => feed.events <= x.events).map((x) => x.id);
+        const written = onEnd({ ...res, spoke: feed.spoke, unseen });
+        running.delete(attempt); if (turns.get(b.id)?.attempt === attempt) turns.delete(b.id);
+        await written;
+        emit({ type: 'turn-ended', bot: b.id, ticket, attempt, ok: res.ok });
+        again();
+      })().catch(log);
+      ends.add(writing); writing.finally(() => ends.delete(writing));
+      return writing;
+    });
   }
 
-  async function startStep(t) {
-    const step = t.step; const def = STEPS[step]; const repo = repoOf(t);
+  // Starts the turn of the ticket's step, or, with `due`, a chat turn for the messages that wait.
+  async function startStep(t, due = null) {
+    const step = due ? 'chat' : t.step; const def = STEPS[step]; const repo = repoOf(t);
     if (!def || !repo) return toDoor(t, 'failed', `the ticket is at a step the company does not know (${step}).`, { choices: ['Drop it'] });
-    const role = def.bot ?? t.chat?.role ?? 'senior'; const b = team(t.team)[role]; const wt = t.worktree;
+    const role = due?.role ?? def.bot ?? 'senior'; const b = team(t.team)[role]; const wt = t.worktree;
     git.trust(wt, repo.path);
     const headAtStart = git.head(wt); const planShaAtStart = sha(path.join(ticketDir(wt, t.code), FILES.plan)); const treeAtStart = treePrint(wt);
     const sess = t.sessions?.[role]; const resume = Boolean(sess?.live && sess.id);
     const sessionId = resume ? sess.id : (b.engine === 'claude' ? crypto.randomUUID() : null);
     const s = settings(store.get(), cfg, b.id);
-    const messages = step === 'chat' ? (store.get().chat ?? []).filter((m) => m.ticket === t.id && m.to === b.id && m.state === 'waiting') : [];
-    let admitted; const gate = new Promise((r) => { admitted = r; });
+    const messages = due?.messages ?? []; const ids = messages.map((m) => m.id);
+    let admitted; const gate = new Promise((r) => { admitted = r; }); let attemptId = null;
 
-    const r = await admission.start({ kind: 'turn', ticket: t.id, bot: b.id, worktree: wt, messages: messages.map((m) => m.id), turn: { bot: b.id, step, headAtStart, planShaAtStart, treeAtStart } }, async (attempt) => {
+    const r = await admission.start({ kind: 'turn', ticket: t.id, bot: b.id, worktree: wt, messages: ids, turn: { bot: b.id, role, step, headAtStart, planShaAtStart, treeAtStart } }, async (attempt) => {
+      attemptId = attempt;
       clear(wt, t.code, `${step}.json`); // a result file is only ever this attempt's
       await store.update((st) => {
         const x = st.tickets[t.id];
         if (b.engine === 'claude' && !resume) x.sessions = { ...x.sessions, [role]: { id: sessionId, live: false } };
-        for (const m of st.chat ?? []) if (messages.some((y) => y.id === m.id)) { m.state = 'sent'; m.attempt = attempt; m.tries = (m.tries ?? 0) + 1; }
+        take(st, ids, attempt, { ticket: t.id, to: b.id });
       });
       const prompt = brief(step, {
         code: t.code, title: t.title, ticketText: t.text, worktree: wt, repoName: repo.name, memoryPreamble: memory?.preamble(repo) ?? '', attempt, planSha: planShaAtStart, head: headAtStart, base: t.base,
@@ -270,11 +361,24 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         minutes: cfg.limits.minutes, usd: cfg.limits.usd, logFile: path.join(cfg.stateDir, 'logs', t.code, `${attempt}.jsonl`),
         ...(step === 'double-check' ? { lock: cfg.heavyLock } : {}), step, ticket: t.id,
       });
-      wire(turn, t, b, role, attempt, step, gate);
+      wire(turn, {
+        b, attempt, step, gate, ticket: t.id, code: t.code,
+        onSession: (id) => patch(t.id, (x) => { x.sessions = { ...x.sessions, [role]: { id, live: true } }; }),
+        onEnd: (res) => { ended.set(attempt, res); },
+      });
       return turn;
     });
     if (!r.ok) {
       admitted(() => {});
+      if (due) {
+        // The chat could not start. Its messages wait again; when the CLI itself would not start, that was a try.
+        let failed = [];
+        if (attemptId) await store.update((st) => { failed = unsend(st, attemptId, !r.busy); });
+        for (const m of failed) await chatFailed(m);
+        if (r.busy) return pend(t.id, 'the chat', r.why);
+        record('chat-not-started', { ticket: t.id, bot: b.id, why: r.why });
+        return 'wait';
+      }
       if (r.busy) return pend(t.id, `the ${step} step`, r.why);
       // The CLI could not be started at all. That is a failed attempt of the step.
       const fails = (tk(t.id)?.failures ?? 0) + 1;
@@ -313,16 +417,17 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const a = t.turn.attempt; const step = t.turn.step; const def = STEPS[step]; const repo = repoOf(t); const wt = t.worktree;
     const rec = store.get().attempts[a]; const res = ended.get(a);
     const settle = async (fn) => { await store.update((st) => { delete st.attempts[a]; const x = st.tickets[t.id]; if (x) { if (x.turn?.attempt === a) x.turn = null; fn?.(x, st); } }); ended.delete(a); emit({ type: 'ticket', id: t.id }); };
-    const chat = (state) => (x, st) => { for (const m of st.chat ?? []) if (m.attempt === a && m.state === 'sent') m.state = state; };
+    const role = t.turn.role ?? def?.bot ?? 'senior';
+    const cutOff = (x, st) => { unsend(st, a, false); }; // not the bot's failure, so not a try of its messages
 
     if (!rec?.receipt) {
       if (!res) {
         if (running.has(a)) return 'wait'; // still at work
-        await settle(chat('waiting')); return 'again'; // nothing of it is left: it was cut off, and the step runs again
+        await settle(cutOff); return 'again'; // nothing of it is left: it was cut off, and the step runs again
       }
       // Stopped by the company itself (a hold, a take-over), or the heavy lock never came: not the bot's failure.
-      if (res.error === 'stopped') { await settle(chat('waiting')); return 'again'; }
-      if (res.error === 'busy') { await settle((x, st) => { chat('waiting')(x, st); x.pending = { what: `the ${step} step`, why: 'the heavy lock stayed busy' }; }); return 'wait'; }
+      if (res.error === 'stopped') { await settle(cutOff); return 'again'; }
+      if (res.error === 'busy') { await settle((x, st) => { cutOff(x, st); x.pending = { what: `the ${step} step`, why: 'the heavy lock stayed busy' }; }); return 'wait'; }
     }
     git.trust(wt, repo.path);
     let receipt = rec?.receipt;
@@ -331,6 +436,34 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       receipt = { ok: Boolean(res.ok), result: said, error: res.error ?? null, costUsd: res.costUsd ?? null, refused: (res.refused ?? []).length, spoke: res.spoke !== false };
       await store.update((st) => { if (st.attempts[a]) st.attempts[a].receipt = receipt; });
       record('turn-ended', { ticket: t.id, bot: t.turn.bot, step, attempt: a, ...receipt });
+    }
+    const unseen = res?.unseen ?? [];
+
+    if (step === 'chat') {
+      // A chat is talk: it is good when the turn ended ok. What it changed is looked at, never what it says it did.
+      const ok = receipt.ok && receipt.result !== 'failed';
+      let at = null;
+      if (ok) {
+        const touched = git.head(wt) !== t.turn.headAtStart || treePrint(wt) !== t.turn.treeAtStart || sha(path.join(ticketDir(wt, t.code), FILES.plan)) !== t.turn.planShaAtStart;
+        if (touched && !git.isClean(wt)) {
+          const made = git.commitAll(wt, path.join(ticketDir(wt, t.code), FILES.commitMsg));
+          const sure = made.ok ? made : commitStray(t, `changes made for ${t.code} in a chat with JB`);
+          if (sure.ok) record('commit', { ticket: t.id, step, sha: sure.sha });
+        }
+        clear(wt, t.code, 'commitMsg');
+        // Something changed, so the ticket is placed again by what is really there. Nothing changed: it stays where it was.
+        if (touched) at = placeTicket(factsOf(t), t, repo);
+        await fileNotes(t, repo, a, t.turn.bot);
+      }
+      let failed = [];
+      await settle((x, st) => {
+        x.costUsd = Number(((x.costUsd ?? 0) + (receipt.costUsd ?? 0)).toFixed(4));
+        if (!receipt.ok && !receipt.spoke && x.sessions?.[role]) x.sessions[role].live = false;
+        if (ok) ack(st, a, unseen); else failed = unsend(st, a, true);
+        if (at) Object.assign(x, at === 'finish' ? { stage: 'finish', step: null } : { stage: 'steps', step: at }, { failures: 0, asks: 0, returnTo: null, returning: null, answered: false, question: null });
+      });
+      for (const m of failed) await chatFailed(m);
+      return 'again';
     }
 
     const good = receipt.ok && receipt.result === 'done';
@@ -361,13 +494,13 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
 
     const proof = good && !move.retry && move.escalate?.kind !== 'failed'
       ? (step === 'review-plan' && facts.planVerdict ? { planReview: a } : step === 'review-code' && facts.review ? { review: a } : step === 'double-check' && facts.check ? { check: a } : null) : null;
-    const role = def?.bot ?? t.chat?.role ?? 'senior';
     const common = (x, st) => {
       x.costUsd = Number(((x.costUsd ?? 0) + (receipt.costUsd ?? 0)).toFixed(4));
       if (proof) x.attempts = { ...x.attempts, ...proof };
       // A turn that failed before the bot said anything left no conversation to pick up.
       if (!receipt.ok && !receipt.spoke && x.sessions?.[role]) x.sessions[role].live = false;
-      chat(good ? 'acked' : 'waiting')(x, st);
+      // A message JB wrote into this turn while it ran: taken when the turn ended ok, else it waits again.
+      if (receipt.ok) ack(st, a, unseen); else unsend(st, a, false);
     };
 
     if (move.escalate) {
@@ -379,11 +512,11 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       common(x, st);
       if (move.retry) { x.failures = (x.failures ?? 0) + 1; return; }
       x.failures = 0;
-      if (move.finish) { x.stage = 'finish'; x.step = null; x.answer = null; x.question = null; x.answered = false; x.chat = null; return; }
+      if (move.finish) { x.stage = 'finish'; x.step = null; x.answer = null; x.question = null; x.answered = false; return; }
       x.answered = step === 'answer-junior'; // the Junior goes back to its step and finds the answer file
       x.question = move.step === 'answer-junior' ? (facts.result?.question || facts.result?.summary || '') : null;
       if (move.step !== step) x.answer = null;
-      Object.assign(x, { step: move.step, rounds: move.rounds, asks: move.asks, returnTo: move.returnTo, chat: null });
+      Object.assign(x, { step: move.step, rounds: move.rounds, asks: move.asks, returnTo: move.returnTo });
     });
     return 'again';
   }
@@ -405,12 +538,15 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   async function answered(t, item) {
     const choice = item.answer.choice; const said = item.answer.text || choice || '';
     if (DROP.has(choice)) {
-      await patch(t.id, (x) => { Object.assign(x, { stage: 'dropped', team: null, step: null, waiting: null, pending: null, why: 'JB dropped it' }); });
+      await patch(t.id, (x, st) => {
+        Object.assign(x, { stage: 'dropped', team: null, step: null, waiting: null, pending: null, why: 'JB dropped it' });
+        for (const m of st.chat ?? []) if (m.ticket === t.id && m.state === 'waiting') m.state = 'failed'; // no bot will read them now
+      });
       emit({ type: 'ticket', id: t.id });
       return 'wait';
     }
     await patch(t.id, (x) => {
-      x.waiting = null; x.pending = null;
+      x.waiting = x.waiting?.jb ? { jb: true } : null; x.pending = null;
       if (item.kind === 'question') x.answer = { question: x.question ?? item.question, text: said };
       else if (item.kind === 'failed') { x.failures = 0; if (item.answer.text) x.answer = { question: item.question, text: item.answer.text }; }
       else if (item.kind === 'deadlock') {
@@ -432,6 +568,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const t = tk(id);
     if (!t || t.team == null || !['setup', 'steps', 'finish'].includes(t.stage)) return 'wait';
     if (t.turn) return finalize(t);
+    if (t.waiting?.jb) return 'wait'; // JB has it in his own terminal
     if (t.waiting?.door) {
       const item = find(store.get(), t.waiting.door);
       if (!item) { await patch(id, (x) => { x.waiting = x.waiting?.hold ? { hold: x.waiting.hold } : null; }); return 'again'; }
@@ -439,6 +576,15 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     }
     if (t.waiting) return 'wait'; // on hold, or JB has taken it over
     if (t.stage === 'setup') return runSetup(t);
+    // JB's messages come before the next step: the pipeline holds while he is answered.
+    const due = dueChat(t);
+    if (due) return startStep(t, due);
+    if (t.stage === 'steps' && !t.step) {
+      // It came back only to be talked about, and the talk changed nothing: it is built, as it was.
+      await patch(id, (x) => { Object.assign(x, { stage: 'built', team: null, step: null, pending: null, returning: null, why: null }); });
+      emit({ type: 'ticket', id });
+      return 'wait';
+    }
     if (t.stage === 'finish') return runFinish(t);
     return startStep(t);
   }
@@ -455,7 +601,107 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   async function tick() {
     if (!ready) return;
     await assignTeams();
-    await Promise.all(Object.values(store.get().tickets).filter((t) => t.team != null).map((t) => kick(t.id)));
+    // Bots with no ticket answer from their seat.
+    const seats = [...new Set(msgs().filter((m) => m.state === 'waiting' && m.ticket == null && m.to).map((m) => m.to))].filter((id) => !turns.has(id) && !holderOf(staffBot(id)));
+    await Promise.all([...Object.values(store.get().tickets).filter((t) => t.team != null).map((t) => kick(t.id)), ...seats.map((id) => seat(id))]);
+  }
+
+  // One ticket, now: a team for it when one is free, and its next piece of work.
+  async function nudge(ticketId) {
+    if (!ready) return;
+    await assignTeams();
+    if (tk(ticketId)?.team != null) await kick(ticketId);
+  }
+
+  // ---------- chat from a seat ----------
+
+  function seat(botId) {
+    if (seatJobs.has(botId)) return seatJobs.get(botId);
+    const job = runSeat(botId).catch((e) => { log(e); return { ok: false, why: String(e?.message ?? e) }; }).finally(() => { seatJobs.delete(botId); });
+    seatJobs.set(botId, job);
+    return job;
+  }
+
+  // A bot that holds no ticket answers JB from its own folder, on its own conversation.
+  async function runSeat(botId) {
+    const b = staffBot(botId);
+    if (!ready) return { ok: false, busy: true, why: 'the Dispatcher is still starting' };
+    if (!b || turns.has(botId) || holderOf(b)) return { ok: false, busy: true, why: `${botId} is not free at its seat` };
+    const messages = msgs().filter((m) => m.to === botId && m.ticket == null && m.state === 'waiting').sort((x, y) => x.at - y.at);
+    if (!messages.length) return { ok: false, why: 'no message waits' };
+    const dir = path.join(cfg.stateDir, 'seats', botId); const none = path.join(cfg.stateDir, 'seats', '.no-memory');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.mkdirSync(none, { recursive: true, mode: 0o700 });
+    if (!fs.existsSync(path.join(dir, '.git'))) repoGit(dir, ['init', '-q']); // Codex only runs inside a repository
+    const sess = store.get().seats?.[botId]; const resume = Boolean(sess?.live && sess.id);
+    const sessionId = resume ? sess.id : (b.engine === 'claude' ? crypto.randomUUID() : null);
+    const s = settings(store.get(), cfg, botId); const ids = messages.map((m) => m.id);
+    let admitted; const gate = new Promise((r) => { admitted = r; }); let attemptId = null;
+
+    const r = await admission.start({ kind: 'chat', bot: botId, worktree: dir, messages: ids }, async (attempt) => {
+      attemptId = attempt;
+      await store.update((st) => {
+        if (b.engine === 'claude' && !resume) st.seats = { ...st.seats, [botId]: { id: sessionId, live: false } };
+        take(st, ids, attempt, {});
+      });
+      const turn = runner.startTurn({
+        bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', cwd: dir, attempt, sessionId, resume, model: s.model, effort: s.effort,
+        ctx: { worktree: dir, memoryDir: none, skillsDir: cfg.skillsDir, repoGit: path.join(dir, '.git'), tools: cfg.tools, home: os.homedir(), engineHome: path.join(cfg.stateDir, 'codex-home') },
+        prompt: seatBrief({ bot: b, messages: messages.map((m) => m.text) }),
+        minutes: cfg.limits.minutes, usd: cfg.limits.usd, logFile: path.join(cfg.stateDir, 'logs', 'seats', botId, `${attempt}.jsonl`), step: 'chat', ticket: null,
+      });
+      wire(turn, {
+        b, attempt, step: 'chat', gate,
+        onSession: (id) => store.update((st) => { st.seats = { ...st.seats, [botId]: { id, live: true } }; }),
+        onEnd: async (res) => {
+          let failed = [];
+          const cut = res.error === 'stopped' || res.error === 'busy';
+          await store.update((st) => {
+            delete st.attempts[attempt];
+            if (res.ok) ack(st, attempt, res.unseen); else failed = unsend(st, attempt, !cut);
+            if (!res.ok && !res.spoke && st.seats?.[botId]) st.seats[botId].live = false;
+          });
+          for (const m of failed) await chatFailed(m);
+          record('chat-ended', { bot: botId, attempt, ok: res.ok, error: res.error ?? null, costUsd: res.costUsd ?? null });
+        },
+      });
+      return turn;
+    });
+    if (!r.ok) {
+      admitted(() => {});
+      let failed = [];
+      if (attemptId) await store.update((st) => { failed = unsend(st, attemptId, !r.busy); });
+      for (const m of failed) await chatFailed(m);
+      return { ok: false, busy: Boolean(r.busy), why: r.why };
+    }
+    admitted(r.release);
+    record('chat', { bot: botId, attempt: r.attempt, resume });
+    return { ok: true, attempt: r.attempt };
+  }
+
+  // JB's words into a turn that is running. Only Claude takes them (proof P3). → whether they went in.
+  async function inject(botId, id) {
+    const cur = turns.get(botId); const m = msgs().find((x) => x.id === id);
+    if (!cur || !m || m.state !== 'waiting') return false;
+    if (staffBot(botId)?.engine !== 'claude') return false; // a Codex turn takes nothing while it runs (proof P3 is Claude's)
+    if (!cur.turn.send(whileWorking(m.text))) return false;
+    cur.injected.push({ id, events: cur.feed.events });
+    await store.update((st) => {
+      const a = st.attempts[cur.attempt]; const x = (st.chat ?? []).find((y) => y.id === id);
+      if (!a || !x) return; // the turn has ended meanwhile: the message waits and is delivered again
+      Object.assign(x, { state: 'sent', attempt: cur.attempt, ...(cur.ticket ? { ticket: cur.ticket } : {}) });
+      a.messages = [...(a.messages ?? []), id];
+    });
+    return msgs().find((x) => x.id === id)?.state === 'sent';
+  }
+
+  // Stops what a bot is doing now. What it was doing starts again afterwards, after JB's messages.
+  async function stopBot(botId) {
+    const cur = turns.get(botId);
+    if (!cur) return { ok: false, why: `${botId} has no turn running` };
+    await stopOne(cur.attempt);
+    record('interrupt', { bot: botId, ticket: cur.ticket, attempt: cur.attempt });
+    if (cur.ticket) { await jobs.get(cur.ticket); await kick(cur.ticket); } else await seat(botId);
+    return { ok: true };
   }
 
   // ---------- hold, replace, recover ----------
@@ -480,6 +726,32 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     return { ok: true, door: id, stopped: attempts.length };
   }
 
+  // JB takes the ticket into his own terminal: whatever runs for it is stopped, and nothing starts until he gives
+  // it back. The team stays held.
+  async function takeOver(ticketId) {
+    const t = tk(ticketId);
+    if (!t?.code || t.team == null || !t.worktree) return { ok: false, why: 'no team is working on that ticket' };
+    if (t.waiting?.hold) return { ok: false, why: 'the ticket is on hold: answer that at the door first' };
+    const attempts = await admission.holdTicket(ticketId, 'JB has taken it over');
+    for (const a of attempts) await stopOne(a);
+    await patch(ticketId, (x) => { x.waiting = { ...(x.waiting?.door ? { door: x.waiting.door } : {}), jb: true }; x.pending = null; });
+    record('take-over', { ticket: ticketId, stopped: attempts.length });
+    emit({ type: 'ticket', id: ticketId });
+    await jobs.get(ticketId); await kick(ticketId); // what the stopped turn left is taken in now
+    return { ok: true };
+  }
+
+  async function giveBack(ticketId) {
+    if (!tk(ticketId)?.waiting?.jb) return { ok: false, why: 'JB has not taken that ticket over' };
+    await jobs.get(ticketId);
+    const placed = await replace(ticketId); // while it is still held, so nothing starts on what is being looked at
+    if (!placed.ok) return placed;
+    await patch(ticketId, (x) => { x.waiting = x.waiting?.door ? { door: x.waiting.door } : null; });
+    record('give-back', { ticket: ticketId, step: placed.step });
+    emit({ type: 'ticket', id: ticketId }); again();
+    return placed;
+  }
+
   // Puts a ticket where its facts say it stands: after a chat, after JB gave it back.
   async function replace(ticketId) {
     const t = tk(ticketId); const repo = repoOf(t);
@@ -491,7 +763,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       clear(t.worktree, t.code, 'commitMsg');
     }
     const at = placeTicket(factsOf(t), t, repo);
-    await patch(ticketId, (x) => { Object.assign(x, at === 'finish' ? { stage: 'finish', step: null } : { stage: 'steps', step: at }, { failures: 0, asks: 0, returnTo: null, chat: null, returning: null }); });
+    await patch(ticketId, (x) => { Object.assign(x, at === 'finish' ? { stage: 'finish', step: null } : { stage: 'steps', step: at }, { failures: 0, asks: 0, returnTo: null, returning: null }); });
     emit({ type: 'ticket', id: ticketId }); again();
     return { ok: true, step: at };
   }
@@ -502,7 +774,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     for (const [id, a] of Object.entries(store.get().attempts ?? {})) {
       await stopAttempt(id);
       await store.update((st) => {
-        for (const m of st.chat ?? []) if (m.attempt === id && m.state === 'sent') m.state = 'waiting';
+        // A turn that had ended ok took its messages. Any other was cut off: they wait again, and it was no try.
+        if (a.receipt?.ok) ack(st, id); else unsend(st, id, false);
         const t = a.ticket ? st.tickets[a.ticket] : null;
         if (a.receipt && a.kind === 'turn' && t?.turn?.attempt === id) return; // it had ended: finalizing runs again on the first tick
         delete st.attempts[id];
@@ -517,10 +790,14 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
 
   return {
     tick, recover, ready: () => ready, queue, unqueue, pause, hold, rework, replace,
+    // for chat (src/chat.mjs)
+    nudge, seat, inject, stopBot, bringBack, takeOver, giveBack,
+    working: (botId) => { const cur = turns.get(botId); return cur ? { ticket: cur.ticket, attempt: cur.attempt, step: cur.step } : null; },
+    codexHome: path.join(cfg.stateDir, 'codex-home'),
     on: (fn) => { listeners.push(fn); },
     turnOf: (botId) => turns.get(botId)?.turn ?? null,
     feedOf: (botId) => feeds.get(botId) ?? null,
-    busy: () => jobs.size > 0,
-    idle: () => Promise.all([...jobs.values()]),
+    busy: () => jobs.size > 0 || seatJobs.size > 0 || ends.size > 0,
+    idle: async () => { while (jobs.size || seatJobs.size || ends.size) await Promise.all([...jobs.values(), ...seatJobs.values(), ...ends]); },
   };
 }
