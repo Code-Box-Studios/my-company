@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-Version: v5, after Codex's fourth review (`.superpowers/bot-company-phase-1/codex-plan-review.md`). Task 1 comes first and its step 1 is a hard stop: on 2026-12-29 `socat` was missing, the company had no Codex login of its own, and the proof gate had not been run. Task 7 ends with a second gate, proof P10.
+Version: v6. v5 was approved by Codex on its fifth review. v6 adds one thing JB asked for on 2026-12-28, while the build was under way: the point of view of a bot (Task 17, marked "added in v6"). Nothing else changed. Before that, v5 came after Codex's fourth review (`.superpowers/bot-company-phase-1/codex-plan-review.md`). Task 1 comes first and its step 1 is a hard stop: on 2026-12-29 `socat` was missing, the company had no Codex login of its own, and the proof gate had not been run. Task 7 ends with a second gate, proof P10.
 
 **Goal:** A local Dispatcher that takes a ticket JB queues in the office and runs it with headless Claude and Codex bots from Setup to "built" (planned, coded, reviewed, double checked, ClickUp on `dev review`), with the office showing every bot live and letting JB chat with them.
 
@@ -1053,12 +1053,13 @@ test('a write that arrives before recovery has finished is told to wait', async 
 
 **Files:**
 - Create: `office/index.html`, `office/office.css`
-- Create: `office/js/main.js`, `api.js`, `md.js`, `placement.js`, `floor.js`, `tickets.js`, `ticket-detail.js`, `bot-panel.js`, `roster.js`, `door.js`, `memory.js`
-- Test: `test/office-md.test.mjs`, `test/office-placement.test.mjs`
+- Create: `office/js/main.js`, `api.js`, `md.js`, `placement.js`, `floor.js`, `tickets.js`, `ticket-detail.js`, `bot-panel.js`, `roster.js`, `door.js`, `memory.js`, `pov.js` (added in v6)
+- Test: `test/office-md.test.mjs`, `test/office-placement.test.mjs`, `test/office-pov.test.mjs` (added in v6)
 - Source to split: `spike/live-office/office.html`
 
 **Interfaces:**
 - `md(src) → string` and `plain(text) → string` in `office/js/md.js` (no DOM use, so Node can test them). `roomOf(bot) → 'plan'|'dev'|'review'|'release'|'prcheck'|'frontdesk'|'game'|'door'` in `office/js/placement.js`.
+- Added in v6, in `office/js/pov.js` (no DOM and no Three.js use, so Node can test it): `povPose(actor) → { eye: [x, y, z], look: [x, y, z] }` with `actor = { x, z, facing, height }`, `facing` in radians as the floor code keeps it (0 looks along +z). The eye is at the actor's place, `0.9 * height` up. The look point is 6 units ahead along `facing` and `0.25 * height` lower than the eye, so a desk or a table is in the picture. `povState(state, event) → state` with `state = { of: id|null }` and `event` one of `{ type: 'click', id }`, `{ type: 'escape' }`, `{ type: 'view' }`, `{ type: 'gone', id }`: a click on an id sets it, also when another is set; `escape` and `view` clear it; `gone` clears it only for the id that is set.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1075,6 +1076,15 @@ test('where each bot stands', () => {
   assert.equal(roomOf(b({ status: 'door' })), 'door'); assert.equal(roomOf(b({ role: 'listener', status: 'working', step: null })), 'frontdesk');
   assert.equal(roomOf(b({ role: 'pr-checker', status: 'working', step: null })), 'prcheck'); assert.equal(roomOf(b({ status: 'waiting' })), 'game');
 });
+// added in v6
+const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-9);
+test('the eye is at the bot, nine tenths of its height up', () => assert.ok(near(povPose({ x: 3, z: -2, facing: 0, height: 2 }).eye, [3, 1.8, -2])));
+test('the look point is ahead of the bot and a little down', () => { assert.ok(near(povPose({ x: 3, z: -2, facing: 0, height: 2 }).look, [3, 1.3, 4])); assert.ok(near(povPose({ x: 0, z: 0, facing: Math.PI / 2, height: 2 }).look, [6, 1.3, 0])); });
+test('a click takes the view, another click changes it, escape and a view button give it back', () => {
+  let s = povState({ of: null }, { type: 'click', id: 'senior-1' }); assert.equal(s.of, 'senior-1'); s = povState(s, { type: 'click', id: 'ceo' }); assert.equal(s.of, 'ceo');
+  assert.equal(povState(s, { type: 'escape' }).of, null); assert.equal(povState(s, { type: 'view' }).of, null);
+});
+test('a bot that is gone gives the view back, another bot that is gone does not', () => { assert.equal(povState({ of: 'x' }, { type: 'gone', id: 'x' }).of, null); assert.equal(povState({ of: 'x' }, { type: 'gone', id: 'y' }).of, 'x'); });
 ```
 
 - [ ] **Step 2: Run to verify they fail.** Expected: FAIL, module not found.
@@ -1092,11 +1102,12 @@ Move the style block to `office.css`, the scene, layout and walking code to `flo
 - `tickets.js` and `ticket-detail.js`: "new" marks; the age of the list and why the last read failed; "comments could not be read" when they could not; "Read it again" as a POST; "Put a bot on it" calls the real queue and asks which repo when the server sends `choices`; the foot's note reports the queue position or the reason the ticket waits; the ticket's pictures when it has any.
 - `memory.js`: a list of the shared notes, rules and findings apart, and a reader.
 - A "Pause" control beside the views bar.
+- Added in v6, the point of view. A click on a bot, on a hand-run session or on CEO JB (floor or roster) opens its panel as before and also takes its point of view: `floor.js` flies the camera to `povPose` of that actor and, on every frame while the view is held, sets it again, so the camera goes with a bot that walks. The actor's own body is hidden while its view is held and shown again after. Dragging turns the head: it changes the look point around the eye and never moves the eye. `Esc` (when no ticket panel is open, which `Esc` closes first), a "Back to the office" button that is shown only while a view is held, and every button of the views bar give the view back and fly to the view from above that was there before. A bot that leaves the floor gives the view back. With `prefers-reduced-motion: reduce` the camera is set at once, with no flight. The roster reaches the same view from the keyboard, and the "Back to the office" button takes the focus when the view is taken, so it can be left with Enter.
 - At 1150 px and narrower the two side panels become drawers over the floor, each full width under 600 px, in place of the spike's fixed widths.
 
 - [ ] **Step 5: Run the tests and check in a browser**
 
-Run: `node --test`. Expected: all pass. Then start the demo of Task 18 and check in an isolated browser tab, at 1920, 1280 and 390 wide: a queued ticket's team walks whiteboard, booth, desk, booth; the roster opens a bot with Tab and Enter and no mouse; a ticket opens from the list at 390 wide; a long chat message wraps and does not push the panel wider; the CEO door item can be answered at 390 wide; the console has no errors. Screenshot each width.
+Run: `node --test`. Expected: all pass. Then start the demo of Task 18 and check in an isolated browser tab, at 1920, 1280 and 390 wide: a queued ticket's team walks whiteboard, booth, desk, booth; the roster opens a bot with Tab and Enter and no mouse; a ticket opens from the list at 390 wide; a long chat message wraps and does not push the panel wider; the CEO door item can be answered at 390 wide; the console has no errors. Screenshot each width. Added in v6: a click on a bot shows the floor from its place and its body is not in the picture; the view follows it to the next room; `Esc` and "Back to the office" return to the view from above; a click on CEO JB shows the passage from his chair; with reduced motion emulated the view changes with no flight. Screenshot one point of view at 1920 and at 390.
 
 - [ ] **Step 6: Commit** `feat: the office page for the company`.
 

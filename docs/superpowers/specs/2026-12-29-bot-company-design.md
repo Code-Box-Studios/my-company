@@ -41,6 +41,7 @@ Found on the machine, not proposed:
 - The ticket list updates by itself.
 - Idle bots relax in a game room. CodeRabbit and a bot that handles its findings appear in the office.
 - The company must respect what the PC can handle.
+- **Clicking a bot, or JB himself, shows the office through that one's eyes** (2026-12-28): "When i click a bot or myself. The views becomes the bots POV."
 
 ## Changed at the plan review (2026-12-29)
 
@@ -310,6 +311,7 @@ The spike becomes the product's office, rebuilt with tests. It keeps the two off
 - **The floor.** The same thirteen bots every day, all in Browns Office, each shown with its title. A bot is at the whiteboard, a desk, the review booth, the release desk or the PR check room while its turn runs, by stage. A bot with no ticket, or waiting for its partner, is in the game room. A bot with a question walks the passage.
 - **Sessions JB runs by hand.** Found from the process list and their transcripts, with or without herdr. They are shown watch-only and marked as his. Whether one is working is read from how recently its transcript changed, so it is a guess, and they never appear at the CEO door. This is what the Code Box Studios office shows.
 - **PR check room.** Each open PR with its unresolved thread count, CodeRabbit drawn as the reviewer and the PR checker at the desk.
+- **Point of view.** A click on a bot, on a hand-run session, or on CEO JB puts the camera at that one's eyes: where it stands, looking where it faces (its screen, the whiteboard, the review booth, the pool table, the passage). The panel of that bot opens as it does today, so JB reads what it thinks while he sees what it sees. The camera goes with the bot when it walks. The bot's own body is not drawn in its own view. JB can look around by dragging. `Esc`, a "Back to the office" button, or any of the view buttons returns to the view from above; a click on another bot changes to that one. With reduced motion set, the view changes at once instead of flying. This is calls made without JB: the panel stays, and how to leave the view.
 - **Pause.** One button stops new turns. Running turns finish.
 - **Memory.** JB can read, edit and delete the shared notes.
 
