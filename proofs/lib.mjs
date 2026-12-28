@@ -29,14 +29,18 @@ const NODE_ROOT = path.resolve(path.dirname(process.execPath), '..');
 const CODEX_ROOT = CODEX_BIN ? path.resolve(path.dirname(CODEX_BIN), '..') : null;
 
 // The folders of the programs a bot runs. On JB's PC these come from the config file (Task 19).
+// socat: the system's own when it is installed. Otherwise a copy unpacked from Fedora's signed package into the
+// company's state folder (no root needed), so the proofs can run before JB has installed it.
+const PRIVATE_SOCAT = path.join(STATE, 'tools', 'socat');
+export const SOCAT_DIR = !which('socat') && fs.existsSync(path.join(PRIVATE_SOCAT, 'usr', 'bin', 'socat')) ? path.join(PRIVATE_SOCAT, 'usr', 'bin') : null;
 export const TOOLS = {
-  path: [path.dirname(process.execPath), ...(CODEX_BIN ? [path.dirname(CODEX_BIN)] : [])],
-  ro: [NODE_ROOT, ...(CODEX_ROOT ? [CODEX_ROOT] : [])],
+  path: [path.dirname(process.execPath), ...(CODEX_BIN ? [path.dirname(CODEX_BIN)] : []), ...(SOCAT_DIR ? [SOCAT_DIR] : [])],
+  ro: [NODE_ROOT, ...(CODEX_ROOT ? [CODEX_ROOT] : []), ...(SOCAT_DIR ? [PRIVATE_SOCAT] : [])],
 };
 
 export const have = {
   bwrap: Boolean(which('bwrap')),
-  socat: Boolean(which('socat')),
+  socat: Boolean(which('socat') || SOCAT_DIR),
   flock: Boolean(which('flock')),
   setpriv: Boolean(which('setpriv')),
   codexLogin: fs.existsSync(path.join(ENGINE_HOME, 'auth.json')),

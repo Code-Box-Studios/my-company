@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { REPO, readResult, have } from './lib.mjs';
+import { REPO, readResult, have, SOCAT_DIR } from './lib.mjs';
 
 const FILES = { 1: 'p01-claude-resume', 2: 'p02-codex-resume', 3: 'p03-claude-midturn', 4: 'p04-worker-limits', 5: 'p05-taqa-limits', 6: 'p06-model-effort', 7: 'p07-clickup-read', 8: 'p08-status-guard', 9: 'p09-plan-brief', 10: 'p10-setup-paths', 11: 'p11-taqa-pictures', 12: 'p12-no-sandbox-no-run' };
 const STOP = new Set([1, 2, 4, 5, 8, 9, 10, 11, 12]); // a failing "Stop" row ends the build until JB decides
@@ -31,7 +31,7 @@ const rows = Object.keys(FILES).map(Number).map((n) => {
   return `| P${n} | ${WHAT[n]} | ${STOP.has(n) ? 'Stop' : 'Fallback'} | **${status}** | ${r ? r.at.slice(0, 10) : ''} | ${r?.costUsd != null ? `$${r.costUsd}` : ''} | ${cell(r?.note ?? (n === 10 ? 'written and run in Task 7' : ''))} | ${cell(r?.fallback ?? '')} |`;
 });
 const table = [START, '', '| Proof | What it shows | If it fails | Result | Date | Cost | Note | Fallback taken |', '|---|---|---|---|---|---|---|---|', ...rows, '',
-  `Prerequisites when this table was written: bwrap ${have.bwrap ? 'yes' : 'NO'}, socat ${have.socat ? 'yes' : 'NO'}, flock ${have.flock ? 'yes' : 'NO'}, company Codex login ${have.codexLogin ? 'yes' : 'NO'}.`, '', END].join('\n');
+  `Prerequisites when this table was written: bwrap ${have.bwrap ? 'yes' : 'NO'}, socat ${have.socat ? (SOCAT_DIR ? 'yes (the company\'s own copy from the Fedora package, not installed system-wide)' : 'yes') : 'NO'}, flock ${have.flock ? 'yes' : 'NO'}, company Codex login ${have.codexLogin ? 'yes' : 'NO'}.`, '', END].join('\n');
 if (fs.existsSync(DOC)) {
   const doc = fs.readFileSync(DOC, 'utf8'); const a = doc.indexOf(START); const b = doc.indexOf(END);
   if (a !== -1 && b !== -1) fs.writeFileSync(DOC, doc.slice(0, a) + table + doc.slice(b + END.length));
