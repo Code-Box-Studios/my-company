@@ -38,12 +38,14 @@ export const have = {
   bwrap: Boolean(which('bwrap')),
   socat: Boolean(which('socat')),
   flock: Boolean(which('flock')),
+  setpriv: Boolean(which('setpriv')),
   codexLogin: fs.existsSync(path.join(ENGINE_HOME, 'auth.json')),
 };
 const MISSING = {
   bwrap: 'bwrap is not installed',
   socat: 'socat is not installed (JB: sudo dnf install socat)',
   flock: 'flock is not installed',
+  setpriv: 'setpriv is not installed (it is part of util-linux)',
   codexLogin: `no company Codex login (JB: CODEX_HOME=${ENGINE_HOME} codex login)`,
 };
 
