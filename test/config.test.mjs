@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { loadConfig } from '../src/config.mjs';
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'company-config-'));
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+let n = 0;
+const tmpFile = (text) => { const f = path.join(root, `c${n++}.json`); fs.writeFileSync(f, text); return f; };
+
+test('defaults apply and ~ is expanded', () => {
+  const c = loadConfig(tmpFile('{"repos":[{"name":"a","path":"~/x","worktreeDir":"~/w"}]}'));
+  assert.equal(c.port, 4517); assert.equal(c.floors.availGb, 4);
+  assert.equal(c.repos[0].path, path.join(os.homedir(), 'x')); assert.equal(c.repos[0].codexReview, true);
+  assert.equal(c.heavyLock, path.join(os.homedir(), '.cache/oxygenrx-heavy.lock'));
+});
+test('a missing file gives the defaults', () => assert.equal(loadConfig('/nope.json').listenerMinutes, 5));
+test('every default of the plan is there', () => {
+  const c = loadConfig('/nope.json');
+  assert.equal(c.stateDir, path.join(os.homedir(), '.local/state/my-company')); assert.deepEqual(c.repos, []);
+  assert.deepEqual(c.floors, { availGb: 4, pressure: 10, estGb: 0.6 }); assert.deepEqual(c.limits, { minutes: 45, usd: 10 });
+  assert.equal(c.skillsDir, path.join(os.homedir(), '.claude/skills')); assert.deepEqual(c.tools, { path: [], ro: [] });
+  assert.deepEqual(c.staffDefaults, { listener: { model: 'haiku', effort: null } });
+});
+test('a part that is given keeps the rest of its defaults', () => {
+  const c = loadConfig(tmpFile('{"floors":{"availGb":6},"limits":{"usd":3},"tools":{"ro":["~/t"]},"staffDefaults":{"senior-1":{"model":"sonnet"}}}'));
+  assert.deepEqual(c.floors, { availGb: 6, pressure: 10, estGb: 0.6 }); assert.deepEqual(c.limits, { minutes: 45, usd: 3 });
+  assert.deepEqual(c.tools, { path: [], ro: [path.join(os.homedir(), 't')] });
+  assert.equal(c.staffDefaults.listener.model, 'haiku'); assert.equal(c.staffDefaults['senior-1'].model, 'sonnet');
+});
+test('a repo gets its defaults and its paths', () => {
+  const r = loadConfig(tmpFile('{"repos":[{"name":"a","path":"~/x","worktreeDir":"~/w","clickupLists":["L1"],"codexReview":false}]}')).repos[0];
+  assert.equal(r.worktreeDir, path.join(os.homedir(), 'w')); assert.deepEqual(r.clickupLists, ['L1']); assert.equal(r.codexReview, false); assert.equal(r.office, 'browns');
+  assert.deepEqual(r.uiGlobs, ['src/**/*.tsx', 'src/**/*.css', 'public/**', 'index.html', 'tailwind.config.*']);
+  assert.deepEqual(r.setup, { env: { from: null, keep: [], install: [] }, depFiles: [], install: [], check: [] }); assert.deepEqual(r.run, { test: null, types: null, lint: null });
+});
+test('a file that is there but cannot be read as JSON stops the start', () => assert.throws(() => loadConfig(tmpFile('{ "port": ')), /config/));
+test('a repo without a name, a path or a worktree folder stops the start', () => {
+  assert.throws(() => loadConfig(tmpFile('{"repos":[{"path":"~/x","worktreeDir":"~/w"}]}')), /name/);
+  assert.throws(() => loadConfig(tmpFile('{"repos":[{"name":"a","worktreeDir":"~/w"}]}')), /path/);
+  assert.throws(() => loadConfig(tmpFile('{"repos":[{"name":"a","path":"~/x"}]}')), /worktreeDir/);
+  assert.throws(() => loadConfig(tmpFile('{"repos":[{"name":"a","path":"~/x","worktreeDir":"~/w"},{"name":"a","path":"~/y","worktreeDir":"~/w"}]}')), /twice/);
+});
+test('a port or a floor that is not a number stops the start', () => { assert.throws(() => loadConfig(tmpFile('{"port":"x"}')), /port/); assert.throws(() => loadConfig(tmpFile('{"floors":{"availGb":"lots"}}')), /availGb/); });

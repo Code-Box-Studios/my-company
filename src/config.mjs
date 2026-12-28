@@ -1,0 +1,70 @@
+// The company's settings: one JSON file outside the repo. A file that is missing gives the defaults; a file that
+// is there and wrong stops the start, so a typo never runs as "the defaults".
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export const CONFIG_FILE = path.join(os.homedir(), '.config', 'my-company', 'config.json');
+
+const DEFAULTS = {
+  stateDir: '~/.local/state/my-company',
+  port: 4517,
+  repos: [],
+  floors: { availGb: 4, pressure: 10, estGb: 0.6 },
+  listenerMinutes: 5,
+  limits: { minutes: 45, usd: 10 },
+  heavyLock: '~/.cache/oxygenrx-heavy.lock',
+  skillsDir: '~/.claude/skills',
+  tools: { path: [], ro: [] },
+  staffDefaults: { listener: { model: 'haiku', effort: null } },
+};
+const REPO_DEFAULTS = {
+  office: 'browns',
+  clickupLists: [],
+  codexReview: true,
+  uiGlobs: ['src/**/*.tsx', 'src/**/*.css', 'public/**', 'index.html', 'tailwind.config.*'],
+};
+const SETUP_DEFAULTS = { env: { from: null, keep: [], install: [] }, depFiles: [], install: [], check: [] };
+const RUN_DEFAULTS = { test: null, types: null, lint: null };
+
+const expand = (p) => (typeof p !== 'string' ? p : p === '~' ? os.homedir() : p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
+const number = (value, name) => { if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`config: ${name} must be a number`); };
+
+function repo(entry, i) {
+  for (const key of ['name', 'path', 'worktreeDir']) if (typeof entry?.[key] !== 'string' || !entry[key]) throw new Error(`config: repo ${i + 1} has no ${key}`);
+  const setup = entry.setup ?? {};
+  return {
+    ...REPO_DEFAULTS, ...entry,
+    path: expand(entry.path), worktreeDir: expand(entry.worktreeDir),
+    setup: { ...SETUP_DEFAULTS, ...setup, env: { ...SETUP_DEFAULTS.env, ...(setup.env ?? {}) } },
+    run: { ...RUN_DEFAULTS, ...(entry.run ?? {}) },
+  };
+}
+
+export function loadConfig(file = CONFIG_FILE) {
+  let given = {};
+  if (fs.existsSync(file)) {
+    try { given = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw new Error(`config: ${file} cannot be read as JSON (${e.message})`); }
+    if (!given || typeof given !== 'object' || Array.isArray(given)) throw new Error(`config: ${file} must hold one JSON object`);
+  }
+  const cfg = {
+    ...DEFAULTS, ...given,
+    floors: { ...DEFAULTS.floors, ...(given.floors ?? {}) },
+    limits: { ...DEFAULTS.limits, ...(given.limits ?? {}) },
+    tools: { ...DEFAULTS.tools, ...(given.tools ?? {}) },
+    staffDefaults: { ...DEFAULTS.staffDefaults, ...(given.staffDefaults ?? {}) },
+  };
+  number(cfg.port, 'port'); number(cfg.listenerMinutes, 'listenerMinutes');
+  for (const k of Object.keys(DEFAULTS.floors)) number(cfg.floors[k], `floors.${k}`);
+  for (const k of Object.keys(DEFAULTS.limits)) number(cfg.limits[k], `limits.${k}`);
+  for (const k of ['path', 'ro']) if (!Array.isArray(cfg.tools[k])) throw new Error(`config: tools.${k} must be a list`);
+  if (!Array.isArray(cfg.repos)) throw new Error('config: repos must be a list');
+
+  cfg.stateDir = expand(cfg.stateDir); cfg.heavyLock = expand(cfg.heavyLock); cfg.skillsDir = expand(cfg.skillsDir);
+  cfg.tools = { path: cfg.tools.path.map(expand), ro: cfg.tools.ro.map(expand) };
+  cfg.repos = cfg.repos.map(repo);
+  const names = cfg.repos.map((r) => r.name);
+  const twice = names.find((n, i) => names.indexOf(n) !== i);
+  if (twice) throw new Error(`config: repo ${twice} is named twice`);
+  return cfg;
+}
