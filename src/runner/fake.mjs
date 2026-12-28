@@ -1,26 +1,48 @@
 // A runner for tests and for the demo: turns that play a script and start no process.
-// A script entry is { events?, effect?: (opts) => Promise<void>, ok?: boolean, hang?: boolean, error?, sessionId? },
-// used in order. A script that has run out gives turns that end ok and do nothing.
+// The script is a list of entries used in order, or a function (opts, n) → entry. An entry is
+// { events?, effect?: (opts) => Promise<void>, ok?: boolean, hang?: boolean, error?, sessionId? }.
+// A turn with `hang` waits until it is stopped or until finish() lets it go on; its effect runs after that.
+// A script that has run out gives turns that end ok and do nothing.
 export function fakeRunner(script = []) {
-  const calls = []; let n = 0;
+  const calls = []; const open = new Set(); const spawnHooks = []; let n = 0;
   function startTurn(opts) {
-    const entry = script[n++] ?? {}; const listeners = []; let stopped = false; let release;
-    const hung = new Promise((r) => { release = r; }); const sent = [];
-    calls.push({ ...opts, sent });
-    const sessionId = entry.sessionId ?? opts.sessionId ?? `fake-${calls.length}`;
+    const entry = (typeof script === 'function' ? script(opts, n) : script[n]) ?? {}; n += 1;
+    const listeners = []; const sent = []; let stopped = false; let release;
+    const hung = new Promise((r) => { release = r; });
+    const call = { ...opts, sent, hanging: Boolean(entry.hang), ended: false };
+    calls.push(call);
+    const sessionId = entry.sessionId ?? opts.sessionId ?? `fake-session-${calls.length}`;
     const done = (async () => {
       await null; // listeners attached right after startTurn get every event
       const emit = (e) => { for (const fn of listeners) fn(e); };
       emit({ kind: 'session', sessionId });
       for (const e of entry.events ?? []) { if (stopped) break; emit(e); }
-      if (!stopped && entry.effect) await entry.effect(opts);
       if (entry.hang && !stopped) await hung;
+      if (!stopped && entry.effect) await entry.effect(opts);
       const ok = !stopped && entry.ok !== false;
       const error = stopped ? 'stopped' : ok ? null : entry.error ?? 'the turn failed';
-      emit({ kind: 'end', ok, costUsd: null, error });
-      return { ok, sessionId, costUsd: null, error, refused: (entry.events ?? []).filter((e) => e.kind === 'refused').map((e) => e.summary), model: opts.model ?? null, notes: [] };
+      emit({ kind: 'end', ok, costUsd: entry.costUsd ?? null, error });
+      call.ended = true; open.delete(turn);
+      return { ok, sessionId, costUsd: entry.costUsd ?? null, error, refused: (entry.events ?? []).filter((e) => e.kind === 'refused').map((e) => e.summary), model: opts.model ?? null, notes: [] };
     })();
-    return { pid: null, attempt: opts.attempt, done, on: (fn) => { listeners.push(fn); }, send: (text) => { if (stopped) return false; sent.push(text); return true; }, stop: async () => { stopped = true; release(); await done; } };
+    const turn = {
+      pid: null, attempt: opts.attempt, done, ticket: opts.ticket ?? null,
+      on: (fn) => { listeners.push(fn); },
+      send: (text) => { if (stopped || call.ended) return false; sent.push(text); return true; },
+      stop: async () => { stopped = true; release(); await done; },
+      finish: () => { call.hanging = false; release(); },
+    };
+    call.done = done; open.add(turn);
+    for (const fn of spawnHooks) fn(opts, turn);
+    return turn;
   }
-  return { startTurn, calls };
+  return {
+    startTurn, calls,
+    onSpawn: (fn) => { spawnHooks.push(fn); },
+    // Lets every hanging turn go on to its effect and its end.
+    finish: () => { for (const t of open) t.finish(); },
+    alive: (ticket) => [...open].filter((t) => ticket == null || t.ticket === ticket).length,
+    // Resolves when every turn that is not hanging has ended.
+    settled: async () => { for (;;) { const waiting = calls.filter((c) => !c.hanging && !c.ended); if (!waiting.length) return; await Promise.all(waiting.map((c) => c.done)); } },
+  };
 }

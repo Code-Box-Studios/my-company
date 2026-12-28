@@ -1,0 +1,526 @@
+// The Dispatcher: the one program that moves tickets. It gives a free team the next ticket, sets the ticket up,
+// starts each step's bot, reads what the bot left, makes the commits, moves the ClickUp status, and brings to JB
+// what the bots cannot decide. Bots never start each other and never decide what comes next: this file does,
+// from facts it reads itself.
+//
+// Everything outside comes in as a dependency, so the whole loop runs in tests with no model and no ClickUp.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import * as realGit from './git.mjs';
+import { worktreeGit } from './gitrun.mjs';
+import { STEPS, nextMove, placeTicket } from './stages.mjs';
+import { brief } from './briefs.mjs';
+import { readFacts, ticketDir, FILES, clear, sha } from './handoff.mjs';
+import { team, freeTeam, settings } from './staff.mjs';
+import { setStatus, owned } from './status.mjs';
+import { raise, find } from './door.mjs';
+import { collect } from './memory.mjs';
+import { sandboxed as realSandboxed } from './sandbox.mjs';
+import { stopAttempt as realStopAttempt } from './runner/turn.mjs';
+
+const OPEN = ['queued', 'setup', 'steps', 'finish']; // the stages of a ticket the bots still have; then built or dropped
+const AFTER_CODE = new Set(['review-code', 'double-check', 'fix-instructions', 'answer-junior']); // steps that must leave the code alone
+const DROP = new Set(['Drop it', 'Leave this ticket to me']);
+const REPLACE = "Replace them with the company's copies";
+// What is changed in a worktree and not committed, as one hash: the names git lists as changed, new or deleted,
+// and what is in each. Two readings that are equal mean nobody touched the project in between.
+function treePrint(worktree) {
+  const names = worktreeGit(worktree, ['ls-files', '-z', '-m', '-o', '-d', '--exclude-standard']).out.split('\0').filter(Boolean).sort();
+  const h = crypto.createHash('sha256');
+  for (const name of [...new Set(names)]) {
+    h.update(`${name}\0`);
+    try { const st = fs.lstatSync(path.join(worktree, name)); if (st.isFile() && st.size < 5_000_000) h.update(fs.readFileSync(path.join(worktree, name))); else h.update(`${st.size}:${st.mtimeMs}`); } catch { h.update('gone'); }
+  }
+  return h.digest('hex');
+}
+
+const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+
+export function createDispatcher({ cfg, store, admission, runner, clickup, git = realGit, now = Date.now, memory = null,
+  sandboxed = realSandboxed, stopAttempt = realStopAttempt, poke = null, log = () => {} }) {
+  let ready = false;
+  admission.setReady(() => ready);
+
+  const listeners = [];
+  const emit = (e) => { for (const fn of listeners) { try { fn(e); } catch (err) { log(err); } } };
+  const ended = new Map();   // attempt → the result of a turn that has ended and is not applied yet
+  const running = new Map(); // attempt → { stop, ticket, bot }: the processes this run of the Dispatcher started
+  const turns = new Map();   // bot id → { turn, ticket, attempt, step }
+  const feeds = new Map();   // bot id → what it last said, thought and did, for the office
+  const jobs = new Map();    // ticket id → the work under way for it; never two at once for one ticket
+  const again = () => { if (poke) poke(); };
+  // One Setup at a time in one repository: git does not take two worktrees being made in it at once.
+  const repoTurn = new Map();
+  const inRepo = (name, fn) => { const next = (repoTurn.get(name) ?? Promise.resolve()).then(fn, fn); repoTurn.set(name, next.catch(() => {})); return next; };
+
+  const tk = (id) => store.get().tickets[id] ?? null;
+  const patch = (id, fn) => store.update((st) => { const t = st.tickets[id]; if (t) fn(t, st); });
+  const repoOf = (t) => cfg.repos.find((r) => r.name === t?.repo) ?? null;
+  const onHold = (id) => Boolean(tk(id)?.waiting?.hold);
+  const pend = async (id, what, why) => { await patch(id, (t) => { t.pending = { what, why }; }); return 'wait'; };
+  const record = (type, more) => store.log({ type, ...more }).catch(() => {});
+
+  // A blocking item at the CEO door, and the ticket waits behind it.
+  async function toDoor(t, kind, question, { choices = null, bot = null } = {}) {
+    const id = await raise(store, { ticket: t.id, bot, kind, question: `${t.code}: ${question}`, choices, blocking: true }, now());
+    // A ticket that is on hold stays behind the hold's own item: answering this one must not let it go.
+    await patch(t.id, (x) => { if (!x.waiting?.hold) x.waiting = { door: id }; x.pending = null; });
+    emit({ type: 'door', id, ticket: t.id });
+    return 'wait';
+  }
+
+  // ---------- tickets in and out ----------
+
+  // target = { id, code, title, repo, text }, made by resolveTarget (src/listener.mjs).
+  async function queue(target) {
+    const { id, code, title, repo, text } = target ?? {};
+    if (!id || !code) return { ok: false, why: 'that is not a ticket' };
+    if (!repoOf({ repo })) return { ok: false, why: `no repo named ${repo} is configured` };
+    let why = null;
+    await store.update((st) => {
+      const old = st.tickets[id];
+      if (old && OPEN.includes(old.stage)) { why = 'the bots already have this ticket'; return; }
+      st.tickets[id] = {
+        id, code, title: String(title ?? code), repo, text: String(text ?? ''), branch: old?.branch ?? null, worktree: old?.worktree ?? null, base: old?.base ?? null,
+        stage: 'queued', step: null, team: null, rounds: {}, asks: 0, failures: 0, returnTo: null, sessions: {}, attempts: {}, turn: null, waiting: null, pending: null,
+        returning: null, reworkNote: null, why: null, queuedAt: now(), costUsd: 0,
+      };
+      st.queue = [...(st.queue ?? []).filter((x) => x !== id), id];
+    });
+    if (why) return { ok: false, why };
+    emit({ type: 'ticket', id }); again();
+    return { ok: true };
+  }
+
+  async function unqueue(id) {
+    let done = false;
+    await store.update((st) => {
+      const t = st.tickets[id];
+      if (!t || t.stage !== 'queued' || t.team != null) return;
+      st.queue = (st.queue ?? []).filter((x) => x !== id);
+      if (t.returning) { t.stage = 'built'; t.returning = null; t.reworkNote = null; } else delete st.tickets[id]; // returning work goes back to where it was
+      done = true;
+    });
+    if (done) emit({ type: 'ticket', id });
+    return done ? { ok: true } : { ok: false, why: 'the ticket is not waiting in the queue' };
+  }
+
+  // A built ticket that QA failed comes back with QA's words. It waits for the next free team, before the queue.
+  async function rework(id, note) {
+    let done = false;
+    await store.update((st) => {
+      const t = st.tickets[id];
+      if (!t || t.stage !== 'built' || t.team != null) return;
+      Object.assign(t, { stage: 'queued', returning: 'rework', reworkNote: clip(note, 8000), rounds: {}, asks: 0, failures: 0, attempts: {}, step: null, returnTo: null, why: null, returnedAt: now() });
+      done = true;
+    });
+    if (done) { emit({ type: 'ticket', id }); again(); }
+    return done ? { ok: true } : { ok: false, why: 'the ticket is not one the bots have built' };
+  }
+
+  async function pause(on) { await store.update((st) => { st.paused = Boolean(on); }); emit({ type: 'paused', on: Boolean(on) }); if (!on) again(); }
+
+  // Returning work first, then the queue, for as long as a team is free.
+  async function assignTeams() {
+    const given = [];
+    await store.update((st) => {
+      if (st.paused) return;
+      for (;;) {
+        const n = freeTeam(st);
+        const back = Object.values(st.tickets).filter((t) => t.stage === 'queued' && t.returning).sort((a, b) => (a.returnedAt ?? 0) - (b.returnedAt ?? 0))[0];
+        const next = back ?? (st.queue ?? []).map((id) => st.tickets[id]).find((t) => t && t.stage === 'queued');
+        if (!next) break;
+        if (n == null) { for (const t of Object.values(st.tickets)) if (t.stage === 'queued') t.why = 'no free team'; break; }
+        Object.assign(next, { team: n, stage: 'setup', why: null, pending: null });
+        st.queue = (st.queue ?? []).filter((id) => id !== next.id);
+        given.push(next.id);
+      }
+    });
+    for (const id of given) { emit({ type: 'ticket', id }); record('team', { ticket: id, team: tk(id)?.team }); }
+  }
+
+  // ---------- Setup ----------
+
+  // Project code of Setup (the install, the check) passes the gate like everything else and carries its attempt
+  // id, so a hold finds it and stops it.
+  function gated(t) {
+    const state = { busy: null };
+    const run = async (argv, o = {}) => {
+      const r = await admission.start({ kind: 'setup', ticket: t.id }, (attempt) => {
+        const done = sandboxed(argv, { ...o, env: { ...o.env, COMPANY_ATTEMPT: attempt } });
+        running.set(attempt, { stop: () => stopAttempt(attempt), ticket: t.id, bot: null });
+        return { done, attempt };
+      });
+      if (!r.ok) { if (r.busy) state.busy = r.why; return { code: 75, signal: null, out: r.why }; }
+      try { return await r.handle.done; } catch (e) { return { code: 1, signal: null, out: String(e?.message ?? e) }; } finally {
+        r.release(); running.delete(r.attempt);
+        await store.update((st) => { delete st.attempts[r.attempt]; });
+      }
+    };
+    return { run, state };
+  }
+
+  async function runSetup(t) {
+    const repo = repoOf(t);
+    if (!repo) return toDoor(t, 'setup', `no repo named ${t.repo} is configured.`, { choices: ['Drop it'] });
+    // 1. The ticket as it is now. It may have been reassigned while it waited.
+    const who = await clickup.me();
+    if (!who.ok) return who.busy ? pend(t.id, 'setup', who.why) : toDoor(t, 'setup', `ClickUp could not be read (${who.why}). Nothing was set up.`, { choices: ['Try again', 'Drop it'] });
+    const read = await clickup.ticket(t.id, t.id);
+    if (!read.ok) return read.busy ? pend(t.id, 'setup', read.why) : toDoor(t, 'setup', `the ticket could not be read (${read.why}). Nothing was set up.`, { choices: ['Try again', 'Drop it'] });
+    const mine = owned(read.ticket, who.me, cfg);
+    if (!mine.ok) return toDoor(t, 'setup', `the ticket is ${mine.why}. Nothing was set up.`, { choices: ['Try again', 'Drop it'] });
+    if (onHold(t.id)) return 'wait';
+
+    // 2. The worktree, its settings file and its dependencies.
+    const gate = gated(t);
+    let made;
+    try {
+      made = await inRepo(repo.name, () => git.setupWorktree(repo, { code: t.code, title: t.title, replace: Boolean(t.replace) }, {
+        stateDir: cfg.stateDir, sandboxed: gate.run, tools: cfg.tools,
+        recorded: (wt) => store.get().worktrees?.[wt] ?? null,
+        record: (wt, key) => store.update((st) => { st.worktrees = { ...st.worktrees, [wt]: { depsKey: key, ticket: t.id, at: now() } }; }),
+      }));
+    } catch (e) { made = { ok: false, why: `Setup broke: ${e?.message ?? e}` }; }
+    if (onHold(t.id)) return 'wait';
+    if (!made.ok) {
+      if (gate.state.busy) return pend(t.id, 'setup', gate.state.busy);
+      return toDoor(t, 'setup', `Setup failed: ${made.why}`, { choices: made.choices ?? ['Try again', 'Drop it'] });
+    }
+    await patch(t.id, (x) => { x.worktree = made.worktree; x.branch = made.branch; x.base = made.base; x.replace = false; });
+
+    // 3. The status. setStatus reads the task again before it writes.
+    const moved = await setStatus(t.id, 'in progress', clickup, cfg);
+    if (onHold(t.id)) return 'wait';
+    if (!moved.ok) return moved.busy ? pend(t.id, 'the move to in progress', moved.why) : toDoor(t, 'status', `the status could not be moved to in progress: ${moved.why}`, { choices: ['Try again', 'Drop it'] });
+    record('status', { ticket: t.id, to: 'in progress', moved: moved.moved, left: moved.left });
+
+    // 4. The first step. Work that came back from QA is planned again, on the same branch.
+    if (tk(t.id)?.returning === 'rework') {
+      const dir = ticketDir(made.worktree, t.code);
+      try { fs.renameSync(path.join(dir, FILES.plan), path.join(dir, `plan.before-rework-${now()}.md`)); } catch { /* no plan yet */ }
+      for (const name of ['planVerdict', 'review', 'check', 'instructions', 'answers', 'commitMsg']) clear(made.worktree, t.code, name);
+    }
+    await patch(t.id, (x) => { x.stage = 'steps'; x.step = 'plan'; x.pending = null; x.returning = null; x.startedAt ??= now(); });
+    emit({ type: 'ticket', id: t.id });
+    return 'again';
+  }
+
+  // ---------- one step ----------
+
+  function ctxOf(t, repo) {
+    return {
+      worktree: t.worktree, memoryDir: memory?.dir(repo) ?? path.join(cfg.stateDir, 'no-memory'), skillsDir: cfg.skillsDir,
+      repoGit: path.join(repo.path, '.git'), tools: cfg.tools, home: os.homedir(), engineHome: path.join(cfg.stateDir, 'codex-home'),
+    };
+  }
+
+  function wire(turn, t, b, role, attempt, step, gate) {
+    const feed = { bot: b.id, ticket: t.id, code: t.code, step, attempt, startedAt: now(), say: '', think: '', thinking: false, acts: [], refused: [], notes: [], model: null, spoke: false };
+    feeds.set(b.id, feed); turns.set(b.id, { turn, ticket: t.id, attempt, step });
+    let handled = Promise.resolve();
+    running.set(attempt, { stop: async () => { await turn.stop(); await handled; }, ticket: t.id, bot: b.id });
+    turn.on((e) => {
+      if (e.kind === 'session') { feed.model = e.model ?? feed.model; if (e.sessionId) patch(t.id, (x) => { x.sessions = { ...x.sessions, [role]: { id: e.sessionId, live: true } }; }).catch(log); }
+      else if (e.kind === 'say') { feed.say = e.text; feed.thinking = false; feed.spoke = true; }
+      else if (e.kind === 'think') { feed.thinking = true; if (e.text) feed.think = e.text; feed.spoke = true; }
+      else if (e.kind === 'act') { feed.acts = [...feed.acts.slice(-19), { tool: e.tool, summary: e.summary, at: now() }]; feed.thinking = false; feed.spoke = true; }
+      else if (e.kind === 'refused') feed.refused = [...feed.refused.slice(-9), `${e.tool}: ${e.summary}`];
+      else if (e.kind === 'note') { feed.notes = [...feed.notes.slice(-4), e.text]; if (e.model) feed.model = e.model; }
+      emit({ type: 'turn', bot: b.id, ticket: t.id, attempt, event: e });
+    });
+    handled = turn.done.then(async (res) => {
+      const release = await gate; release();
+      running.delete(attempt); if (turns.get(b.id)?.attempt === attempt) turns.delete(b.id);
+      feed.endedAt = now(); feed.ok = res.ok;
+      ended.set(attempt, { ...res, spoke: feed.spoke });
+      emit({ type: 'turn-ended', bot: b.id, ticket: t.id, attempt, ok: res.ok });
+      again();
+    }).catch(log);
+  }
+
+  async function startStep(t) {
+    const step = t.step; const def = STEPS[step]; const repo = repoOf(t);
+    if (!def || !repo) return toDoor(t, 'failed', `the ticket is at a step the company does not know (${step}).`, { choices: ['Drop it'] });
+    const role = def.bot ?? t.chat?.role ?? 'senior'; const b = team(t.team)[role]; const wt = t.worktree;
+    git.trust(wt, repo.path);
+    const headAtStart = git.head(wt); const planShaAtStart = sha(path.join(ticketDir(wt, t.code), FILES.plan)); const treeAtStart = treePrint(wt);
+    const sess = t.sessions?.[role]; const resume = Boolean(sess?.live && sess.id);
+    const sessionId = resume ? sess.id : (b.engine === 'claude' ? crypto.randomUUID() : null);
+    const s = settings(store.get(), cfg, b.id);
+    const messages = step === 'chat' ? (store.get().chat ?? []).filter((m) => m.ticket === t.id && m.to === b.id && m.state === 'waiting') : [];
+    let admitted; const gate = new Promise((r) => { admitted = r; });
+
+    const r = await admission.start({ kind: 'turn', ticket: t.id, bot: b.id, worktree: wt, messages: messages.map((m) => m.id), turn: { bot: b.id, step, headAtStart, planShaAtStart, treeAtStart } }, async (attempt) => {
+      clear(wt, t.code, `${step}.json`); // a result file is only ever this attempt's
+      await store.update((st) => {
+        const x = st.tickets[t.id];
+        if (b.engine === 'claude' && !resume) x.sessions = { ...x.sessions, [role]: { id: sessionId, live: false } };
+        for (const m of st.chat ?? []) if (messages.some((y) => y.id === m.id)) { m.state = 'sent'; m.attempt = attempt; m.tries = (m.tries ?? 0) + 1; }
+      });
+      const prompt = brief(step, {
+        code: t.code, title: t.title, ticketText: t.text, worktree: wt, repoName: repo.name, memoryPreamble: memory?.preamble(repo) ?? '', attempt, planSha: planShaAtStart, head: headAtStart, base: t.base,
+        round: step === 'revise-plan' ? t.rounds?.plan : step === 'correct' ? t.rounds?.code : t.rounds?.check, reworkNote: step === 'plan' ? t.reworkNote : null, run: repo.run, role,
+        answer: t.answer ?? null, question: t.question ?? null, answered: Boolean(t.answered), messages: messages.map((m) => m.text),
+      });
+      const turn = runner.startTurn({
+        bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', ctx: ctxOf(t, repo), cwd: wt, prompt, attempt, sessionId, resume, model: s.model, effort: s.effort,
+        minutes: cfg.limits.minutes, usd: cfg.limits.usd, logFile: path.join(cfg.stateDir, 'logs', t.code, `${attempt}.jsonl`),
+        ...(step === 'double-check' ? { lock: cfg.heavyLock } : {}), step, ticket: t.id,
+      });
+      wire(turn, t, b, role, attempt, step, gate);
+      return turn;
+    });
+    if (!r.ok) {
+      admitted(() => {});
+      if (r.busy) return pend(t.id, `the ${step} step`, r.why);
+      // The CLI could not be started at all. That is a failed attempt of the step.
+      const fails = (tk(t.id)?.failures ?? 0) + 1;
+      if (fails >= 2) return toDoor(t, 'failed', `The ${step} step could not be started twice (${r.why}). Say how to go on.`, { bot: b.id, choices: ['Try again', 'Drop it'] });
+      await patch(t.id, (x) => { x.failures = fails; });
+      return 'wait';
+    }
+    admitted(r.release);
+    await patch(t.id, (x) => { x.pending = null; });
+    record('turn', { ticket: t.id, bot: b.id, step, attempt: r.attempt, resume });
+    emit({ type: 'ticket', id: t.id });
+    return 'wait';
+  }
+
+  // The Dispatcher's own commit for changes no step was meant to make. The message is the Dispatcher's.
+  function commitStray(t, why) {
+    const file = path.join(cfg.stateDir, 'tmp', `commit-${crypto.randomUUID()}.txt`);
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, `chore: ${why}\n`, { mode: 0o600 });
+    try { return git.commitAll(t.worktree, file); } finally { fs.rmSync(file, { force: true }); }
+  }
+
+  const factsOf = (t, more = {}) => readFacts(t.worktree, t.code, { proven: t.attempts ?? {}, base: t.base, uiGlobs: repoOf(t)?.uiGlobs ?? [], headAtStart: t.base, ...more });
+
+  async function fileNotes(t, repo, attempt, botId) {
+    if (!memory) return;
+    for (const note of collect(t.worktree, t.code, attempt)) {
+      try { await memory.file(repo, note, { by: botId, ticket: t.code, ticketId: t.id, attempt }); } catch (e) { log(e); }
+      fs.rmSync(note.file, { force: true });
+    }
+  }
+
+  // A turn has ended. First its receipt, then everything else by the receipt, so that a stop at any point can be
+  // picked up again without doing anything twice.
+  async function finalize(t) {
+    const a = t.turn.attempt; const step = t.turn.step; const def = STEPS[step]; const repo = repoOf(t); const wt = t.worktree;
+    const rec = store.get().attempts[a]; const res = ended.get(a);
+    const settle = async (fn) => { await store.update((st) => { delete st.attempts[a]; const x = st.tickets[t.id]; if (x) { if (x.turn?.attempt === a) x.turn = null; fn?.(x, st); } }); ended.delete(a); emit({ type: 'ticket', id: t.id }); };
+    const chat = (state) => (x, st) => { for (const m of st.chat ?? []) if (m.attempt === a && m.state === 'sent') m.state = state; };
+
+    if (!rec?.receipt) {
+      if (!res) {
+        if (running.has(a)) return 'wait'; // still at work
+        await settle(chat('waiting')); return 'again'; // nothing of it is left: it was cut off, and the step runs again
+      }
+      // Stopped by the company itself (a hold, a take-over), or the heavy lock never came: not the bot's failure.
+      if (res.error === 'stopped') { await settle(chat('waiting')); return 'again'; }
+      if (res.error === 'busy') { await settle((x, st) => { chat('waiting')(x, st); x.pending = { what: `the ${step} step`, why: 'the heavy lock stayed busy' }; }); return 'wait'; }
+    }
+    git.trust(wt, repo.path);
+    let receipt = rec?.receipt;
+    if (!receipt) {
+      const said = readFacts(wt, t.code, { step }).result?.result ?? 'none';
+      receipt = { ok: Boolean(res.ok), result: said, error: res.error ?? null, costUsd: res.costUsd ?? null, refused: (res.refused ?? []).length, spoke: res.spoke !== false };
+      await store.update((st) => { if (st.attempts[a]) st.attempts[a].receipt = receipt; });
+      record('turn-ended', { ticket: t.id, bot: t.turn.bot, step, attempt: a, ...receipt });
+    }
+
+    const good = receipt.ok && receipt.result === 'done';
+    if (good && def?.after) {
+      // Looked at before committing: a clean tree with a moved HEAD means the commit is already there.
+      const there = git.isClean(wt) && git.head(wt) !== t.turn.headAtStart;
+      const dirty = !git.isClean(wt);
+      if (!there && (def.after === 'commit' || dirty)) {
+        const made = git.commitAll(wt, path.join(ticketDir(wt, t.code), FILES.commitMsg));
+        const sure = made.ok ? made : (def.after === 'commit-if-changed' && dirty ? commitStray(t, `changes made for ${t.code} in a chat with JB`) : made);
+        if (sure.ok) record('commit', { ticket: t.id, step, sha: sure.sha });
+      }
+      clear(wt, t.code, 'commitMsg');
+    }
+    let facts = factsOf(t, { step, attempt: good ? a : undefined, headAtStart: t.turn.headAtStart, planShaAtStart: t.turn.planShaAtStart, startedAt: t.turn.startedAt });
+    const view = { ok: receipt.ok && receipt.result !== 'none', error: receipt.error ?? (receipt.result === 'none' ? 'the bot left no result file' : null) };
+    let move = nextMove({ ...t, step }, facts, repo, view); // whether a TA/QA reviews is the repository's setting
+    // A step that must leave the code alone changed it: HEAD moved, or what is uncommitted is not what it was when
+    // the turn started (a Junior's unfinished work may lie there, and that is not this turn's doing). The change is
+    // newer than any review, so the ticket is placed again by what is really there.
+    if (good && AFTER_CODE.has(step) && (facts.headMoved || (t.turn.treeAtStart != null && treePrint(wt) !== t.turn.treeAtStart))) {
+      if (facts.changed) commitStray(t, `changes made during the ${step} step of ${t.code}`);
+      facts = factsOf(t);
+      const at = placeTicket(facts, t, repo);
+      move = at === 'finish' ? { finish: true } : { step: at, rounds: { plan: 0, code: 0, check: 0, ...t.rounds }, asks: 0, returnTo: null };
+    }
+    if (good) await fileNotes(t, repo, a, t.turn.bot);
+
+    const proof = good && !move.retry && move.escalate?.kind !== 'failed'
+      ? (step === 'review-plan' && facts.planVerdict ? { planReview: a } : step === 'review-code' && facts.review ? { review: a } : step === 'double-check' && facts.check ? { check: a } : null) : null;
+    const role = def?.bot ?? t.chat?.role ?? 'senior';
+    const common = (x, st) => {
+      x.costUsd = Number(((x.costUsd ?? 0) + (receipt.costUsd ?? 0)).toFixed(4));
+      if (proof) x.attempts = { ...x.attempts, ...proof };
+      // A turn that failed before the bot said anything left no conversation to pick up.
+      if (!receipt.ok && !receipt.spoke && x.sessions?.[role]) x.sessions[role].live = false;
+      chat(good ? 'acked' : 'waiting')(x, st);
+    };
+
+    if (move.escalate) {
+      const question = move.escalate.question;
+      await settle((x, st) => { common(x, st); if (move.escalate.kind === 'question') x.question = question; });
+      return toDoor(tk(t.id), move.escalate.kind, question, { bot: t.turn.bot, choices: move.escalate.kind === 'question' ? null : ['Try again', 'Drop it'] });
+    }
+    await settle((x, st) => {
+      common(x, st);
+      if (move.retry) { x.failures = (x.failures ?? 0) + 1; return; }
+      x.failures = 0;
+      if (move.finish) { x.stage = 'finish'; x.step = null; x.answer = null; x.question = null; x.answered = false; x.chat = null; return; }
+      x.answered = step === 'answer-junior'; // the Junior goes back to its step and finds the answer file
+      x.question = move.step === 'answer-junior' ? (facts.result?.question || facts.result?.summary || '') : null;
+      if (move.step !== step) x.answer = null;
+      Object.assign(x, { step: move.step, rounds: move.rounds, asks: move.asks, returnTo: move.returnTo, chat: null });
+    });
+    return 'again';
+  }
+
+  // ---------- the finish ----------
+
+  async function runFinish(t) {
+    const moved = await setStatus(t.id, 'dev review', clickup, cfg);
+    if (onHold(t.id)) return 'wait';
+    if (!moved.ok) return moved.busy ? pend(t.id, 'the move to dev review', moved.why) : toDoor(t, 'status', `the work is done, but the status could not be moved to dev review: ${moved.why}`, { choices: ['Try again', 'I moved it myself', 'Drop it'] });
+    record('status', { ticket: t.id, to: 'dev review', moved: moved.moved, left: moved.left });
+    await patch(t.id, (x) => { Object.assign(x, { stage: 'built', team: null, step: null, pending: null, builtAt: now(), why: null }); });
+    emit({ type: 'ticket', id: t.id });
+    return 'wait';
+  }
+
+  // ---------- JB's answers ----------
+
+  async function answered(t, item) {
+    const choice = item.answer.choice; const said = item.answer.text || choice || '';
+    if (DROP.has(choice)) {
+      await patch(t.id, (x) => { Object.assign(x, { stage: 'dropped', team: null, step: null, waiting: null, pending: null, why: 'JB dropped it' }); });
+      emit({ type: 'ticket', id: t.id });
+      return 'wait';
+    }
+    await patch(t.id, (x) => {
+      x.waiting = null; x.pending = null;
+      if (item.kind === 'question') x.answer = { question: x.question ?? item.question, text: said };
+      else if (item.kind === 'failed') { x.failures = 0; if (item.answer.text) x.answer = { question: item.question, text: item.answer.text }; }
+      else if (item.kind === 'deadlock') {
+        // JB's word goes to the Senior, and the rounds start again.
+        if (x.step === 'review-plan') { x.step = 'revise-plan'; x.rounds = { ...x.rounds, plan: 0 }; } else if (x.step === 'double-check') { x.step = 'fix-instructions'; x.rounds = { ...x.rounds, check: 0 }; }
+        x.failures = 0; x.answer = { question: item.question, text: said };
+      } else if (item.kind === 'setup') { if (choice === REPLACE) x.replace = true; }
+      else if (item.kind === 'status') { if (choice === 'I moved it myself' && x.stage === 'finish') Object.assign(x, { stage: 'built', team: null, step: null, builtAt: now() }); }
+      // every other kind is a hold: the answer lets the ticket go on from where it stood
+    });
+    emit({ type: 'ticket', id: t.id });
+    return 'again';
+  }
+
+  // ---------- the loop ----------
+
+  // One piece of work for one ticket. → 'again' when there may be more to do right away, 'wait' when not.
+  async function unit(id) {
+    const t = tk(id);
+    if (!t || t.team == null || !['setup', 'steps', 'finish'].includes(t.stage)) return 'wait';
+    if (t.turn) return finalize(t);
+    if (t.waiting?.door) {
+      const item = find(store.get(), t.waiting.door);
+      if (!item) { await patch(id, (x) => { x.waiting = x.waiting?.hold ? { hold: x.waiting.hold } : null; }); return 'again'; }
+      return item.answer ? answered(t, item) : 'wait';
+    }
+    if (t.waiting) return 'wait'; // on hold, or JB has taken it over
+    if (t.stage === 'setup') return runSetup(t);
+    if (t.stage === 'finish') return runFinish(t);
+    return startStep(t);
+  }
+
+  function kick(id) {
+    if (jobs.has(id)) return jobs.get(id);
+    const job = (async () => { for (let i = 0; i < 50; i++) if ((await unit(id)) !== 'again') break; })()
+      .catch((e) => { log(e); return pend(id, 'the Dispatcher', `an error: ${e?.message ?? e}`).catch(() => {}); })
+      .finally(() => { jobs.delete(id); });
+    jobs.set(id, job);
+    return job;
+  }
+
+  async function tick() {
+    if (!ready) return;
+    await assignTeams();
+    await Promise.all(Object.values(store.get().tickets).filter((t) => t.team != null).map((t) => kick(t.id)));
+  }
+
+  // ---------- hold, replace, recover ----------
+
+  async function stopOne(attempt) {
+    const mine = running.get(attempt);
+    if (mine) { try { await mine.stop(); } catch (e) { log(e); } }
+    await stopAttempt(attempt);
+  }
+
+  // The ticket is taken out of the bots' hands: whatever runs for it is stopped, nothing new starts, and JB decides.
+  async function hold(ticketId, { kind, question, choices = null } = {}) {
+    if (!tk(ticketId)?.code) return { ok: false, why: 'the company does not have that ticket' };
+    const attempts = await admission.holdTicket(ticketId, kind ?? 'held'); // from here on nothing of the ticket is admitted
+    for (const a of attempts) await stopOne(a);
+    const id = await raise(store, { ticket: ticketId, bot: null, kind: kind ?? 'held', question: String(question ?? ''), choices, blocking: true }, now());
+    await patch(ticketId, (x) => { x.waiting = { hold: kind ?? 'held', door: id }; x.pending = null; });
+    record('hold', { ticket: ticketId, kind, stopped: attempts.length });
+    emit({ type: 'door', id, ticket: ticketId }); emit({ type: 'ticket', id: ticketId });
+    // What the stopped processes left is taken in now, so no record of them outlives the hold.
+    await jobs.get(ticketId); await kick(ticketId);
+    return { ok: true, door: id, stopped: attempts.length };
+  }
+
+  // Puts a ticket where its facts say it stands: after a chat, after JB gave it back.
+  async function replace(ticketId) {
+    const t = tk(ticketId); const repo = repoOf(t);
+    if (!t?.worktree || !repo || t.turn) return { ok: false, why: 'the ticket cannot be placed now' };
+    git.trust(t.worktree, repo.path);
+    if (!git.isClean(t.worktree)) {
+      const made = git.commitAll(t.worktree, path.join(ticketDir(t.worktree, t.code), FILES.commitMsg));
+      if (!made.ok) commitStray(t, `changes made by hand on ${t.code}`);
+      clear(t.worktree, t.code, 'commitMsg');
+    }
+    const at = placeTicket(factsOf(t), t, repo);
+    await patch(ticketId, (x) => { Object.assign(x, at === 'finish' ? { stage: 'finish', step: null } : { stage: 'steps', step: at }, { failures: 0, asks: 0, returnTo: null, chat: null, returning: null }); });
+    emit({ type: 'ticket', id: ticketId }); again();
+    return { ok: true, step: at };
+  }
+
+  // After a start: every process the state still names is stopped, and what it left is sorted by its receipt.
+  // Reads the state, /proc and git. Makes no ClickUp call.
+  async function recover() {
+    for (const [id, a] of Object.entries(store.get().attempts ?? {})) {
+      await stopAttempt(id);
+      await store.update((st) => {
+        for (const m of st.chat ?? []) if (m.attempt === id && m.state === 'sent') m.state = 'waiting';
+        const t = a.ticket ? st.tickets[a.ticket] : null;
+        if (a.receipt && a.kind === 'turn' && t?.turn?.attempt === id) return; // it had ended: finalizing runs again on the first tick
+        delete st.attempts[id];
+        if (t?.turn?.attempt === id) t.turn = null; // cut off: nothing counts, and the step runs again
+      });
+    }
+    // A turn the state names with no attempt record behind it cannot be finished.
+    await store.update((st) => { for (const t of Object.values(st.tickets)) if (t.turn && !st.attempts[t.turn.attempt]) t.turn = null; });
+    ready = true;
+    emit({ type: 'ready' });
+  }
+
+  return {
+    tick, recover, ready: () => ready, queue, unqueue, pause, hold, rework, replace,
+    on: (fn) => { listeners.push(fn); },
+    turnOf: (botId) => turns.get(botId)?.turn ?? null,
+    feedOf: (botId) => feeds.get(botId) ?? null,
+    busy: () => jobs.size > 0,
+    idle: () => Promise.all([...jobs.values()]),
+  };
+}
