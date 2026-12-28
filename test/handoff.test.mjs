@@ -29,12 +29,16 @@ test('the ticket folder and its file names', () => {
 });
 test('an empty ticket folder gives no proof of anything', async () => {
   const w = await world(); const f = w.facts({ step: 'plan', headAtStart: w.head() });
-  assert.deepEqual({ ...f, head: null }, { head: null, planSha: null, planVerdict: null, changed: false, commitMsg: false, headMoved: false, clean: true, review: null, check: null, visible: false, pictures: false, instructions: false, answers: false, result: null });
+  assert.deepEqual({ ...f, head: null }, { head: null, planSha: null, planVerdict: null, planChanged: false, changed: false, commitMsg: false, headMoved: false, clean: true, review: null, check: null, visible: false, pictures: false, instructions: false, answers: false, result: null });
 });
 test('a verdict for an older plan does not count', async () => {
   const w = await world(); w.write('plan.md', '# v1'); w.write('plan-verdict.json', JSON.stringify({ verdict: 'APPROVED', planSha: sha(w.file('plan.md')), attempt: 'a1' }));
   assert.equal(w.facts({ attempt: 'a1' }).planVerdict, 'APPROVED'); assert.equal(w.facts({ attempt: 'a1' }).planSha, sha(w.file('plan.md')));
   w.write('plan.md', '# v2'); assert.equal(w.facts({ attempt: 'a1' }).planVerdict, null);
+});
+test('a revision is seen only when the plan is not the one the turn started with', async () => {
+  const w = await world(); w.write('plan.md', '# v1'); const v1 = sha(w.file('plan.md')); assert.equal(w.facts({ planShaAtStart: v1 }).planChanged, false);
+  w.write('plan.md', '# v2'); assert.equal(w.facts({ planShaAtStart: v1 }).planChanged, true);
 });
 test('a verdict from another attempt does not count, one from the recorded attempt does', async () => {
   const w = await world(); w.write('plan.md', '# v1'); w.write('plan-verdict.json', JSON.stringify({ verdict: 'CHANGES', planSha: sha(w.file('plan.md')), attempt: 'a1' }));

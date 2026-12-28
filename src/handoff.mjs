@@ -86,10 +86,10 @@ function picturesNewerThanHead(worktree, dir) {
   return walk(dir);
 }
 
-// opts: { step, attempt, proven, headAtStart, base, uiGlobs, startedAt }. `attempt` is given only while the turn
+// opts: { step, attempt, proven, headAtStart, planShaAtStart, base, uiGlobs, startedAt }. `attempt` is given only while the turn
 // that wrote the files is being finalized with an ok receipt; `proven` is the ticket's recorded attempts.
 export function readFacts(worktree, code, opts = {}) {
-  const { step, attempt, proven = {}, headAtStart, base, uiGlobs = [], startedAt } = opts;
+  const { step, attempt, proven = {}, headAtStart, planShaAtStart, base, uiGlobs = [], startedAt } = opts;
   const dir = ticketDir(worktree, code);
   const read = (name) => safeRead(worktree, path.join(dir, name));
   const fromAttempt = (a, recorded) => typeof a === 'string' && a.length > 0 && (a === attempt || a === recorded);
@@ -114,6 +114,7 @@ export function readFacts(worktree, code, opts = {}) {
   const globs = uiGlobs.map(globToRegex);
   return {
     head, planSha, planVerdict,
+    planChanged: Boolean(planSha) && planSha !== (planShaAtStart ?? null), // for a revision: the plan is not the one the turn started with
     changed: status != null && status.length > 0,
     commitMsg: (read(FILES.commitMsg) ?? '').trim().length > 0,
     headMoved: Boolean(head && headAtStart && head !== headAtStart),
