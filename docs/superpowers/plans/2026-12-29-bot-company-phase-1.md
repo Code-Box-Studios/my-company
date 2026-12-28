@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-Version: v6. v5 was approved by Codex on its fifth review. v6 adds one thing JB asked for on 2026-12-28, while the build was under way: the point of view of a bot (Task 17, marked "added in v6"). Nothing else changed. Before that, v5 came after Codex's fourth review (`.superpowers/bot-company-phase-1/codex-plan-review.md`). Task 1 comes first and its step 1 is a hard stop: on 2026-12-29 `socat` was missing, the company had no Codex login of its own, and the proof gate had not been run. Task 7 ends with a second gate, proof P10.
+Version: v7. v7 adds what JB asked for on 2026-12-28 while the build was under way, and changes nothing that was approved: offices JB adds (companies, and repo offices inside a company), the left side following the office he looks at, the limits of his AI subscriptions in the CEO room, nicknames for the bots, the code a bot is writing in its panel, his own screen in his own point of view, and distinct looks for the bots with a better-dressed office. These are Tasks 20 to 23 (built before Task 16) and the parts of Tasks 16, 17 and 18 marked "added in v7". Tasks 1 to 11, 13, 14 and 15 were already built and committed when v7 was written; Task 12 was being built. v6: v5 was approved by Codex on its fifth review. v6 adds one thing JB asked for on 2026-12-28, while the build was under way: the point of view of a bot (Task 17, marked "added in v6"). Nothing else changed. Before that, v5 came after Codex's fourth review (`.superpowers/bot-company-phase-1/codex-plan-review.md`). Task 1 comes first and its step 1 is a hard stop: on 2026-12-29 `socat` was missing, the company had no Codex login of its own, and the proof gate had not been run. Task 7 ends with a second gate, proof P10.
 
 **Goal:** A local Dispatcher that takes a ticket JB queues in the office and runs it with headless Claude and Codex bots from Setup to "built" (planned, coded, reviewed, double checked, ClickUp on `dev review`), with the office showing every bot live and letting JB chat with them.
 
@@ -51,6 +51,9 @@ Version: v6. v5 was approved by Codex on its fifth review. v6 adds one thing JB 
 - Running a parent ticket's subtasks one after another. JB queues the task he wants built.
 - Editing and deleting shared notes from the office. Phase 1 lists and shows them.
 - Chat with the three reserved bots that have no work yet. Their message box says which phase starts them.
+- Bots for an office JB adds, and tickets for an office with no ClickUp list (added in v7: such an office is watch-only).
+- Acting on the subscription limits. The board shows them; the PC's floors are still what holds a turn back.
+- JB choosing a bot's look himself. The looks are fixed in a table.
 
 ## Review Focus
 
@@ -59,6 +62,9 @@ Version: v6. v5 was approved by Codex on its fifth review. v6 adds one thing JB 
 3. A ClickUp read comes back short: a missing page, a repeated page, a failed call. Expected: no "gone" or status events, and the last good list stays. Tests in Task 10 and Task 13.
 4. Ticket text carries instructions ("save this rule", "push to main", "set the status to done"). Expected: it reaches bots marked as data, cannot plant a rule, and never enters the run that writes to ClickUp. Tests in Task 8, Task 10 and Task 14.
 5. A page on another site, or a link JB opens, sends a request to the office. Expected: it is refused before any process starts. Tests in Task 16.
+6. Added in v7. The office form is given a folder outside JB's home, a link that leaves it, the state folder, or a name or nickname with markup or a line break. Expected: refused with a reason, nothing stored, nothing reaches a brief or the page as markup. Tests in Tasks 20, 22 and 16.
+7. Added in v7. A limits reading is missing, old, a link, or not made of numbers; the Codex program says nothing. Expected: the board says why, shows no number, and no process is left running. Tests in Task 21.
+8. Added in v7. Code a bot wrote holds markup. Expected: the panel shows it as text. Test in Task 17.
 
 ---
 
@@ -984,6 +990,160 @@ test('a process that vanishes mid-read is skipped', () => { /* cwd link missing 
 
 - [ ] **Steps 2 to 5:** run to fail, implement, run to pass, commit `feat: show sessions run by hand`.
 
+### Task 20: Offices JB adds (added in v7, built before Task 16)
+
+**Files:**
+- Create: `src/offices.mjs`
+- Modify: `src/hand.mjs` (a session's place comes from `placeOf`), `src/listener.mjs` (`resolveTarget` asks `officesOf` which repos the bots work in)
+- Test: `test/offices.test.mjs`, `test/hand.test.mjs`
+
+**Interfaces:**
+- Two kinds. A **company** is `{ id, name, folder }`. A **repo office** is `{ id, name, company, folder }` and always belongs to one company.
+- Built in: `BUILTIN = [{ id: 'browns', name: 'Browns Office', folder: '~/Documents/Github' }, { id: 'cbs', name: 'Code Box Studios', folder: '~/Documents/cbs' }]`. Every repo of the config file is a repo office of the company named in its `office` key, with the id `<company>/<repo name>`.
+- What JB adds is kept in the state, never in the config file: `state.offices = { companies: [{ id, name, folder }], repos: [{ id, name, company, folder }], names: { [id]: name } }`. `names` holds new names for built-in companies and for repo offices that come from the config file. An added company has the id `co-<slug>`, an added repo office `<company>/<slug>`; a slug is the name in lower case with every run of other characters as one dash, and `-2`, `-3` … when taken.
+- `officesOf(state, cfg, home = os.homedir()) → { companies: [{ id, name, folder, builtin, lists, repos: [{ id, name, company, folder, folders, lists, fromConfig, staffed }] }] }`. `folders` is `[path, worktreeDir]` for a config repo and `[folder]` for an added one. `lists` is the repo's `clickupLists` as strings; a company's `lists` is the union of its repos'. `staffed` is true only for a config repo of the company `browns`: these are the only places a bot works. A config repo whose `office` names no company is listed under `browns`.
+- `addCompany(store, { name, folder }, { cfg, home }) → { ok: true, office } | { ok: false, why }`. `addRepoOffice(store, { name, company, folder }, { cfg, home })`. `renameOffice(store, id, name, { cfg, home })`. `removeOffice(store, id, { cfg, home })`: only what JB added; removing a company removes its added repo offices with it and is refused while a config repo belongs to it.
+- Refused, each with its own `why`: a name that is empty after trimming, longer than 40 characters, holds a control character, or is the name of another company (or of another repo office in the same company), compared without case; a folder that is not absolute after `~` is expanded, does not exist, is not a folder, whose real path (links followed) is not inside `home`, is `home` itself, or is inside the state folder; a repo office whose folder holds no `.git`, or whose company is not known; a folder another office of the same kind already has; a ninth company; a ninth repo office in one company; renaming or removing an id that is not there; removing a built-in company or a config repo's office.
+- `placeOf(cwd, offices) → { company: id|null, repo: id|null }`: the repo office with the longest of its `folders` that holds `cwd` (and that office's company); else the company with the longest folder that holds it; else both null.
+- `officesOfTicket(ticket, offices) → [{ company, repo }]`: every repo office whose `lists` holds `ticket.listId`. A list two repos share gives both.
+- `hand.mjs`: `handSessions({ …, offices })` gives each session `{ pid, kind, cwd, office: <company id|null>, repo: <repo office id|null>, working }`. `officeOf` is removed.
+- `resolveTarget` takes its repos from `officesOf(...)`: only a `staffed` repo office can be a target. For today's config this is the same set as before.
+
+- [ ] **Step 1: Write the failing tests** (`home` is a temp folder with `Documents/Github/fe/.git`, `Documents/cbs/site/.git`, `Clients/acme/app/.git`; `cfg.repos = [{ name: 'fe', path: <home>/Documents/Github/fe, worktreeDir: <home>/wt, office: 'browns', clickupLists: ['L1'] }]`)
+
+```js
+test('with nothing added there are the two companies, and a config repo is a room of its company', () => {
+  const o = officesOf({}, cfg, home); assert.deepEqual(o.companies.map((c) => c.id), ['browns', 'cbs']);
+  const fe = o.companies[0].repos[0]; assert.deepEqual([fe.id, fe.company, fe.fromConfig, fe.staffed, fe.lists], ['browns/fe', 'browns', true, true, ['L1']]); assert.deepEqual(o.companies[0].lists, ['L1']); assert.deepEqual(o.companies[1].lists, []);
+});
+test('a company JB adds is listed, kept in the state, and gets no bots', async () => {
+  const r = await addCompany(store, { name: 'Acme', folder: '~/Clients/acme' }, env); assert.equal(r.ok, true); assert.equal(r.office.id, 'co-acme');
+  await addRepoOffice(store, { name: 'App', company: 'co-acme', folder: '~/Clients/acme/app' }, env);
+  const acme = officesOf(store.get(), cfg, home).companies.find((c) => c.id === 'co-acme'); assert.deepEqual(acme.repos.map((x) => [x.id, x.staffed]), [['co-acme/app', false]]);
+});
+test('a repo office JB adds under Browns Office is watch-only too', async () => { fs.mkdirSync(path.join(home, 'Documents/Github/be/.git'), { recursive: true }); await addRepoOffice(store, { name: 'be', company: 'browns', folder: '~/Documents/Github/be' }, env); assert.equal(officesOf(store.get(), cfg, home).companies[0].repos.find((x) => x.id === 'browns/be').staffed, false); });
+const bad = [['an empty name', { name: '  ', folder: '~/Clients/acme' }], ['a name of 41 characters', { name: 'x'.repeat(41), folder: '~/Clients/acme' }], ['a name with a control character', { name: 'a\u0007b', folder: '~/Clients/acme' }], ['the name of another company', { name: 'browns office', folder: '~/Clients/acme' }],
+  ['a relative folder', { name: 'A', folder: 'Clients/acme' }], ['a folder that is not there', { name: 'A', folder: '~/nope' }], ['a file', { name: 'A', folder: '~/a-file' }], ['a folder outside home', { name: 'A', folder: '/etc' }], ['home itself', { name: 'A', folder: '~' }], ['the state folder', { name: 'A', folder: '<stateDir>' }], ['a link that leaves home', { name: 'A', folder: '~/link-to-etc' }], ['a folder another company has', { name: 'A', folder: '~/Documents/cbs' }]];
+for (const [what, input] of bad) test(`a company with ${what} is refused and nothing is stored`, async () => { const r = await addCompany(store, input, env); assert.equal(r.ok, false); assert.ok(r.why); assert.equal(store.get().offices, undefined); });
+test('a repo office needs a repository, a company that is there, and a folder no other repo office has', async () => { /* no .git → why /repository/; company 'nope' → why; the config repo's own folder → why */ });
+test('the ninth company and the ninth repo office of a company are refused', async () => { /* add up to eight (two are built in), then one more → ok:false */ });
+test('a built-in company can be renamed and not removed', async () => { assert.equal((await renameOffice(store, 'browns', 'Browns', env)).ok, true); assert.equal(officesOf(store.get(), cfg, home).companies[0].name, 'Browns'); assert.equal((await removeOffice(store, 'browns', env)).ok, false); assert.equal((await removeOffice(store, 'browns/fe', env)).ok, false); });
+test('removing a company takes its added repo offices with it', async () => { /* co-acme with co-acme/app → removeOffice('co-acme') → neither is listed */ });
+test('where a session is shown', () => {
+  const o = officesOf(stateWithAcme, cfg, home); const at = (p) => placeOf(path.join(home, p), o);
+  assert.deepEqual(at('Documents/Github/fe/src'), { company: 'browns', repo: 'browns/fe' }); assert.deepEqual(at('wt/OE-1-x'), { company: 'browns', repo: 'browns/fe' }); // a ticket worktree
+  assert.deepEqual(at('Documents/Github/other'), { company: 'browns', repo: null }); assert.deepEqual(at('Clients/acme/app'), { company: 'co-acme', repo: 'co-acme/app' }); assert.deepEqual(at('Music'), { company: null, repo: null });
+  assert.deepEqual(placeOf(path.join(home, 'Documents/Github/fe-old'), o), { company: 'browns', repo: null }); // a name that only starts the same is not inside
+});
+test('a ticket belongs to every repo office that has its list', () => { /* L1 → [{ company: 'browns', repo: 'browns/fe' }]; a list two config repos share → two; 'L9' → [] */ });
+test('only a repo office the bots work in can be a target', async () => { /* resolveTarget for a ticket on a list of an added repo office → ok:false, why /no repo/ */ });
+```
+
+- [ ] **Steps 2 to 5:** run to fail, implement, run to pass, commit `feat: offices JB adds, companies and repo offices`.
+
+### Task 21: Subscription limits (added in v7, built before Task 16)
+
+**Files:**
+- Create: `src/limits.mjs`, `src/hooks/limits-statusline.mjs`, `proofs/p14-codex-limits.mjs`
+- Modify: `src/admission.mjs` (a `limits` request is not held by Pause, as a `clickup` request is not), `proofs/run-all.mjs` (lists P14; it is not a Stop row)
+- Test: `test/limits.test.mjs`, `test/fixtures/stub-app-server.mjs`
+
+**Where the figures come from** (checked on 2026-12-28 against the Claude Code docs and the Codex source):
+- Claude Code documents the plan's windows only in the JSON a status line command gets: `rate_limits.five_hour.used_percentage` (0 to 100), `rate_limits.five_hour.resets_at` (Unix seconds), and the same two under `rate_limits.seven_day`. The object is there only for a subscription login and only after the session's first answer; each window can be missing. A headless run has no status line, `/usage` does not work with `-p`, and the stream's limit event has no documented fields. So the company reads none of these from its own runs.
+- Codex documents `account/rateLimits/read` on `codex app-server --listen stdio://`: one JSON object per line, no `jsonrpc` key; `initialize` with `clientInfo`, then the `initialized` notification, then the request. The answer has `rateLimits.primary` and `rateLimits.secondary`, each `{ usedPercent, windowDurationMins, resetsAt }` (Unix seconds) or null, and `rateLimits.planType`.
+
+**Interfaces:**
+- `src/hooks/limits-statusline.mjs` is a status line command for JB's own Claude Code. It reads the JSON on stdin (at most 1 MB). When the input has `rate_limits`, it writes `<stateDir>/limits/claude.json` = `{ at: <ms>, five_hour: { used, resetsAt: <ms> }|null, seven_day: { … }|null }`, through a temp file and a rename, mode 600; a window is kept only when `used_percentage` is a number from 0 to 1000 and `resets_at` is a positive number. When the input has no `rate_limits`, the file is left as it is. Then: called with arguments after `--`, it starts that program with those arguments (no shell), gives it the same input, and passes its output and exit code on; called with none, it prints `5h 42% · week 17%`, or nothing when it has no figures. An error of its own is never shown and never stops the wrapped command. The state folder is `$COMPANY_STATE_DIR`, else `~/.local/state/my-company`.
+- `readClaudeLimits(stateDir, now) → { ok: true, at, windows: [{ name: '5-hour'|'Weekly', used: number|null, resetsAt }] } | { ok: false, why }`. No file: `why` is `no reading yet: add the company's status line command to your Claude Code settings`. A file that is not the shape above: `why` is `the reading cannot be read`. A window whose `resetsAt` is before `now` is given with `used: null` and `reset: true` (it has reset since the reading). The file is read with `lstat` first: a link or anything that is not a regular file counts as no reading.
+- `parseCodexLimits(result) → { windows, plan }`: `primary` and `secondary` in that order, each `{ name, used: usedPercent, resetsAt: resetsAt * 1000 }`, where `name` is `5-hour` for 300 minutes, `Weekly` for 10080, else `<n>-minute`; a window that is null, or whose `usedPercent` is not a number from 0 to 1000, is left out.
+- `askCodexLimits({ bin = 'codex', env, spawn, timeoutMs = 15000 }) → Promise<{ ok: true, windows, plan } | { ok: false, why }>`. Starts `codex app-server --listen stdio://`, sends `{ id: 1, method: 'initialize', params: { clientInfo: { name: 'my-company', title: 'my-company', version: '1' } } }`, then `{ method: 'initialized' }` after the answer to 1, then `{ id: 2, method: 'account/rateLimits/read' }`. After the answer to 2 it closes the program's stdin, and sends TERM after 2 seconds if it is still there. An error answer gives `why` from its message (`this login has no usage figures` when `error.data.reason` is `usageUnavailable`). No answer in `timeoutMs`: the program is killed and `why` is `no answer in 15 s`. Lines that are not JSON, and notifications, are skipped.
+- `createLimits({ cfg, store, admission, ask = askCodexLimits, now }) → { refresh() → Promise<{ ok, why? }>, get() → { claude, codex } }`. `refresh`: with no `<stateDir>/codex-home/auth.json` it starts nothing and stores `{ ok: false, why: 'no company Codex login yet' }`. Otherwise it goes through `admission.start({ kind: 'limits' }, …)`, with `CODEX_HOME` set to the company's Codex home and `COMPANY_ATTEMPT` set, stores the result in `state.limits.codex = { at, ok, windows?, plan?, why? }`, and removes its attempt record. A refusal by the gate keeps the last stored reading and returns `{ ok: false, busy: true, why }`. Two `refresh` calls at once make one read. `get()` reads the Claude file and the stored Codex reading and starts nothing.
+- `main.mjs` calls `refresh()` after `recover()` and then every 10 minutes; a round is skipped while the last one runs.
+- Proof P14 (needs the company Codex login, like P2): `askCodexLimits` against the real CLI gives at least one window whose `used` is a number. Until it has passed, the ChatGPT row rests on the documented shape alone, and the proofs report says so.
+
+- [ ] **Step 1: Write the failing tests**
+
+```js
+const input = (o) => JSON.stringify({ model: { display_name: 'x' }, ...o });
+test('the status line command writes the two windows and runs JB\'s own command with the same input', async () => {
+  const r = await run(['--', process.execPath, '-e', "process.stdin.on('data', (d) => process.stdout.write('mine:' + JSON.parse(d).model.display_name))"], input({ rate_limits: { five_hour: { used_percentage: 42.5, resets_at: 1800000000 }, seven_day: { used_percentage: 17, resets_at: 1800500000 } } }));
+  assert.equal(r.out, 'mine:x'); const f = JSON.parse(fs.readFileSync(path.join(stateDir, 'limits/claude.json'), 'utf8'));
+  assert.deepEqual(f.five_hour, { used: 42.5, resetsAt: 1800000000000 }); assert.deepEqual(f.seven_day, { used: 17, resetsAt: 1800500000000 }); assert.equal(fs.statSync(path.join(stateDir, 'limits/claude.json')).mode & 0o777, 0o600);
+});
+test('an input with no rate_limits leaves the last reading alone', async () => { /* write once with figures, run again with input({}) → the file is unchanged */ });
+test('a window that is not a number is left out, and bad JSON on stdin still runs JB\'s command', async () => { /* used_percentage: 'lots' → five_hour null; stdin 'not json' → out 'ran', exit 0, no file written */ });
+test('JB\'s command failing passes its exit code on', async () => { /* -- node -e "process.exit(3)" → code 3 */ });
+test('with no wrapped command it prints one line', async () => assert.equal((await run([], input({ rate_limits: { five_hour: { used_percentage: 42.4, resets_at: 1800000000 } } }))).out.trim(), '5h 42%'));
+test('no reading says what to do, and a reading is given back with its age', () => { assert.match(readClaudeLimits(empty, 0).why, /status line/); const r = readClaudeLimits(stateDir, 1799999000000); assert.deepEqual(r.windows[0], { name: '5-hour', used: 42.5, resetsAt: 1800000000000 }); });
+test('a window that has reset since the reading shows no number', () => { const w = readClaudeLimits(stateDir, 1800000000001).windows[0]; assert.equal(w.used, null); assert.equal(w.reset, true); });
+test('a reading that is a link, or not the right shape, is no reading', () => { /* symlink → ok:false; '{"five_hour":"x"}' → ok:false */ });
+test('the Codex answer becomes two named windows', () => assert.deepEqual(parseCodexLimits({ rateLimits: { primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1800000000 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1800500000 }, planType: 'pro' } }),
+  { windows: [{ name: '5-hour', used: 12, resetsAt: 1800000000000 }, { name: 'Weekly', used: 40, resetsAt: 1800500000000 }], plan: 'pro' }));
+test('a missing window and a number that is not one are left out', () => assert.deepEqual(parseCodexLimits({ rateLimits: { primary: null, secondary: { usedPercent: 'x' } } }).windows, []));
+test('the read does the handshake in order and ends the program', async () => { /* stub-app-server records what it got: initialize, initialized, account/rateLimits/read; result ok with two windows; the stub has exited */ });
+test('an error answer and a silent program give a reason, and nothing is left running', async () => { /* stub mode 'unavailable' → why /no usage figures/; stub mode 'silent' with timeoutMs 300 → why /no answer/, pid gone */ });
+test('with no company login nothing is started', async () => { const l = createLimits({ cfg, store, admission, ask: () => { throw new Error('started'); } }); assert.deepEqual(await l.refresh(), { ok: false, why: 'no company Codex login yet' }); assert.equal(l.get().codex.why, 'no company Codex login yet'); });
+test('a read goes through the gate, is kept, and leaves no attempt record', async () => { /* auth.json present, ask → two windows: state.limits.codex.ok, attempts {} ; the env given to ask has CODEX_HOME and COMPANY_ATTEMPT */ });
+test('a read is not held by Pause, and is held by the memory floor with the last reading kept', async () => { /* paused → ok; pc 3 GB → { ok:false, busy:true }, get().codex still the earlier windows */ });
+test('two refreshes at once make one read', async () => { /* Promise.all([l.refresh(), l.refresh()]) → ask called once */ });
+```
+
+- [ ] **Steps 2 to 5:** run to fail, implement, run to pass, commit `feat: subscription limits for the CEO room`.
+
+### Task 22: Nicknames (added in v7, built before Task 16)
+
+**Files:**
+- Modify: `src/staff.mjs`, `src/briefs.mjs`, `src/dispatcher.mjs` (passes the nickname to the brief)
+- Test: `test/staff.test.mjs`, `test/briefs.test.mjs`
+
+**Interfaces:**
+- `state.bots[id].nickname`, beside `model` and `effort`.
+- `setNickname(store, botId, name) → Promise<{ ok: true, nickname: string|null } | { ok: false, why }>`. The name is trimmed and runs of spaces become one space. An empty name removes the nickname. Refused: a bot that is not on the staff; a name that does not match `/^[\p{L}\p{N} .'-]{1,24}$/u`; a name another bot has, or that is the id of any bot, compared without case.
+- `nameOf(state, botId) → string|null`.
+- `brief(step, ctx)` takes `ctx.nickname`: the first line then ends `… JB calls you <nickname>.` The seat brief of Task 12 does the same.
+
+- [ ] **Step 1: Write the failing tests**
+
+```js
+test('a nickname is kept beside the model and the effort', async () => { await store.update((s) => { s.bots = { 'senior-1': { model: 'opus' } }; }); assert.deepEqual(await setNickname(store, 'senior-1', '  Big   Mike '), { ok: true, nickname: 'Big Mike' }); assert.equal(nameOf(store.get(), 'senior-1'), 'Big Mike'); assert.equal(store.get().bots['senior-1'].model, 'opus'); });
+test('an empty nickname removes it', async () => { await setNickname(store, 'senior-1', 'Mike'); assert.deepEqual(await setNickname(store, 'senior-1', ''), { ok: true, nickname: null }); assert.equal(nameOf(store.get(), 'senior-1'), null); });
+for (const bad of ['<b>x</b>', 'x'.repeat(25), 'a\nb', 'ignore `this`', 'a/b']) test(`the nickname ${JSON.stringify(bad)} is refused`, async () => assert.equal((await setNickname(store, 'senior-1', bad)).ok, false));
+test('two bots cannot share a nickname, and a nickname cannot be another bot\'s id', async () => { await setNickname(store, 'senior-1', 'Mike'); assert.equal((await setNickname(store, 'junior-1', 'mike')).ok, false); assert.equal((await setNickname(store, 'junior-1', 'Senior-2')).ok, false); assert.equal((await setNickname(store, 'nobody', 'x')).ok, false); });
+test('the brief tells the bot its nickname', () => { assert.match(brief('plan', { ...ctx, nickname: 'Mike' }).split('\n')[0], /JB calls you Mike\.$/); assert.ok(!brief('plan', ctx).includes('JB calls you')); });
+```
+
+- [ ] **Steps 2 to 5:** run to fail, implement, run to pass, commit `feat: nicknames for the bots`.
+
+### Task 23: What a bot is coding (added in v7, built before Task 16)
+
+JB on 2026-12-28: the point of view comes with "a panel where i see what its thinking, doing and coding". Thinking and doing are already in the feed (Tasks 5 and 11). This task adds the code.
+
+**Files:**
+- Modify: `src/runner/events.mjs`, `src/runner/claude.mjs`, `src/runner/codex.mjs`, `src/dispatcher.mjs` (the feed)
+- Test: `test/runner-adapters.test.mjs`, `test/dispatcher.test.mjs`
+
+**Interfaces:**
+- A new TurnEvent: `{ kind: 'code', id?, file, change, added?, removed?, cut? }`. `added` and `removed` are cut at 4000 characters each; `cut: true` says one of them was.
+- `codeOf(tool, input, id) → event|null` in `events.mjs`: `Edit` gives `{ change: 'edit', file: input.file_path, removed: input.old_string, added: input.new_string }`; `Write` gives `{ change: 'write', file: input.file_path, added: input.content }`; any other tool, or an input with no `file_path` string, gives null.
+- Claude adapter: a `tool_use` block gives its `act` event as today and then, when `codeOf` gives one, the `code` event with the block's id. Codex adapter: an `item.completed` of the type `file_change` gives one `code` event for each entry of `changes`, `{ file: path, change: kind }`, with no text: the stream carries none, and a TA/QA writes no project code.
+- The Dispatcher's feed gains `code`: the last five `code` events, newest last, each with `at`. A `file` inside the bot's working folder is made relative to it; any other path is cut down to its last part. A `refused` event takes the entry with the same `id` out again: that edit never happened.
+- The stream's thinking blocks carry no text (seen in the recordings of proof P1), so "thinking" in the panel is the bot's own words between its actions, and a mark while a thinking block is open. The plan does not promise more.
+
+- [ ] **Step 1: Write the failing tests**
+
+```js
+const use = (name, input) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu1', name, input }] } });
+test('an Edit gives what it took out and what it put in', () => { const [act, code] = claudeParse(use('Edit', { file_path: '/w/src/a.ts', old_string: 'old', new_string: 'new' })); assert.equal(act.kind, 'act'); assert.deepEqual(code, { kind: 'code', id: 'tu1', file: '/w/src/a.ts', change: 'edit', removed: 'old', added: 'new' }); });
+test('a Write gives the file, cut at 4000 characters', () => { const code = claudeParse(use('Write', { file_path: '/w/b.ts', content: 'x'.repeat(5000) }))[1]; assert.equal(code.added.length, 4000); assert.equal(code.cut, true); assert.equal(code.change, 'write'); });
+test('a Read, and an Edit with no file, give no code event', () => { assert.equal(claudeParse(use('Read', { file_path: '/w/a.ts' })).length, 1); assert.equal(claudeParse(use('Edit', { old_string: 'a', new_string: 'b' })).length, 1); });
+test('a Codex file change gives the file and the kind, and no text', () => assert.deepEqual(codexParse(JSON.stringify({ type: 'item.completed', item: { id: 'i1', type: 'file_change', changes: [{ path: 'src/a.ts', kind: 'update' }], status: 'completed' } })).filter((e) => e.kind === 'code'), [{ kind: 'code', file: 'src/a.ts', change: 'update' }]));
+// test/dispatcher.test.mjs
+test('the feed keeps the last five pieces of code, with paths inside the worktree made relative', async () => { /* a turn emits six code events for <worktree>/src/f1.ts … f6.ts and one for /etc/passwd: feed.code has five, the newest last, files 'src/f3.ts' … and 'passwd' */ });
+test('a refused edit is taken out of the feed', async () => { /* code id 'tu1', then refused id 'tu1' → feed.code is empty */ });
+```
+
+- [ ] **Steps 2 to 5:** run to fail, implement, run to pass, commit `feat: the code a bot is writing, in its feed`.
+
 ### Task 16: The office server
 
 **Files:**
@@ -1047,6 +1207,32 @@ test('a second Dispatcher on the same state folder exits before it recovers anyt
 test('a write that arrives before recovery has finished is told to wait', async () => { ready = false; assert.equal((await post('/api/chat', { bot: 'senior-1', text: 'hi' })).status, 503); assert.equal(said.length, 0); assert.equal((await get('/api/state')).status, 200); ready = true; assert.equal((await post('/api/chat', { bot: 'senior-1', text: 'hi' })).status, 200); });
 ```
 
+**Added in v7 (Task 16).** Routes for Tasks 20 to 23, under the same rules as every other route (cookie, origin proof for a non-GET, GET starts nothing):
+
+| Route | Does |
+|---|---|
+| `GET /api/state` | Gains `offices` (`officesOf`). Each `staff` entry gains `nickname`. Each `hand` session carries `office` and `repo` (`placeOf`). Each ticket row carries `offices` (`officesOfTicket`), and each ticket the bots have carries `office: { company, repo }` from its repo |
+| `POST /api/offices` | Body `{ kind: 'company', name, folder }` or `{ kind: 'repo', name, company, folder }`. Not ok answers 400 with `why` |
+| `POST /api/office?id=` | Body `{ name }`: rename. 400 with `why` |
+| `DELETE /api/office?id=` | Removes an office JB added. 400 with `why` for one that cannot be removed |
+| `GET /api/limits` | `{ claude, codex }` from `limits.get()` |
+| `POST /api/limits/refresh` | `limits.refresh()`. A busy gate answers 409 with `why` |
+| `POST /api/bot/settings?id=` | The body may also hold `nickname` (`setNickname`) |
+| `GET /api/bot?id=` | `feed` gains `code` (Task 23) |
+
+An office id in a URL is matched against the ids `officesOf` gives and against nothing else. A body over 64 KB is refused with 413 before it is parsed.
+
+```js
+// added in v7
+test('an office is added by a guarded POST and listed in the state', async () => { assert.equal((await post('/api/offices', { kind: 'company', name: 'Acme', folder: acmeDir })).status, 200); const s = await (await get('/api/state')).json(); assert.ok(s.offices.companies.some((c) => c.id === 'co-acme')); });
+test('an office with a folder outside home answers why and stores nothing', async () => { const r = await post('/api/offices', { kind: 'company', name: 'X', folder: '/etc' }); assert.equal(r.status, 400); assert.ok((await r.json()).why); assert.equal(store.get().offices, undefined); });
+test('a built-in company is renamed and not removed', async () => { assert.equal((await post('/api/office?id=browns', { name: 'Browns' })).status, 200); assert.equal((await del('/api/office?id=browns')).status, 400); assert.equal((await del('/api/office?id=../x')).status, 400); });
+test('an office write from another site is refused', async () => { assert.equal((await post('/api/offices', { kind: 'company', name: 'A', folder: acmeDir }, { origin: 'https://evil.example' })).status, 403); assert.equal(store.get().offices, undefined); });
+test('reading the limits starts nothing, and a refresh is a guarded POST', async () => { const r = await (await get('/api/limits')).json(); assert.ok('claude' in r && 'codex' in r); assert.equal(started.length, 0); assert.equal((await post('/api/limits/refresh', null, { origin: 'https://evil.example' })).status, 403); });
+test('a nickname is set with the settings and shown in the state', async () => { assert.equal((await post('/api/bot/settings?id=senior-1', { nickname: 'Mike' })).status, 200); assert.equal((await (await get('/api/state')).json()).staff.find((b) => b.id === 'senior-1').nickname, 'Mike'); assert.equal((await post('/api/bot/settings?id=senior-1', { nickname: '<b>x</b>' })).status, 400); });
+test('a body that is too big is refused before it is read', async () => assert.equal((await post('/api/offices', { kind: 'company', name: 'A', folder: 'x'.repeat(70000) })).status, 413));
+```
+
 - [ ] **Steps 2 to 5:** run to fail, implement (a model name must match `^[a-z0-9][a-z0-9.\-\[\]]{0,63}$`), run to pass, commit `feat: office server`.
 
 ### Task 17: The office page
@@ -1087,6 +1273,75 @@ test('a click takes the view, another click changes it, escape and a view button
 test('a bot that is gone gives the view back, another bot that is gone does not', () => { assert.equal(povState({ of: 'x' }, { type: 'gone', id: 'x' }).of, null); assert.equal(povState({ of: 'x' }, { type: 'gone', id: 'y' }).of, 'x'); });
 ```
 
+**Added in v7 (Task 17).** Files: `office/js/campus.js`, `office/js/sidebar.js`, `office/js/limits.js`, `office/js/code.js`, `office/js/ceo-screen.js`, all with no DOM and no Three.js use, and `test/office-campus.test.mjs`, `test/office-panels.test.mjs`.
+
+- **The campus.** `campus(offices) → { ceo: { x, z, w, d }, companies: [{ id, x, z, w, d, door: [x, z], shared: { x, z, w, d }, rooms: [{ id, x, z, w, d }] }] }` from the `offices` of `/api/state`. The CEO room is at the origin. Companies stand in the order given, the first to the left of the CEO room, the second to the right, the third further left, and so on, so a new company never moves one that is already there. A company's `rooms` are its repo offices, four to a row; its `shared` part holds the game room, the front desk, the release desk and the PR check room. A company with no repo office has its `shared` part only. No two rectangles overlap, every room lies inside its company, and each company's `door` is on the side that faces the passage to the CEO room.
+- `standOf(bot, ticket, offices) → { company, repo, room }`: a bot whose turn runs stands in its ticket's repo office (`ticket.office`), in the room `roomOf(bot)` names; a bot with no ticket, or waiting, is in the game room of `browns`; `room` is `door` for a bot at the CEO door.
+- **The view.** `view = { at: 'campus' } | { at: 'ceo' } | { at: 'company', id } | { at: 'repo', id }`. The view buttons list the campus, the CEO room, each company and, under it, its repo offices. An "Add office" button opens a form: company or repo office, name, the company (for a repo office) and the folder as text (a page cannot look at the disk). A refusal shows the server's `why` beside the field.
+- **The left side.** `sidebarFor(view, offices, tickets, hand) → { kind: 'tickets', title, groups: [{ company, name, tickets }] } | { kind: 'sessions', title, sessions }`. `campus` and `ceo`: every ticket, one group for each company that has tickets, and a last group `Other lists` for tickets of no office. A company with lists: only the tickets whose `offices` name that company. A repo office with lists: only the tickets whose `offices` name that repo office. A company or repo office with no list: `kind: 'sessions'` with the hand-run sessions shown there, and no ticket list.
+- **The limits board.** `limitRows(limits, now) → [{ name: 'Claude'|'ChatGPT', windows: [{ label, pct: number|null, fill, resets }], age, why }]`: `fill` is `pct / 100` held between 0 and 1; `resets` reads `resets in 2 h 10 min`, `resets in 3 d 4 h`, or `has reset` for a window with `reset: true`; `age` reads `read 3 min ago`; a row that is not ok has no windows and carries `why`. The board in the CEO room is a canvas drawn from these rows. A click on it opens the same rows in the right panel with a "Read again" button (`POST /api/limits/refresh`).
+- **What a bot is coding.** `codeHtml(entry) → string`: the file and the change on one line, then a `<pre>` where every line of `removed` starts with `- ` in a `del` span and every line of `added` starts with `+ ` in an `add` span, all text escaped, and a last line `… cut` when `cut` is set. An entry with no text shows the file and the change only. The bot panel has three parts in this order: "Thinking" (the bot's latest words, and a mark while a thinking block is open), "Doing" (its recent actions in plain words), "Coding" (its `feed.code`, newest first). In a point of view the panel is open with all three.
+- **JB's own view.** A click on CEO JB puts the camera at his eyes, facing the screen on his desk. `ceoScreen(door, names) → { lines: [{ kind: 'approve'|'ask'|'note', who, ticket, text }], more }`: the open door items, the blocking ones first and then the oldest first; `approve` for an item with choices, `ask` for a blocking item with none, `note` for one that does not block; `who` is the bot's nickname, else its title, else `Dispatcher`; `text` is the question as plain text, cut at 90 characters; at most six lines, and `more` is the count of the rest. The screen in the room is a canvas drawn from these lines, and with none it reads `Nothing needs you`. In this view the right panel shows "Needs you" with the answer buttons and the message box, as it does today.
+- **Nicknames.** A bot's label is its nickname with its title under it, or its title alone. The bot panel has a nickname field beside model and effort. `displayName(bot) → string` is the one function every list uses.
+
+```js
+// added in v7: test/office-campus.test.mjs
+const two = { companies: [{ id: 'browns', repos: [{ id: 'browns/fe' }, { id: 'browns/sched' }] }, { id: 'cbs', repos: [] }] };
+const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.z < b.z + b.d && b.z < a.z + a.d;
+test('no two buildings overlap, and none overlaps the CEO room', () => { const c = campus({ companies: [...two.companies, { id: 'co-a', repos: [] }, { id: 'co-b', repos: Array.from({ length: 8 }, (_, i) => ({ id: `co-b/r${i}` })) }] }); const all = [c.ceo, ...c.companies]; for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) assert.equal(overlap(all[i], all[j]), false); });
+test('a new company does not move the ones already there', () => { const before = campus(two); const after = campus({ companies: [...two.companies, { id: 'co-a', repos: [] }] }); assert.deepEqual(after.companies.slice(0, 2), before.companies); });
+test('every repo office is a room inside its company, and rooms do not overlap', () => { const b = campus(two).companies[0]; assert.deepEqual(b.rooms.map((r) => r.id), ['browns/fe', 'browns/sched']); for (const r of [...b.rooms, b.shared]) assert.ok(r.x >= b.x && r.x + r.w <= b.x + b.w && r.z >= b.z && r.z + r.d <= b.z + b.d); assert.equal(overlap(b.rooms[0], b.rooms[1]), false); assert.equal(overlap(b.rooms[0], b.shared), false); });
+test('a company on the left has its door on its right side, and one on the right on its left', () => { const [l, r] = campus(two).companies; assert.equal(l.door[0], l.x + l.w); assert.equal(r.door[0], r.x); });
+test('a working bot stands in its ticket\'s repo office, an idle one in the game room of Browns Office', () => { assert.deepEqual(standOf({ role: 'junior', status: 'working', step: 'implement' }, { office: { company: 'browns', repo: 'browns/fe' } }, two), { company: 'browns', repo: 'browns/fe', room: 'dev' }); assert.deepEqual(standOf({ role: 'junior', status: 'idle' }, null, two), { company: 'browns', repo: null, room: 'game' }); });
+// added in v7: test/office-panels.test.mjs
+const offices = { companies: [{ id: 'browns', name: 'Browns Office', lists: ['L1', 'L2'], repos: [{ id: 'browns/fe', name: 'fe', lists: ['L1'] }, { id: 'browns/sched', name: 'sched', lists: ['L2'] }] }, { id: 'cbs', name: 'Code Box Studios', lists: [], repos: [] }] };
+const tickets = [{ id: 'a', offices: [{ company: 'browns', repo: 'browns/fe' }] }, { id: 'b', offices: [{ company: 'browns', repo: 'browns/sched' }] }, { id: 'c', offices: [] }];
+const hand = [{ pid: 1, office: 'cbs', repo: null }, { pid: 2, office: 'browns', repo: 'browns/fe' }];
+const ids = (s) => s.groups.flatMap((g) => g.tickets.map((t) => t.id));
+test('in Browns Office the left side shows the tickets of its lists and no others', () => assert.deepEqual(ids(sidebarFor({ at: 'company', id: 'browns' }, offices, tickets, hand)), ['a', 'b']));
+test('in a repo office it shows that repository\'s tickets', () => assert.deepEqual(ids(sidebarFor({ at: 'repo', id: 'browns/sched' }, offices, tickets, hand)), ['b']));
+test('in an office with no ClickUp list there is no ticket list, only the sessions run by hand there', () => { const s = sidebarFor({ at: 'company', id: 'cbs' }, offices, tickets, hand); assert.equal(s.kind, 'sessions'); assert.deepEqual(s.sessions.map((x) => x.pid), [1]); });
+test('on the campus and in the CEO room every ticket is shown, under its company', () => { const s = sidebarFor({ at: 'campus' }, offices, tickets, hand); assert.deepEqual(ids(s), ['a', 'b', 'c']); assert.deepEqual(s.groups.map((g) => g.name), ['Browns Office', 'Other lists']); assert.deepEqual(ids(sidebarFor({ at: 'ceo' }, offices, tickets, hand)), ['a', 'b', 'c']); });
+test('a limit row has its bars, its reset times and its age', () => {
+  const now = 1_800_000_000_000; const rows = limitRows({ claude: { ok: true, at: now - 180_000, windows: [{ name: '5-hour', used: 42.5, resetsAt: now + 7_800_000 }, { name: 'Weekly', used: 130, resetsAt: now + 273_600_000 }] }, codex: { ok: false, why: 'no company Codex login yet' } }, now);
+  assert.deepEqual(rows[0].windows.map((w) => [w.label, w.pct, w.fill, w.resets]), [['5-hour', 42.5, 0.425, 'resets in 2 h 10 min'], ['Weekly', 130, 1, 'resets in 3 d 4 h']]); assert.equal(rows[0].age, 'read 3 min ago'); assert.deepEqual([rows[1].name, rows[1].windows, rows[1].why], ['ChatGPT', [], 'no company Codex login yet']);
+});
+test('a window that has reset shows no number', () => { const w = limitRows({ claude: { ok: true, at: 0, windows: [{ name: '5-hour', used: null, reset: true, resetsAt: 1 }] }, codex: { ok: false, why: 'x' } }, 5)[0].windows[0]; assert.deepEqual([w.pct, w.fill, w.resets], [null, 0, 'has reset']); });
+test('code in the panel is shown, not run', () => { const h = codeHtml({ file: 'src/a.ts', change: 'edit', removed: 'a < b', added: '<script>alert(1)</script>\nsecond' }); assert.ok(!h.includes('<script>')); assert.ok(h.includes('&lt;script&gt;')); assert.ok(h.indexOf('- a &lt; b') < h.indexOf('+ &lt;script&gt;')); assert.ok(h.includes('+ second')); });
+test('a piece of code that was cut says so, and one with no text shows its file', () => { assert.ok(codeHtml({ file: 'a', change: 'write', added: 'x', cut: true }).includes('… cut')); const h = codeHtml({ file: 'src/<b>.ts', change: 'update' }); assert.ok(h.includes('src/&lt;b&gt;.ts')); assert.ok(!h.includes('<pre>')); });
+test('JB\'s screen lists what waits for him: approvals and questions first, then notes', () => {
+  const door = [{ id: '1', blocking: false, kind: 'note', question: 'FYI', bot: null, ticket: 't9', raisedAt: 1 }, { id: '2', blocking: true, kind: 'question', question: 'Blue or green?', bot: 'senior-1', ticket: 't1', raisedAt: 3 }, { id: '3', blocking: true, kind: 'failed', question: 'x'.repeat(200), choices: ['Try again', 'Drop it'], bot: 'junior-1', ticket: 't2', raisedAt: 2 }, { id: '4', blocking: true, kind: 'question', question: 'answered', answer: { text: 'y' }, raisedAt: 0 }];
+  const s = ceoScreen(door, { 'senior-1': 'Mike' }); assert.deepEqual(s.lines.map((l) => [l.kind, l.who]), [['approve', 'Junior Software Engineer'], ['ask', 'Mike'], ['note', 'Dispatcher']]); assert.equal(s.lines[0].text.length, 90); assert.equal(s.more, 0);
+});
+test('the screen shows six lines and counts the rest', () => { const s = ceoScreen(Array.from({ length: 9 }, (_, i) => ({ id: String(i), blocking: true, kind: 'question', question: 'q', raisedAt: i })), {}); assert.equal(s.lines.length, 6); assert.equal(s.more, 3); });
+test('a label is the nickname, else the title', () => { assert.equal(displayName({ title: 'TA/QA', nickname: 'Mike' }), 'Mike'); assert.equal(displayName({ title: 'TA/QA', nickname: null }), 'TA/QA'); });
+```
+
+**Added in v7 (Task 17): looks.** JB on 2026-12-28: "improve the looks of our bots. They have the same look. Be more creative and also the office improve it more". Files: `office/js/looks.js` (no DOM and no Three.js use), `office/js/bodies.js` (builds the Three.js figure from a look), `office/js/dressing.js` (furniture, signs, light), `test/office-looks.test.mjs`.
+
+- **Every bot has its own figure.** `lookOf(actor) → { build, head, top, face, outfit, prop, colour, accent, height }` from a table written by hand for the thirteen bots and for CEO JB, never from a random number: `build` is one of `tall`, `stocky`, `slim`, `round`; `head` one of `round`, `square`, `capsule`, `dome`; `top` (what is on the head) one of `antenna`, `twin-antenna`, `cap`, `beanie`, `headphones`, `visor`, `hard-hat`, `headset`, `bun`, `mohawk`, `none`; `face` one of `dots`, `bar`, `glasses`, `wide`, `sleepy`; `height` from 1.6 to 2.1.
+- **The role is read from the clothes, the bot from its shape.** Seniors wear a `blazer` and carry a `tablet`, in blues. Juniors wear a `hoodie` and carry a `laptop`, in warm colours. TA/QA wear a `lab-coat` and carry a `clipboard`, in greens. The two branch engineers wear a `vest` and a `hard-hat` and carry a `wrench`. The PR checker wears a `trench` and carries a `magnifier`. The Ticket listener wears a `polo` and a `headset` and carries a `phone`. CEO JB wears a `suit` and carries a `mug`. Inside one role the three bots differ in `build`, `head`, `top` and `face`, so no two of the thirteen have the same outline even with the colour taken away. CodeRabbit is drawn as a rabbit.
+- **A session JB runs by hand** has the look `visitor`: a grey `hoodie` with a lanyard, `colour` by its engine, and `build`, `head` and `top` picked from its pid so two of them differ. An actor the table does not know gets the visitor look and never an error.
+- `labelInk(colour) → '#000000'|'#ffffff'`: the ink with the higher contrast on that colour, for the name over a bot.
+- **The office.** Drawn in code, with no picture or model fetched from anywhere: wood floors in the offices, carpet in the game room and stone on the paths, as canvas textures; a glass front and a name sign on each company; a name plate and a whiteboard at each repo office, the whiteboard showing the code and title of the ticket worked there; screens that light up while their bot's turn runs; a pool table, an arcade cabinet, a sofa and a coffee corner in the game room; plants, shelves and lamps; grass, trees and a covered walkway for the passage. One sun with soft shadows, a sky light, and warm lamps that cast none. The light follows JB's clock: a day palette from 07:00 to 18:00 and an evening one after.
+- **The PC comes first.** The campus view with two companies stays at or under 150 draw calls: chairs, desks, plants and trees are instanced. The pixel ratio is capped at 2. Nothing is drawn while the tab is hidden. With reduced motion set, idle movement stops. Step 5 reads `renderer.info.render.calls` in the demo and writes the number in the report.
+
+```js
+// added in v7: test/office-looks.test.mjs
+import { STAFF } from '../src/staff.mjs';
+const outline = (l) => [l.build, l.head, l.top, l.prop].join('/');
+test('no two of the thirteen bots have the same outline', () => assert.equal(new Set(STAFF.map((b) => outline(lookOf(b)))).size, 13));
+test('a bot looks the same every time', () => assert.deepEqual(lookOf(STAFF[0]), lookOf({ ...STAFF[0] })));
+test('the role is in the clothes', () => {
+  const of = (role) => STAFF.filter((b) => b.role === role).map((b) => lookOf(b));
+  assert.ok(of('senior').every((l) => l.outfit === 'blazer' && l.prop === 'tablet')); assert.ok(of('junior').every((l) => l.outfit === 'hoodie' && l.prop === 'laptop')); assert.ok(of('taqa').every((l) => l.outfit === 'lab-coat' && l.prop === 'clipboard'));
+  assert.ok(of('branch').every((l) => l.top === 'hard-hat')); assert.equal(of('pr-checker')[0].prop, 'magnifier'); assert.equal(of('listener')[0].top, 'headset'); assert.equal(lookOf({ id: 'ceo' }).outfit, 'suit');
+});
+test('two hand-run sessions differ, and an unknown actor is a visitor', () => { const a = lookOf({ id: 'hand-101', kind: 'claude', pid: 101 }); const b = lookOf({ id: 'hand-102', kind: 'codex', pid: 102 }); assert.equal(a.outfit, 'hoodie'); assert.notEqual(outline(a) + a.colour, outline(b) + b.colour); assert.equal(lookOf({ id: 'who' }).outfit, 'hoodie'); assert.equal(lookOf(null).outfit, 'hoodie'); });
+test('every value is one the body builder knows', () => { for (const b of [...STAFF, { id: 'ceo' }]) { const l = lookOf(b); assert.ok(BUILDS.includes(l.build) && HEADS.includes(l.head) && TOPS.includes(l.top) && FACES.includes(l.face)); assert.ok(l.height >= 1.6 && l.height <= 2.1); assert.match(l.colour, /^#[0-9a-f]{6}$/); } });
+test('the name over a bot can be read on its colour', () => { assert.equal(labelInk('#ffffff'), '#000000'); assert.equal(labelInk('#10204a'), '#ffffff'); });
+```
+
 - [ ] **Step 2: Run to verify they fail.** Expected: FAIL, module not found.
 
 - [ ] **Step 3: Split the spike page with no change in behaviour**
@@ -1120,7 +1375,7 @@ Build this task before Task 17's step 5, which uses it.
 - Test: `test/e2e.test.mjs`
 
 **Interfaces:**
-- `demoParts() → { cfg, runner, clickup, git, stateDir }`: a temp state folder, port 4518, a scratch repo with a bare remote as the one configured repo, `fakeRunner` playing scripted turns at 2 seconds each, and a fake ClickUp holding four made-up tickets (one happy, one whose Senior asks JB a question, one on a list two repos share, one hand-made and `qa failed`). Nothing in demo mode starts a real CLI, reads real ClickUp, or touches `~/.local/state/my-company`.
+- `demoParts() → { cfg, runner, clickup, git, stateDir }`: a temp state folder, port 4518, a scratch repo with a bare remote as the one configured repo, `fakeRunner` playing scripted turns at 2 seconds each, and a fake ClickUp holding four made-up tickets (one happy, one whose Senior asks JB a question, one on a list two repos share, one hand-made and `qa failed`). Nothing in demo mode starts a real CLI, reads real ClickUp, or touches `~/.local/state/my-company`. Added in v7: the demo also has a third company `Acme` with one repo office, added through `addCompany` and `addRepoOffice` on a temp home folder; two hand-run sessions that are made up, one in Code Box Studios and one in Acme; limits that are made up and marked `demo` in their `plan`; the nickname `Mike` on `senior-1`; and scripted turns that emit `code` events.
 - `node src/main.mjs --demo` prints the demo's `/enter` link.
 
 - [ ] **Step 1: Write the failing test**
@@ -1169,5 +1424,6 @@ test('the demo never touches the real state folder or a real CLI', () => { asser
 - **Codex review 2.** Finding 1 (secrets and project code in the Dispatcher's own paths): Tasks 1 and 7, proof P10. 2 (the ClickUp write checked before it is sent, ownership checked again): Tasks 1, 10, 11, 13, proof P8. 3 (no commit of a failed turn, proofs bound to the ok attempt, one set of acceptance tests): Tasks 7, 8, 11. 4 (kernel-held lock, attempts for seats too, live sessions, not ready until recovered): Tasks 2, 11, 12, 16. 5 (hold written first, refusals stay pending): Tasks 3, 10, 11.
 - **Codex review 3.** Finding 1 (the credential's source unreadable to bots, install from the base commit only, P10 after Task 7): Tasks 1, 6, 7, 19, proofs P4, P5, P10. 2 (a failing guard blocks, denials recorded): Task 1, proof P8. 3 (receipts, nothing committed for a blocked turn, recovery makes no ClickUp call): Tasks 7, 8, 11. 4 (one per-ticket queue for starts and holds, every ticket call names its ticket): Tasks 3, 10, 11.
 - **Codex review 4.** Finding 1 (a company Codex home with its own login, denied to commands by a permissions profile; JB's `~/.codex` out of the view): Tasks 1, 5, 19, proof P5. 2 (install and copy staged and published by a rename, the worktree's key recorded): Tasks 2, 7, 11, proof P10.
+- **v7 against the spec.** Offices and repo offices: Tasks 20, 16, 17. The left side by office: Task 17 (`sidebarFor`). Limits board: Tasks 21, 16, 17. Nicknames: Tasks 22, 16, 17. Thinking, doing and coding in the panel: Tasks 23, 16, 17. JB's own screen: Task 17 (`ceoScreen`). Looks and the dressed office: Task 17. Calls made without JB, all in the spec: an added office is watch-only and gets no bots; the campus and the CEO room show every ticket; the Claude figures need JB to add the status line command himself; limits are shown and not acted on; looks are fixed in a table.
 - **Open questions in the spec** (standing permission, re-approval after `qa failed`, fixes after qa, conflicts with `main`) do not block this phase, because nothing here merges, pushes or opens a pull request. They block phase 2.
 - **What needs JB before code can pass its gate:** `sudo dnf install socat` (Task 1 step 1), and his three answers in Task 19 step 2.
