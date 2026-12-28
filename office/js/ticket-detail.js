@@ -131,8 +131,11 @@ export function createTicketDetail({ el, app }) {
     if (focus) el.querySelector(focus)?.focus({ preventScroll: true });
   }
 
+  // An answer belongs to the ticket it was asked for. If JB has gone on to another ticket meanwhile, nothing of it
+  // is shown in the one he reads now.
   async function queue(repo) {
-    note = ''; const r = await post(`/api/queue?${q({ id, repo })}`);
+    const of = id; note = ''; const r = await post(`/api/queue?${q({ id: of, repo })}`);
+    if (id !== of) { if (r.ok) app.refresh(); return; }
     if (r.ok) { asked = null; await app.refresh(); } else if (r.choices?.length) asked = { why: r.why, choices: r.choices }; else { asked = null; note = `Not queued: ${r.why}`; }
     render();
   }
@@ -153,7 +156,7 @@ export function createTicketDetail({ el, app }) {
     const repo = e.target.closest('[data-repo]');
     if (repo) return queue(repo.dataset.repo);
     if (e.target.closest('[data-repo-cancel]')) { asked = null; return render(); }
-    if (e.target.closest('[data-unqueue]')) { note = ''; const r = await del(`/api/queue?${q({ id })}`); if (!r.ok) note = `Still queued: ${r.why}`; await app.refresh(); render(); }
+    if (e.target.closest('[data-unqueue]')) { const of = id; note = ''; const r = await del(`/api/queue?${q({ id: of })}`); if (id !== of) return app.refresh(); if (!r.ok) note = `Still queued: ${r.why}`; await app.refresh(); if (id === of) render(); }
   });
   el.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.sub')) { e.preventDefault(); e.target.click(); } });
 

@@ -138,10 +138,10 @@ export function createBotPanel({ el, app }) {
 
   el.addEventListener('input', (e) => { if (e.target.closest('[data-set]') && e.target.name) dirty.add(e.target.name); });
   el.addEventListener('submit', async (e) => {
-    if (!id) return; e.preventDefault(); say('');
+    if (!id) return; e.preventDefault(); say(''); const of = id; // an answer for a bot JB has left is not shown on the next one
     if (e.target.matches('[data-say]')) {
       const box = e.target.querySelector('textarea'); const text = box.value.trim(); if (!text) return say('Write something first.');
-      const r = await post('/api/chat', { bot: id, text });
+      const r = await post('/api/chat', { bot: of, text }); if (id !== of) return app.refresh();
       if (r.ok) { box.value = ''; say(r.data?.why ? `Sent. It waits: ${r.data.why}.` : HOW[r.data?.how] ?? 'Sent.'); app.refresh(); await load(); $('.bp-body').scrollTop = $('.bp-body').scrollHeight; } else say(`Not sent: ${r.why}`);
     } else if (e.target.matches('[data-set]')) {
       const b = data?.bot ?? {}; const f = e.target.elements; const body = {};
@@ -149,27 +149,27 @@ export function createBotPanel({ el, app }) {
       if (f.model.value.trim() !== (b.model ?? '')) body.model = f.model.value.trim();
       if (f.effort.value !== (b.effort ?? '')) body.effort = f.effort.value;
       if (!Object.keys(body).length) return say('Nothing was changed.');
-      const r = await post(`/api/bot/settings?${q({ id })}`, body);
+      const r = await post(`/api/bot/settings?${q({ id: of })}`, body); if (id !== of) return app.refresh();
       if (r.ok) { dirty = new Set(); say('Saved.'); await app.refresh(); load(); } else say(`Not saved: ${r.why}`);
     }
   });
   el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target.matches('[data-say] textarea')) { e.preventDefault(); e.target.form.requestSubmit(); } });
   el.addEventListener('click', async (e) => {
-    if (!id) return;
+    if (!id) return; const of = id;
     if (e.target.closest('[data-close]')) return app.select(null);
     const t0 = e.target.closest('.bp-tabs [data-tab]'); if (t0) return showTab(t0.dataset.tab);
     const open = e.target.closest('[data-open]'); if (open) { e.preventDefault(); return app.openTicket(open.dataset.open); }
-    if (e.target.closest('[data-interrupt]')) { const r = await post(`/api/interrupt?${q({ bot: id })}`); say(r.ok ? 'Its turn was stopped.' : `Not stopped: ${r.why}`); return load(); }
+    if (e.target.closest('[data-interrupt]')) { const r = await post(`/api/interrupt?${q({ bot: of })}`); if (id !== of) return; say(r.ok ? 'Its turn was stopped.' : `Not stopped: ${r.why}`); return load(); }
     if (e.target.closest('[data-takeover]')) {
       const t = data?.ticket; if (!t) return;
-      const r = await post(`/api/takeover?${q({ ticket: t.id, bot: id })}`);
+      const r = await post(`/api/takeover?${q({ ticket: t.id, bot: of })}`); if (id !== of) return app.refresh();
       if (!r.ok) return say(`Not taken over: ${r.why}`);
       command = r.data.command; const cmd = $('[data-cmd]');
       cmd.innerHTML = '<p class="bp-note">The ticket is yours now. Run this in a terminal to continue this bot\'s session, and give the ticket back when you are done.</p><div class="cmd"></div><div class="btns"><button type="button" data-copy>Copy the command</button></div>';
       cmd.querySelector('.cmd').textContent = command; await app.refresh(); return load();
     }
     if (e.target.closest('[data-copy]')) { try { await navigator.clipboard.writeText(command ?? ''); say('Copied.'); } catch { say('Select the command and copy it by hand.'); } return; }
-    if (e.target.closest('[data-giveback]')) { const t = data?.ticket; if (!t) return; const r = await post(`/api/giveback?${q({ ticket: t.id })}`); say(r.ok ? 'Given back. The bots go on from where it stood.' : `Not given back: ${r.why}`); command = null; await app.refresh(); return load(); }
+    if (e.target.closest('[data-giveback]')) { const t = data?.ticket; if (!t) return; const r = await post(`/api/giveback?${q({ ticket: t.id })}`); if (id !== of) return app.refresh(); say(r.ok ? 'Given back. The bots go on from where it stood.' : `Not given back: ${r.why}`); command = null; await app.refresh(); return load(); }
   });
 
   return { show, hide, id: () => id, poke() { if (!id) return; clearTimeout(soon); soon = setTimeout(load, 200); } };

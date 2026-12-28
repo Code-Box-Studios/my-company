@@ -35,10 +35,17 @@ const TABS = { tickets, staff: roster, memory };
 
 // ---------- the drawers of a narrow window ----------
 
+// In a narrow window a closed drawer lies beside the screen. Its controls are taken out of the Tab order, and when
+// a drawer closes with the focus in it, the focus goes back to the button that opens it.
+const narrowQuery = window.matchMedia('(max-width: 1150px)');
+function drawersReach() { for (const side of ['left', 'right']) $(side).inert = narrowQuery.matches && !document.body.classList.contains(`${side}-open`); }
 function drawer(side, open) {
-  document.body.classList.toggle(`${side}-open`, open); if (open) document.body.classList.remove(side === 'left' ? 'right-open' : 'left-open');
+  const other = side === 'left' ? 'right' : 'left'; const lost = [side, other].find((s) => (s === side ? !open : open) && $(s).contains(document.activeElement));
+  document.body.classList.toggle(`${side}-open`, open); if (open) document.body.classList.remove(`${other}-open`);
+  drawersReach(); if (lost && narrowQuery.matches) $(`open-${open ? side : lost}`).focus({ preventScroll: true });
   $('open-left').setAttribute('aria-expanded', String(document.body.classList.contains('left-open'))); $('open-right').setAttribute('aria-expanded', String(document.body.classList.contains('right-open')));
 }
+narrowQuery.addEventListener('change', drawersReach); drawersReach();
 $('open-left').addEventListener('click', () => drawer('left', !document.body.classList.contains('left-open')));
 $('open-right').addEventListener('click', () => drawer('right', !document.body.classList.contains('right-open')));
 
@@ -183,7 +190,7 @@ app.doingOf = (id) => floor?.doingOf(id) ?? null;
 app.ticketChanged = (id) => { app.ticketId = id; footKey = ''; if (tab === 'tickets') tickets.redraw(); };
 app.setTickets = (t) => { app.tickets = t; if (tab === 'tickets') tickets.render(); };
 app.setLimits = (l, fresh) => { app.limits = l; if (fresh) limitsAt = Date.now(); drawLimits(); };
-app.refresh = () => refresh();
+app.refresh = () => refresh(); app.loadTickets = () => loadTickets();
 
 function drawLimits() { const rows = limitRows(app.limits, Date.now()); floor?.setLimits(rows); if (app.selected === 'ceo' || app.selected === 'limits') limitsPanel.render(); }
 
