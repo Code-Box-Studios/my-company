@@ -1,0 +1,84 @@
+// The whole product through its own HTTP API, with the demo's parts: the real Dispatcher, gate, stage machine, git
+// and office server over made-up tickets and made-up bots.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import http from 'node:http';
+import { demoParts } from '../src/demo.mjs';
+import { startCompany } from '../src/main.mjs';
+
+const demo = await demoParts({ turnMs: 120, port: 0 });
+const company = await startCompany(demo, { log: (e) => { console.error(e?.stack ?? e); } });
+const origin = `http://localhost:${company.port}`; const cookie = `office_key=${company.key}`;
+test.after(async () => { await company.stop(); await demo.cleanup(); });
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const get = (url) => fetch(origin + url, { headers: { cookie } });
+const send = (method) => (url, body) => fetch(origin + url, { method, headers: { cookie, origin, 'sec-fetch-site': 'same-origin', ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+const post = send('POST'); const del = send('DELETE');
+const state = async () => (await get('/api/state')).json();
+const tickets = async () => (await get('/api/tickets')).json();
+async function until(fn, ms) { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error(`not reached in ${ms} ms: ${fn}`); await sleep(100); } }
+// Every event of the stream from here on, until the returned function is called.
+function listen(url, onEvent) {
+  let buf = '';
+  const req = http.get(origin + url, { headers: { cookie } }, (res) => { res.on('data', (d) => { buf += d; for (let i = buf.indexOf('\n\n'); i !== -1; i = buf.indexOf('\n\n')) { const line = buf.slice(0, i).split('\n').find((l) => l.startsWith('data: ')); buf = buf.slice(i + 2); if (line) onEvent(JSON.parse(line.slice(6))); } }); });
+  req.on('error', () => {});
+  return () => req.destroy();
+}
+// The list of tickets, read once through the office before anything is queued.
+await until(async () => { await post('/api/tickets/refresh'); return (await tickets()).rows.length === 7; }, 20000);
+
+test('queue to built through the office', async () => {
+  assert.equal((await post('/api/queue?id=demo-happy')).status, 200); await until(async () => (await state()).tickets['demo-happy']?.stage === 'built', 60000);
+  const s = await state(); assert.equal(s.tickets['demo-happy'].team, null); assert.deepEqual(demo.clickup.moves, [['demo-happy', 'in progress'], ['demo-happy', 'dev review']]);
+});
+test('the pictures of a ticket with a visible change are in the office, and so is the note its TA/QA filed', async () => {
+  const pics = (await (await get('/api/ticket/pictures?id=demo-happy')).json()).pictures.map((p) => p.file); assert.deepEqual(pics, ['desktop-dark.png', 'desktop-light.png', 'phone-dark.png', 'phone-light.png', 'tablet-dark.png', 'tablet-light.png']);
+  const pic = await get('/api/ticket/picture?id=demo-happy&file=phone-light.png'); assert.equal(pic.status, 200); assert.equal(pic.headers.get('content-type'), 'image/png'); assert.deepEqual([...new Uint8Array(await pic.arrayBuffer()).slice(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+  const notes = (await (await get('/api/memory?repo=demo-frontend')).json()).notes; assert.ok(notes.some((n) => /first name only/.test(n.title)), JSON.stringify(notes)); assert.ok(notes.length >= 3);
+});
+test('a question stops at the CEO door and an answer carries on', async () => {
+  await post('/api/queue?id=demo-question'); const item = await until(async () => (await state()).door.find((d) => d.kind === 'question'), 60000);
+  await post('/api/door/answer', { id: item.id, text: 'Use the v2 flow.' }); await until(async () => (await state()).tickets['demo-question']?.stage === 'built', 60000);
+  assert.ok(demo.runner.calls.some((c) => c.prompt.includes('Use the v2 flow.')));
+});
+test('the office runs with herdr gone', async () => { assert.ok(demo.runner.calls.length > 5); assert.ok(demo.runner.calls.every((c) => !Object.keys(c.env).some((k) => k.startsWith('HERDR_')))); });
+test('the demo never touches the real state folder or a real CLI', () => { assert.ok(demo.stateDir.startsWith(os.tmpdir())); assert.equal(demo.realStarts, 0); });
+
+// added in v7
+test('an office is added, renamed and removed through the office, and the ticket list follows', async () => {
+  const before = (await tickets()).rows.map((r) => r.offices); assert.equal((await post('/api/offices', { kind: 'company', name: 'Acme', folder: demo.acmeDir })).status, 200); assert.equal((await post('/api/offices', { kind: 'repo', name: 'App', company: 'co-acme', folder: demo.acmeDir + '/app' })).status, 200);
+  assert.deepEqual((await state()).offices.companies.map((c) => c.id), ['browns', 'cbs', 'co-acme']); assert.equal((await post('/api/office?id=co-acme', { name: 'Acme Ltd' })).status, 200); assert.equal((await state()).offices.companies[2].name, 'Acme Ltd');
+  assert.equal((await post('/api/queue?id=demo-happy&repo=App')).status, 400); // an added repo office is never a target
+  assert.equal((await del('/api/office?id=co-acme')).status, 200); assert.deepEqual((await state()).offices.companies.map((c) => c.id), ['browns', 'cbs']); assert.deepEqual((await tickets()).rows.map((r) => r.offices), before);
+});
+// Each of these two tests queues tickets of its own, looks only at them, and frees their teams before it ends, so the order of the tests does not matter.
+test('the door holds an approval, a question and a note, each of its own kind', async () => {
+  await post('/api/queue?id=demo-fails'); await post('/api/queue?id=demo-ask');
+  const of = async (id) => (await state()).door.find((d) => !d.answer && d.ticket === id);
+  const failed = await until(() => of('demo-fails'), 60000); const asked = await until(() => of('demo-ask'), 60000); const note = (await state()).door.find((d) => !d.answer && !d.blocking);
+  assert.deepEqual([failed.kind, failed.blocking, failed.choices], ['failed', true, ['Try again', 'Drop it']]); assert.deepEqual([asked.kind, asked.blocking, asked.choices], ['question', true, null]); assert.ok(note, 'the note the demo starts with');
+  await post('/api/door/answer', { id: failed.id, choice: 'Drop it' }); await post('/api/door/answer', { id: asked.id, text: 'Yes.' });
+  await until(async () => { const t = (await state()).tickets; return t['demo-fails'].stage === 'dropped' && t['demo-ask'].stage === 'built'; }, 60000);
+});
+test('an edit that was applied reaches its Junior\'s feed and the event stream, and the one that failed reaches neither', async () => {
+  const seen = []; const stop = listen('/api/events', (e) => seen.push(e)); // every event from here on
+  await post('/api/queue?id=demo-code'); const team = await until(async () => (await state()).tickets['demo-code']?.team, 60000);
+  const feed = await until(async () => { const f = (await (await get(`/api/bot?id=junior-${team}`)).json()).feed; return f?.ticket === 'demo-code' && f.edits?.length ? f : null; }, 60000);
+  assert.deepEqual(feed.edits.map((e) => [e.file, e.change]), [['src/applied.ts', 'edit']]); assert.equal(feed.code, (await state()).tickets['demo-code'].code);
+  await until(async () => (await state()).tickets['demo-code'].stage === 'built', 60000); stop();
+  assert.ok(seen.some((e) => e.type === 'edit' && e.edit.file === 'src/applied.ts')); assert.ok(!JSON.stringify(seen).includes('failed.ts'));
+});
+test('the limits are the demo\'s and are marked so', async () => { const l = await (await get('/api/limits')).json(); assert.equal(l.codex.plan, 'demo'); assert.equal(l.claude.ok, true); });
+test('a ticket on a list two repositories share asks which one, and goes where JB says', async () => {
+  const r = await post('/api/queue?id=demo-shared'); assert.equal(r.status, 409); assert.deepEqual((await r.json()).choices, ['demo-frontend', 'demo-scheduling']);
+  assert.equal((await post('/api/queue?id=demo-shared&repo=demo-scheduling')).status, 200); await until(async () => (await state()).tickets['demo-shared']?.stage === 'built', 60000);
+  const t = (await state()).tickets['demo-shared']; assert.equal(t.repo, 'demo-scheduling'); assert.ok(t.rounds.plan >= 1, 'its plan went back once');
+});
+test('JB writes to a bot with no ticket and gets an answer', async () => {
+  const r = await post('/api/chat', { bot: 'junior-3', text: 'Are you there?' }); assert.equal(r.status, 200);
+  // JB's own words are the conversation; the bot's words come with its turn.
+  const said = await until(async () => (await (await get('/api/bot?id=junior-3')).json()).events.find((e) => e.kind === 'say'), 20000); assert.match(said.text, /demo/); assert.ok(said.at > 0);
+  const b = await (await get('/api/bot?id=junior-3')).json(); assert.deepEqual(b.chat.map((m) => m.text), ['Are you there?']); assert.equal(b.ticket, null);
+});

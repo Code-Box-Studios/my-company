@@ -179,7 +179,7 @@ export async function startCompany(parts, { log = () => {} } = {}) {
   await dispatcher.recover();
   if (!stopped) {
     timers.push(setInterval(tick, parts.tickMs ?? TICK_MS));
-    timers.push(setInterval(() => { listen(); }, Math.max(1, cfg.listenerMinutes ?? 5) * 60_000));
+    timers.push(setInterval(() => { listen(); }, Math.max(0.05, Number(cfg.listenerMinutes) || 5) * 60_000));
     timers.push(setTimeout(() => { listen(); }, parts.firstListenMs ?? 2000));
     if (limits) { const read = () => { limits.refresh().catch(log); }; read(); timers.push(setInterval(read, LIMITS_MS)); }
     poke();
@@ -222,7 +222,7 @@ async function cli(argv) {
   else for (const x of parts.setup()) console.log(`Not ready: ${x.what}. ${x.fix}`);
   console.log(`The office is open: ${company.link}`);
   let ending = false;
-  const end = async () => { if (ending) return; ending = true; await Promise.race([company.stop(), sleep(15000)]); lock?.release(); parts.cleanup?.(); process.exit(0); };
+  const end = async () => { if (ending) return; ending = true; await Promise.race([company.stop(), sleep(15000)]); lock?.release(); await parts.cleanup?.(); process.exit(0); };
   process.on('SIGINT', end); process.on('SIGTERM', end);
 }
 
