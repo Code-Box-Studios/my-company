@@ -197,3 +197,8 @@ test('the conversation with a bot is its messages, oldest first', async () => {
   const w = await world(); let n = 0; const clock = () => (n += 1); await say(w.d, w.store, { bot: 'junior-3', text: 'one' }, clock); await say(w.d, w.store, { bot: 'junior-2', text: 'other' }, clock); await say(w.d, w.store, { bot: 'junior-3', text: 'two' }, clock);
   assert.deepEqual(conversation(w.store.get(), 'junior-3').map((m) => m.text), ['one', 'two']);
 });
+test('a bot JB gave a name is told so in its ticket brief and at its seat', async () => {
+  const { setNickname } = await import('../src/staff.mjs'); const w = await world(); await setNickname(w.store, 'senior-1', 'Mike'); await setNickname(w.store, 'junior-3', 'Tess');
+  await w.go(); assert.match(w.runner.calls[0].prompt.split('\n')[0], /JB calls you Mike\.$/); assert.ok(!w.runner.calls[1].prompt.includes('JB calls you'));
+  await say(w.d, w.store, { bot: 'junior-3', text: 'hi' }); assert.match(w.runner.calls.at(-1).prompt.split('\n')[0], /JB calls you Tess\.$/);
+});

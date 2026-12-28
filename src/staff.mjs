@@ -34,3 +34,31 @@ export function settings(state, cfg, botId) {
 // codex: proof P6 writes down which values `codex exec` takes on this PC; until it has run, these are the
 // values of Codex's `model_reasoning_effort` (JB's own config uses "xhigh").
 export const EFFORTS = { claude: ['low', 'medium', 'high', 'xhigh', 'max'], codex: ['low', 'medium', 'high', 'xhigh'] };
+
+// What JB calls a bot. Letters, digits, spaces and . ' - only: the name is shown in the office and told to the bot,
+// so it can carry no markup and no line of its own.
+export const NICKNAME = /^[\p{L}\p{N} .'-]{1,24}$/u;
+
+export function nameOf(state, botId) {
+  const name = state?.bots?.[botId]?.nickname;
+  return typeof name === 'string' && NICKNAME.test(name) ? name : null;
+}
+
+// → { ok: true, nickname: string|null } | { ok: false, why }. An empty name removes the nickname.
+export async function setNickname(store, botId, name) {
+  if (!bot(botId)) return { ok: false, why: `there is no bot ${botId}` };
+  if (name != null && typeof name !== 'string') return { ok: false, why: 'a nickname is text' };
+  const nickname = (name ?? '').trim().replace(/ +/g, ' ');
+  if (nickname && !NICKNAME.test(nickname)) return { ok: false, why: "a nickname is 1 to 24 letters, digits, spaces and the marks . ' -" };
+  const lower = nickname.toLowerCase();
+  if (nickname && STAFF.some((b) => b.id.toLowerCase() === lower)) return { ok: false, why: `${nickname} is the id of a bot` };
+  let out = { ok: true, nickname: nickname || null };
+  await store.update((st) => {
+    const other = nickname ? STAFF.find((b) => b.id !== botId && (nameOf(st, b.id) ?? '').toLowerCase() === lower) : null;
+    if (other) { out = { ok: false, why: `${other.id} is already called ${nameOf(st, other.id)}` }; return; }
+    st.bots ??= {}; const own = { ...(st.bots[botId] ?? {}) };
+    if (nickname) own.nickname = nickname; else delete own.nickname;
+    st.bots[botId] = own;
+  });
+  return out;
+}

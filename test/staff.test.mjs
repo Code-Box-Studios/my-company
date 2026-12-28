@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { STAFF, team, freeTeam, settings, EFFORTS, bot } from '../src/staff.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { openState } from '../src/state.mjs';
+import { STAFF, team, freeTeam, settings, EFFORTS, bot, setNickname, nameOf, NICKNAME } from '../src/staff.mjs';
 
 test('thirteen bots: nine Claude, four Codex', () => {
   assert.equal(STAFF.length, 13); assert.equal(STAFF.filter((b) => b.engine === 'claude').length, 9);
@@ -24,3 +28,19 @@ test('a bot\'s own setting wins', () => assert.equal(settings({ bots: { listener
 test('a bot with no setting anywhere runs on the CLI\'s own default', () => assert.deepEqual(settings({ bots: {} }, { staffDefaults: {} }, 'senior-1'), { model: null, effort: null }));
 test('one part set by JB keeps the other from the default', () => assert.deepEqual(settings({ bots: { listener: { effort: 'low' } } }, { staffDefaults: { listener: { model: 'haiku', effort: null } } }, 'listener'), { model: 'haiku', effort: 'low' }));
 test('each engine has its effort values', () => { assert.deepEqual(EFFORTS.claude, ['low', 'medium', 'high', 'xhigh', 'max']); assert.ok(EFFORTS.codex.length > 0); });
+
+const dirs = [];
+test.after(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); });
+const fresh = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'company-staff-')); dirs.push(d); return openState(d); };
+test('a nickname is kept beside the model and the effort', async () => {
+  const store = await fresh(); await store.update((s) => { s.bots = { 'senior-1': { model: 'opus' } }; }); assert.deepEqual(await setNickname(store, 'senior-1', '  Big   Mike '), { ok: true, nickname: 'Big Mike' });
+  assert.equal(nameOf(store.get(), 'senior-1'), 'Big Mike'); assert.equal(store.get().bots['senior-1'].model, 'opus'); assert.equal(nameOf(store.get(), 'junior-1'), null); assert.equal(nameOf({}, 'senior-1'), null);
+});
+test('an empty nickname removes it', async () => { const store = await fresh(); await setNickname(store, 'senior-1', 'Mike'); assert.deepEqual(await setNickname(store, 'senior-1', ''), { ok: true, nickname: null }); assert.equal(nameOf(store.get(), 'senior-1'), null); assert.equal('nickname' in store.get().bots['senior-1'], false); assert.deepEqual(await setNickname(store, 'senior-1', null), { ok: true, nickname: null }); });
+for (const bad of ['<b>x</b>', 'x'.repeat(25), 'a\nb', 'ignore `this`', 'a/b', 'say "hi"', 7, {}]) test(`the nickname ${JSON.stringify(bad)} is refused`, async () => { const store = await fresh(); const r = await setNickname(store, 'senior-1', bad); assert.equal(r.ok, false); assert.ok(r.why); assert.equal(nameOf(store.get(), 'senior-1'), null); });
+test('two bots cannot share a nickname, and a nickname cannot be another bot\'s id', async () => {
+  const store = await fresh(); await setNickname(store, 'senior-1', 'Mike'); assert.equal((await setNickname(store, 'junior-1', 'mike')).ok, false); assert.equal((await setNickname(store, 'junior-1', 'Senior-2')).ok, false); assert.equal((await setNickname(store, 'junior-1', 'junior-1')).ok, false); assert.equal((await setNickname(store, 'nobody', 'x')).ok, false);
+  assert.deepEqual(await setNickname(store, 'senior-1', 'MIKE'), { ok: true, nickname: 'MIKE' }, 'its own name in another case');
+});
+test('a bot that is reserved for a later phase can be named too', async () => { const store = await fresh(); assert.equal((await setNickname(store, 'pr-checker', 'Rabbit')).ok, true); });
+test('a nickname somebody wrote into the state by hand is not used unless it is a valid one', () => { assert.equal(nameOf({ bots: { 'senior-1': { nickname: '<b>x</b>' } } }, 'senior-1'), null); assert.equal(nameOf({ bots: { 'senior-1': { nickname: 7 } } }, 'senior-1'), null); assert.ok(NICKNAME.test("Mike O'Neil-2")); });

@@ -14,7 +14,7 @@ import { worktreeGit, repoGit } from './gitrun.mjs';
 import { STEPS, nextMove, placeTicket } from './stages.mjs';
 import { brief, seatBrief, whileWorking } from './briefs.mjs';
 import { readFacts, ticketDir, FILES, clear, sha } from './handoff.mjs';
-import { team, freeTeam, settings, bot as staffBot } from './staff.mjs';
+import { team, freeTeam, settings, bot as staffBot, nameOf } from './staff.mjs';
 import { setStatus, owned } from './status.mjs';
 import { raise, find } from './door.mjs';
 import { collect } from './memory.mjs';
@@ -356,7 +356,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       const prompt = brief(step, {
         code: t.code, title: t.title, ticketText: t.text, worktree: wt, repoName: repo.name, memoryPreamble: memory?.preamble(repo) ?? '', attempt, planSha: planShaAtStart, head: headAtStart, base: t.base,
         round: step === 'revise-plan' ? t.rounds?.plan : step === 'correct' ? t.rounds?.code : t.rounds?.check, reworkNote: step === 'plan' ? t.reworkNote : null, run: repo.run, role,
-        answer: t.answer ?? null, question: t.question ?? null, answered: Boolean(t.answered), messages: messages.map((m) => m.text),
+        answer: t.answer ?? null, question: t.question ?? null, answered: Boolean(t.answered), messages: messages.map((m) => m.text), nickname: nameOf(store.get(), b.id),
       });
       const turn = runner.startTurn({
         bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', ctx: ctxOf(t, repo), cwd: wt, prompt, attempt, sessionId, resume, model: s.model, effort: s.effort,
@@ -648,7 +648,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       const turn = runner.startTurn({
         bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', cwd: dir, attempt, sessionId, resume, model: s.model, effort: s.effort,
         ctx: { worktree: dir, memoryDir: none, skillsDir: cfg.skillsDir, repoGit: path.join(dir, '.git'), tools: cfg.tools, home: os.homedir(), engineHome: path.join(cfg.stateDir, 'codex-home') },
-        prompt: seatBrief({ bot: b, messages: messages.map((m) => m.text) }),
+        prompt: seatBrief({ bot: b, messages: messages.map((m) => m.text), nickname: nameOf(store.get(), botId) }),
         minutes: cfg.limits.minutes, usd: cfg.limits.usd, logFile: path.join(cfg.stateDir, 'logs', 'seats', botId, `${attempt}.jsonl`), step: 'chat', ticket: null,
       });
       wire(turn, {

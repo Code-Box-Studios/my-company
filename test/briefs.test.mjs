@@ -32,3 +32,6 @@ test('the seat brief gives JB\'s messages fenced, in order, and forbids what a s
   assert.match(b, /Junior Software Engineer/); assert.match(b, /junior-3/); assert.match(b, /Do not push, merge or open a pull request/); assert.ok(b.indexOf('one') < b.indexOf('two')); assert.equal(b.split('</jb-message>').length - 1, 2, 'a closing tag inside a message does not end the fence');
 });
 test('words written into a running turn are fenced and tell the bot to go on with its step', () => { const t = whileWorking('Keep it small.'); assert.match(t, /JB wrote to you while you work/); assert.match(t, /<jb-message[^>]*>\nKeep it small\.\n<\/jb-message>/); assert.match(t, /go on with your step/); });
+
+test('the brief tells the bot its nickname', () => { assert.match(brief('plan', { ...ctx, nickname: 'Mike' }).split('\n')[0], /JB calls you Mike\.$/); assert.ok(!brief('plan', ctx).includes('JB calls you')); assert.ok(!brief('plan', { ...ctx, nickname: '<b>x</b>' }).includes('JB calls you'), 'a name that is not a valid nickname is left out'); });
+test('the seat brief tells the bot its nickname', () => { assert.match(seatBrief({ bot: { id: 'junior-3', title: 'Junior Software Engineer' }, messages: ['hi'], nickname: 'Mike' }).split('\n')[0], /JB calls you Mike\.$/); assert.ok(!seatBrief({ bot: { id: 'junior-3', title: 'x' }, messages: ['hi'] }).includes('JB calls you')); });
