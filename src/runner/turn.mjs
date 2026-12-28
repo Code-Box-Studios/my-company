@@ -16,7 +16,7 @@ const LOCK_BUSY = 75; // the exit code flock is told to use when the lock did no
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const numeric = (name) => /^\d+$/.test(name);
 
-function onPath(name, PATH = process.env.PATH ?? '') {
+export function onPath(name, PATH = process.env.PATH ?? '') {
   for (const dir of PATH.split(':').filter(Boolean)) { const p = path.join(dir, name); try { fs.accessSync(p, fs.constants.X_OK); return p; } catch { /* next */ } }
   return name;
 }

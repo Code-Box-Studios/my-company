@@ -32,7 +32,7 @@ export function createAdmission({ store, readPc, floors, now = Date.now, ready =
     if (waiting?.hold) return `the ticket is on hold: ${waiting.hold}`;
     if (waiting?.jb) return 'JB has taken the ticket over';
     if (waiting?.door && (req.kind === 'turn' || req.kind === 'setup')) return 'the ticket waits for JB at the door';
-    if (st.paused && req.kind !== 'clickup') return 'paused';
+    if (st.paused && req.kind !== 'clickup' && req.kind !== 'limits') return 'paused'; // reads JB asks for himself go on
     const young = [...active.values()].filter((a) => now() - a.at < RECENT_MS).length;
     const fits = room({ ...pc, availGb: round1(pc.availGb - young * floors.estGb) }, floors);
     if (!fits.ok) return fits.why.join(', ');
