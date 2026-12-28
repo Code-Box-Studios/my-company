@@ -28,14 +28,15 @@ export const cleanup = () => { for (const d of dirs) fs.rmSync(d, { recursive: t
 
 // statuses: { id: status }. opts: tries, updateDoesNothing, refuse (a status name that never takes), assignees
 // { id: [userId] }, list { id: listId }, parent { id: parentId }, statuses (the list's own), comments false, pages
-// (for the list read), afterRead, lists, and store + admission to use the caller's own instead of new ones.
+// (for the list read), afterRead, lists, names { id: task name }, and store + admission to use the caller's own
+// instead of new ones.
 // w.afterRead and w.onMutation can also be set later; afterRead is used once.
 export async function fakeWorld(statuses = {}, opts = {}) {
   let store = opts.store; let admission = opts.admission;
   if (!store) { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'company-clickup-')); dirs.push(dir); store = await openState(dir); }
   admission ??= createAdmission({ store, readPc: async () => ({ availGb: 20, pressure: 0, load1: 1, cores: 16 }), floors: { availGb: 4, pressure: 10, estGb: 0.6 } });
   const tasks = {};
-  for (const [id, status] of Object.entries(statuses)) tasks[id] = { id, name: `[OE-${id}] made-up ${id}`, status, markdown_description: `SECRET-TEXT-OF-${id}`, assignees: (opts.assignees?.[id] ?? [ME.id]).map((u) => ({ id: u, username: `user-${u}`, email: `u${u}@scratch.invalid` })), list: { id: opts.list?.[id] ?? 'L1', name: 'made-up list' }, ...(opts.parent?.[id] ? { parent: opts.parent[id] } : {}) };
+  for (const [id, status] of Object.entries(statuses)) tasks[id] = { id, name: opts.names?.[id] ?? `[OE-${id}] made-up ${id}`, status, markdown_description: `SECRET-TEXT-OF-${id}`, assignees: (opts.assignees?.[id] ?? [ME.id]).map((u) => ({ id: u, username: `user-${u}`, email: `u${u}@scratch.invalid` })), list: { id: opts.list?.[id] ?? 'L1', name: 'made-up list' }, ...(opts.parent?.[id] ? { parent: opts.parent[id] } : {}) };
   const view = (id) => { const t = tasks[id]; return t && { ...t, url: `https://scratch.invalid/${id}`, subtasks: Object.values(tasks).filter((x) => x.parent === id).map((x) => ({ id: x.id, name: x.name, status: x.status })), available_statuses: (opts.statuses ?? STATUSES).map((status) => ({ status, type: status === 'done' ? 'closed' : 'custom' })) }; };
   const w = { store, admission, tasks, mutations: [], prompts: [], specs: [], reads: [], description: (id) => `SECRET-TEXT-OF-${id}`, comments: opts.commentsData ?? [{ id: 'c1', comment_text: 'made-up comment', user: { id: 9, username: 'QA' }, date: '1000' }] };
   w.afterRead = opts.afterRead ?? null; w.onMutation = null;

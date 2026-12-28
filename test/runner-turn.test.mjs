@@ -86,3 +86,8 @@ test('the fake runner plays its script in order', async () => {
   const rb = await f.startTurn({ attempt: 'b' }).done; assert.deepEqual([rb.ok, rb.error], [false, 'boom']); assert.equal(f.calls.length, 2);
   const c = f.startTurn({ attempt: 'c' }); assert.equal(c.send('hi'), true); await c.stop(); assert.equal((await c.done).error, 'stopped'); assert.deepEqual(f.calls[2].sent, ['hi']); assert.equal((await f.startTurn({ attempt: 'd' }).done).ok, true);
 });
+
+test('a run can be handed variables of the company\'s own, and nothing else, and never over its attempt', () => {
+  const r = recorder(); const o = opts(); startTurn({ ...o, env: { COMPANY_EXPECT_TASK: 'abc', COMPANY_ATTEMPT: 'forged', GH_TOKEN: 'k', LD_PRELOAD: '/x.so', COMPANY_GUARD_DIR: 7 } }, deps({ spawn: r, bin: 'claude', env: { HOME: '/home/x' } }));
+  const env = r.calls[0].options.env; assert.equal(env.COMPANY_EXPECT_TASK, 'abc'); assert.equal(env.COMPANY_ATTEMPT, o.attempt); assert.equal(env.GH_TOKEN, undefined); assert.equal(env.LD_PRELOAD, undefined); assert.equal(env.COMPANY_GUARD_DIR, undefined);
+});

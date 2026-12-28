@@ -56,6 +56,7 @@ export async function stopAttempt(attempt, procRoot = '/proc', { graceMs = 5000 
 }
 
 // opts = { bot, kind, ctx, cwd?, prompt, attempt, sessionId?, resume?, model?, effort?, minutes?, usd?, logFile?, lock? }
+// opts.env = variables of the company's own (names that start with COMPANY_) for this one run.
 // deps = { bin?, spawn?, env?, stateDir, lockWait?, procRoot?, graceMs? }. `bin` is the CLI to start: a path, or a
 // path with first arguments, or { claude, codex }.
 // → { pid, attempt, on(fn), send(text) → boolean, stop() → Promise<void>,
@@ -75,7 +76,10 @@ export function startTurn(opts, deps = {}) {
     argv = ['bwrap', ...sandboxArgs({ ...p.view, ro: p.view.ro.filter((d) => fs.existsSync(d)) }), '--', ...argv];
   }
   if (lock) argv = ['flock', '-w', String(lockWait), '-E', String(LOCK_BUSY), lock, ...argv];
-  const env = { ...botEnv(plainEnv(deps.env ?? process.env), { stateDir: deps.stateDir ?? path.join(process.env.HOME ?? '/', '.local', 'state', 'my-company'), attempt }),
+  // What the company itself hands a run (the ClickUp guard's task, status and folder): its own names only, and
+  // never over what every run gets.
+  const own = Object.fromEntries(Object.entries(opts.env ?? {}).filter(([k, v]) => k.startsWith('COMPANY_') && typeof v === 'string'));
+  const env = { ...own, ...botEnv(plainEnv(deps.env ?? process.env), { stateDir: deps.stateDir ?? path.join(process.env.HOME ?? '/', '.local', 'state', 'my-company'), attempt }),
     PATH: [...(ctx.tools?.path ?? []), '/usr/local/bin', '/usr/bin', '/bin'].join(':') };
 
   const listeners = []; const refused = new Map(); const notes = [];

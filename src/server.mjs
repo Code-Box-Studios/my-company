@@ -1,0 +1,335 @@
+// The office's server: the page, what the page reads, and the few things JB can change from it. It listens on this
+// PC only. Everything it serves is JB's own work in progress, and everything it changes starts or stops a bot, so:
+//
+//   - The key gets in once, at /enter, and becomes a cookie. No other route reads a key from a URL.
+//   - A request must name the office's own host: a page of another site that points a name at 127.0.0.1 is refused.
+//   - A request that changes something must prove it comes from the office's own page (Origin, Sec-Fetch-Site).
+//   - A GET never starts a process.
+//   - Until the Dispatcher has recovered, nothing is changed.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { STAFF, bot as staffBot, settings, EFFORTS, nameOf, setNickname, NICKNAME } from './staff.mjs';
+import { TASK_ID } from './clickup.mjs';
+import { resolveTarget } from './listener.mjs';
+import { open as openDoor, find as findDoor, answer as answerDoor } from './door.mjs';
+import { officesOf, officesOfTicket, addCompany, addRepoOffice, renameOffice, removeOffice } from './offices.mjs';
+import { FILES } from './handoff.mjs';
+import { room } from './capacity.mjs';
+import * as realChat from './chat.mjs';
+
+const OFFICE = fileURLToPath(new URL('../office/', import.meta.url));
+const MAX_BODY = 64 * 1024;
+const MODEL = /^[a-z0-9][a-z0-9.\-[\]]{0,63}$/;
+const BOT_ID = /^[a-z0-9-]{1,32}$/;
+const OFFICE_ID = /^[a-z0-9-]{1,64}(\/[a-z0-9-]{1,64})?$/;
+const PICTURE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.(png|jpe?g|webp)$/;
+const NOTE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.md$/;
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+// The page loads only its own files and talks only to this server.
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+
+class Refusal extends Error { constructor(status, why, more = {}) { super(why); this.status = status; this.more = more; } }
+const refuse = (status, why, more) => { throw new Refusal(status, why, more); };
+const sameText = (a, b) => { const x = Buffer.from(String(a)); const y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+
+export function createServer({ cfg, store, dispatcher, clickup, memory = null, limits = null, key, deps = {} }) {
+  const { home = os.homedir(), readPc = async () => null, hand = () => [], now = Date.now, listen = async () => ({ ok: false, why: 'the listener is not running' }), poke = () => {}, chat = realChat, officeDir = OFFICE, setup = () => [], blockers = () => [] } = deps;
+  if (typeof key !== 'string' || key.length < 32) throw new Error('the office key must be at least 32 characters');
+  const env = { cfg, home };
+  const streams = new Set();           // open event streams
+  const recent = new Map();            // bot id → its last 200 turn events, for the bot's panel
+  const ticketsDir = path.join(cfg.stateDir, 'tickets');
+
+  // What goes to the page. A turn event that carries an edit not yet done, or a tool call's bare result, never
+  // does: the Dispatcher keeps those to itself, and this is the second lock on the same door.
+  function announce(e) {
+    if (!e || typeof e !== 'object') return;
+    if (e.type === 'turn') {
+      if (!e.event || e.event.kind === 'code' || e.event.kind === 'result') return;
+      if (e.bot) { const list = recent.get(e.bot) ?? []; list.push({ ...e.event, at: now() }); if (list.length > 200) list.splice(0, list.length - 200); recent.set(e.bot, list); }
+    }
+    const line = `data: ${JSON.stringify(e)}\n\n`;
+    for (const res of streams) { try { res.write(line); } catch { streams.delete(res); } }
+  }
+  dispatcher.on(announce);
+
+  const offices = () => officesOf(store.get(), cfg, home);
+
+  // ---------- what the page reads ----------
+
+  function staffOf(state) {
+    const held = (b) => (b.team == null ? null : Object.values(state.tickets ?? {}).find((t) => t.team === b.team) ?? null);
+    return STAFF.map((b) => {
+      const s = settings(state, cfg, b.id); const t = held(b); const cur = dispatcher.working(b.id);
+      const status = cur ? 'working' : !t ? 'idle' : (t.waiting?.door || t.waiting?.jb || t.waiting?.hold) ? 'door' : 'waiting';
+      return {
+        id: b.id, title: b.title, role: b.role, engine: b.engine, team: b.team ?? null, phase: b.phase ?? 1, model: s.model, effort: s.effort, efforts: EFFORTS[b.engine] ?? [], nickname: nameOf(state, b.id),
+        status, ticket: t?.code ?? null, ticketId: t?.id ?? null, step: cur?.step ?? (t && t.turn?.bot === b.id ? t.turn.step : null), since: cur ? (dispatcher.feedOf(b.id)?.startedAt ?? null) : null,
+      };
+    });
+  }
+
+  // A ticket the bots have, without its text: the description is other people's writing and is read on its own.
+  function ticketView(t, all) {
+    const room = all.companies.flatMap((c) => c.repos).find((r) => r.fromConfig && r.config === t.repo) ?? null;
+    return {
+      id: t.id, code: t.code, title: t.title, repo: t.repo, office: { company: room?.company ?? null, repo: room?.id ?? null }, stage: t.stage, step: t.step ?? null, team: t.team ?? null,
+      waiting: t.waiting ?? null, pending: t.pending ?? null, why: t.why ?? null, returning: t.returning ?? null, failures: t.failures ?? 0, rounds: t.rounds ?? {}, branch: t.branch ?? null, worktree: t.worktree ?? null,
+      turn: t.turn ? { bot: t.turn.bot, step: t.turn.step, startedAt: t.turn.startedAt ?? null } : null, queuedAt: t.queuedAt ?? null, builtAt: t.builtAt ?? null, costUsd: t.costUsd ?? 0,
+    };
+  }
+
+  async function stateOf() {
+    const state = store.get(); const all = offices();
+    let pc = null; try { pc = await readPc(); } catch { /* the page says the PC could not be read */ }
+    let sessions = []; try { sessions = hand({ offices: all }); } catch { /* none shown */ }
+    return {
+      at: now(), ready: dispatcher.ready(), paused: Boolean(state.paused), pc, room: pc ? room(pc, cfg.floors) : { ok: false, why: ['the PC could not be read'] },
+      staff: staffOf(state), tickets: Object.fromEntries(Object.values(state.tickets ?? {}).filter((t) => t?.id && t.code).map((t) => [t.id, ticketView(t, all)])),
+      door: openDoor(state), queue: (state.queue ?? []).filter((id) => state.tickets?.[id]), hand: sessions, offices: all,
+      repos: (cfg.repos ?? []).map((r) => r.name), setup: setup(),
+    };
+  }
+
+  function ticketsOf() {
+    const l = store.get().listener ?? {}; const all = offices();
+    return { rows: (l.rows ?? []).map((r) => ({ ...r, offices: officesOfTicket(r, all) })), at: l.at ?? null, error: l.error ?? null };
+  }
+
+  // The cache of fresh ticket reads: one file a ticket, written only by a read JB asked for.
+  const cacheFile = (id) => path.join(ticketsDir, `${id}.json`);
+  function cached(id) {
+    try {
+      const st = fs.lstatSync(cacheFile(id));
+      if (!st.isFile() || st.size > 2_000_000) return { cached: false };
+      const saved = JSON.parse(fs.readFileSync(cacheFile(id), 'utf8'));
+      return saved?.ticket?.id === id ? { cached: true, at: saved.at ?? null, ticket: saved.ticket } : { cached: false };
+    } catch { return { cached: false }; }
+  }
+
+  const picturesDir = (id) => { const t = store.get().tickets?.[id]; return t?.worktree && t.code ? path.join(t.worktree, '.superpowers', 'company', t.code, FILES.pictures) : null; };
+  function pictures(id) {
+    const dir = picturesDir(id); if (!dir) return [];
+    let names = []; try { names = fs.readdirSync(dir); } catch { return []; }
+    return names.filter((n) => PICTURE.test(n)).sort().flatMap((file) => { try { const st = fs.lstatSync(path.join(dir, file)); return st.isFile() ? [{ file, size: st.size, at: st.mtimeMs }] : []; } catch { return []; } });
+  }
+
+  // ---------- the routes ----------
+
+  const idOf = (q, name = 'id') => { const id = q.get(name); if (!id || !TASK_ID.test(id)) refuse(400, 'that is not a ticket id'); return id; };
+  const botOf = (q, name = 'id') => { const id = q.get(name); if (!id || !BOT_ID.test(id)) refuse(400, 'that is not a bot id'); const b = staffBot(id); if (!b) refuse(404, `there is no bot ${id}`); return b; };
+  const inList = (id) => (store.get().listener?.rows ?? []).some((r) => r.id === id);
+  const mem = (q) => { const m = memory?.forRepo(String(q.get('repo') ?? '')); if (!m) refuse(404, 'there is no memory for that repository'); return m; };
+  // What a company function says in words becomes an answer: thrown → 400, { ok: false } → 409.
+  const said = async (fn, status = 400) => { try { return await fn(); } catch (e) { if (e instanceof Refusal) throw e; refuse(status, String(e?.message ?? e)); } };
+
+  const GET = {
+    '/api/state': () => stateOf(),
+    '/api/tickets': () => ticketsOf(),
+    '/api/ticket': (q) => cached(idOf(q)),
+    '/api/ticket/pictures': (q) => ({ pictures: pictures(idOf(q)) }),
+    '/api/bot': (q) => {
+      const b = botOf(q); const state = store.get();
+      const t = b.team == null ? null : Object.values(state.tickets ?? {}).find((x) => x.team === b.team) ?? null;
+      return { bot: staffOf(state).find((x) => x.id === b.id), ticket: t ? ticketView(t, offices()) : null, feed: dispatcher.feedOf(b.id), events: recent.get(b.id) ?? [], chat: chat.conversation ? chat.conversation(state, b.id) : realChat.conversation(state, b.id) };
+    },
+    '/api/limits': () => (limits ? limits.get() : { claude: { ok: false, why: 'the limits are not read here' }, codex: { ok: false, why: 'the limits are not read here' } }),
+    '/api/memory': (q) => ({ notes: mem(q).list() }),
+    '/api/memory/note': (q) => {
+      const m = mem(q); const file = String(q.get('file') ?? '');
+      if (!NOTE.test(file)) refuse(400, 'that is not the name of a note');
+      try { return { file, text: m.read(file) }; } catch { refuse(404, 'there is no such note'); }
+    },
+  };
+
+  const POST = {
+    '/api/tickets/refresh': async () => { const r = await listen(); if (!r.ok) refuse(r.busy ? 409 : 502, r.why ?? 'the list could not be read'); return { ...r, ...ticketsOf() }; },
+    '/api/ticket/read': async (q) => {
+      const id = idOf(q);
+      if (!inList(id)) refuse(404, "that ticket is not in JB's list");
+      const r = await clickup.ticket(id);
+      if (!r.ok) refuse(r.busy ? 409 : 502, r.why ?? 'the ticket could not be read');
+      const saved = { at: now(), ticket: r.ticket };
+      fs.mkdirSync(ticketsDir, { recursive: true, mode: 0o700 });
+      const tmp = `${cacheFile(id)}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(saved), { mode: 0o600 }); fs.renameSync(tmp, cacheFile(id));
+      return { cached: true, ...saved };
+    },
+    '/api/queue': async (q) => {
+      const id = idOf(q); const repo = q.get('repo');
+      if (repo != null && !(cfg.repos ?? []).some((r) => r.name === repo)) refuse(400, 'there is no repository with that name');
+      const who = await clickup.me();
+      if (!who.ok) refuse(who.busy ? 409 : 502, who.why ?? 'ClickUp did not say who JB is');
+      const r = await resolveTarget(id, { cfg, snapshot: store.get().listener?.rows ?? [], clickup, me: who.me, repo, offices: offices() });
+      if (!r.ok) refuse(409, r.why, r.choices ? { choices: r.choices } : {});
+      const stops = blockers(r.target.repo);
+      if (stops.length) refuse(409, `the bots cannot work on it yet: ${stops[0]}`);
+      const queued = await dispatcher.queue(r.target);
+      if (!queued.ok) refuse(409, queued.why ?? 'the ticket could not be queued');
+      poke();
+      return { ok: true, code: r.target.code, repo: r.target.repo };
+    },
+    '/api/bot/settings': async (q, body) => {
+      const b = botOf(q); const change = {};
+      if ('model' in body) { if (body.model !== null && body.model !== '' && (typeof body.model !== 'string' || !MODEL.test(body.model))) refuse(400, 'that is not a model name'); change.model = body.model || null; }
+      if ('effort' in body) { if (body.effort !== null && body.effort !== '' && !(EFFORTS[b.engine] ?? []).includes(body.effort)) refuse(400, `the effort of a ${b.engine} bot is one of: ${(EFFORTS[b.engine] ?? []).join(', ')}`); change.effort = body.effort || null; }
+      // The whole request is checked before any of it is kept.
+      if ('nickname' in body) {
+        const n = body.nickname;
+        if (n !== null && typeof n !== 'string') refuse(400, 'a nickname is text');
+        const name = (n ?? '').trim().replace(/ +/g, ' ');
+        if (name && !NICKNAME.test(name)) refuse(400, "a nickname is 1 to 24 letters, digits, spaces and the marks . ' -");
+        const set = await setNickname(store, b.id, name);
+        if (!set.ok) refuse(400, set.why);
+      }
+      if (Object.keys(change).length) {
+        await store.update((st) => {
+          st.bots ??= {}; const own = { ...(st.bots[b.id] ?? {}) };
+          for (const [k, v] of Object.entries(change)) { if (v == null) delete own[k]; else own[k] = v; }
+          st.bots[b.id] = own;
+        });
+      }
+      return { ok: true, bot: staffOf(store.get()).find((x) => x.id === b.id) };
+    },
+    '/api/chat': async (q, body) => {
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      if (!text) refuse(400, 'a message needs some text');
+      if (text.length > realChat.MAX_CHARS) refuse(400, `a message can be at most ${realChat.MAX_CHARS} characters`);
+      const m = { ...(typeof body.bot === 'string' && BOT_ID.test(body.bot) ? { bot: body.bot } : {}), ...(typeof body.ticket === 'string' && TASK_ID.test(body.ticket) ? { ticket: body.ticket } : {}), text };
+      if (!m.bot && !m.ticket) refuse(400, 'a message needs a bot or a ticket');
+      return said(() => chat.say(dispatcher, store, m));
+    },
+    '/api/interrupt': async (q) => { const b = botOf(q, 'bot'); const r = await said(() => chat.interrupt(dispatcher, store, b.id)); if (!r?.ok) refuse(409, r?.why ?? `${b.id} is not working`); return r; },
+    '/api/takeover': async (q) => { const id = idOf(q, 'ticket'); const b = q.get('bot') == null ? null : botOf(q, 'bot'); return said(() => chat.takeOver(dispatcher, store, id, b?.id ?? null), 409); },
+    '/api/giveback': async (q) => { const id = idOf(q, 'ticket'); return said(() => chat.giveBack(dispatcher, store, id), 409); },
+    '/api/door/answer': async (q, body) => {
+      const item = typeof body.id === 'string' ? findDoor(store.get(), body.id) : null;
+      if (!item || item.answer) refuse(400, 'that is not waiting at the door');
+      const given = await said(() => answerDoor(store, item.id, { text: body.text, choice: body.choice }, now()));
+      // A rule a bot proposed is filed only by JB's own yes, and as his own words.
+      const proposal = /^rule:(rule-[0-9a-f-]+)$/.exec(item.kind)?.[1];
+      if (proposal) {
+        const m = memory?.forRepo(store.get().tickets?.[item.ticket]?.repo ?? '');
+        if (m) { try { if (given.answer?.choice === 'File it as a rule') await m.approve(proposal); else await m.reject(proposal); } catch { /* the note at the door is answered either way */ } }
+      }
+      announce({ type: 'door', id: item.id, ticket: item.ticket ?? null }); poke();
+      return { ok: true };
+    },
+    '/api/pause': async (q, body) => { if (typeof body.paused !== 'boolean') refuse(400, 'paused is true or false'); await dispatcher.pause(body.paused); return { ok: true, paused: body.paused }; },
+    '/api/offices': async (q, body) => {
+      const r = body.kind === 'company' ? await addCompany(store, { name: body.name, folder: body.folder }, env)
+        : body.kind === 'repo' ? await addRepoOffice(store, { name: body.name, company: body.company, folder: body.folder }, env)
+          : { ok: false, why: 'an office is a company or a repo office' };
+      if (!r.ok) refuse(400, r.why);
+      announce({ type: 'offices' });
+      return r;
+    },
+    '/api/office': async (q, body) => { const r = await renameOffice(store, officeId(q), body.name, env); if (!r.ok) refuse(400, r.why); announce({ type: 'offices' }); return r; },
+    '/api/limits/refresh': async () => { if (!limits) refuse(404, 'the limits are not read here'); const r = await limits.refresh(); if (r.busy) refuse(409, r.why); return { ...r, limits: limits.get() }; },
+  };
+
+  const DELETE = {
+    '/api/queue': async (q) => { const r = await dispatcher.unqueue(idOf(q)); if (!r.ok) refuse(409, r.why ?? 'that ticket is not waiting in the queue'); return r; },
+    '/api/office': async (q) => { const r = await removeOffice(store, officeId(q), env); if (!r.ok) refuse(400, r.why); announce({ type: 'offices' }); return r; },
+  };
+  // An office id from a URL is only ever looked up among the offices there are.
+  function officeId(q) { const id = q.get('id'); if (!id || !OFFICE_ID.test(id)) refuse(400, 'that is not an office id'); return id; }
+
+  // ---------- one request ----------
+
+  const send = (res, status, body, headers = {}) => {
+    const text = typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body);
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', ...headers });
+    res.end(text);
+  };
+
+  function readBody(req) {
+    return new Promise((resolve, reject) => {
+      if (Number(req.headers['content-length'] ?? 0) > MAX_BODY) { reject(new Refusal(413, 'the request is too big')); req.resume(); return; }
+      const chunks = []; let size = 0; let over = false;
+      req.on('data', (d) => { size += d.length; if (size > MAX_BODY) { over = true; chunks.length = 0; } else if (!over) chunks.push(d); });
+      req.on('error', reject);
+      req.on('end', () => {
+        if (over) return reject(new Refusal(413, 'the request is too big'));
+        const text = Buffer.concat(chunks).toString('utf8').trim();
+        if (!text) return resolve({});
+        let body; try { body = JSON.parse(text); } catch { return reject(new Refusal(400, 'the request is not JSON')); }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) return reject(new Refusal(400, 'the request is not a JSON object'));
+        resolve(body);
+      });
+    });
+  }
+
+  // A file of the page, from office/ and from nowhere else.
+  function file(res, name) {
+    let rel; try { rel = decodeURIComponent(name); } catch { return send(res, 404, { why: 'not found' }); }
+    const full = path.join(officeDir, rel);
+    if (rel.includes('\0') || rel.split(/[\\/]/).includes('..') || !full.startsWith(officeDir) || !TYPES[path.extname(full)]) return send(res, 404, { why: 'not found' });
+    let st; try { st = fs.lstatSync(full); } catch { return send(res, 404, { why: 'not found' }); }
+    if (!st.isFile()) return send(res, 404, { why: 'not found' });
+    return send(res, 200, fs.readFileSync(full), { 'content-type': TYPES[path.extname(full)], 'content-security-policy': CSP });
+  }
+
+  async function handle(req, res) {
+    const port = req.socket.localPort; const host = String(req.headers.host ?? '');
+    if (host !== `localhost:${port}` && host !== `127.0.0.1:${port}`) return send(res, 403, { why: 'this is not the office' });
+    // The raw path decides: nothing is resolved or normalized before the route is known.
+    const raw = String(req.url ?? '/'); const cut = raw.indexOf('?'); const pathname = cut === -1 ? raw : raw.slice(0, cut); const q = new URLSearchParams(cut === -1 ? '' : raw.slice(cut + 1));
+    const method = req.method ?? 'GET';
+
+    if (pathname === '/enter') {
+      if (method !== 'GET') return send(res, 405, { why: 'not allowed' });
+      if (!sameText(q.get('key') ?? '', key)) return send(res, 403, { why: 'that key does not open the office' });
+      return send(res, 302, '', { location: '/', 'set-cookie': `office_key=${key}; HttpOnly; SameSite=Strict; Path=/` });
+    }
+    const cookie = /(?:^|;\s*)office_key=([^;]*)/.exec(String(req.headers.cookie ?? ''))?.[1] ?? '';
+    if (!sameText(cookie, key)) return send(res, 403, { why: 'open the office with its link first' });
+
+    if (method === 'GET') {
+      if (pathname === '/') return file(res, 'index.html');
+      if (pathname.startsWith('/office/')) return file(res, pathname.slice('/office/'.length));
+      if (pathname === '/api/events') {
+        res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', connection: 'keep-alive' });
+        res.write(': the office\n\n'); streams.add(res);
+        req.on('close', () => { streams.delete(res); });
+        return undefined;
+      }
+      if (pathname === '/api/ticket/picture') {
+        const id = idOf(q); const name = String(q.get('file') ?? '');
+        if (!PICTURE.test(name)) refuse(400, 'that is not the name of a picture');
+        const dir = picturesDir(id); const full = dir ? path.join(dir, name) : null;
+        let st = null; try { st = full ? fs.lstatSync(full) : null; } catch { st = null; }
+        if (!st?.isFile() || st.size > 20_000_000) refuse(404, 'there is no such picture');
+        return send(res, 200, fs.readFileSync(full), { 'content-type': TYPES[path.extname(name).toLowerCase()] });
+      }
+      const route = GET[pathname];
+      if (!route) return send(res, POST[pathname] || DELETE[pathname] ? 405 : 404, { why: POST[pathname] || DELETE[pathname] ? 'not allowed' : 'not found' });
+      return send(res, 200, await route(q));
+    }
+
+    const routes = method === 'POST' ? POST : method === 'DELETE' ? DELETE : null;
+    if (!routes) return send(res, 405, { why: 'not allowed' });
+    // Proof of where the request comes from: the office's own page, as the browser itself reports it.
+    const origin = req.headers.origin; const site = req.headers['sec-fetch-site'];
+    if (origin !== `http://${host}` || (site !== undefined && site !== 'same-origin')) return send(res, 403, { why: 'this request does not come from the office page' });
+    const route = routes[pathname];
+    if (!route) return send(res, GET[pathname] || POST[pathname] || DELETE[pathname] ? 405 : 404, { why: 'not found' });
+    if (!dispatcher.ready()) return send(res, 503, { why: 'starting' });
+    const body = method === 'POST' ? await readBody(req) : {};
+    return send(res, 200, await route(q, body));
+  }
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((e) => {
+      if (res.headersSent) { try { res.end(); } catch { /* closed */ } return; }
+      if (e instanceof Refusal) send(res, e.status, { why: e.message, ...e.more });
+      else send(res, 500, { why: 'the office could not answer' });
+    });
+  });
+  server.announce = announce;
+  server.on('close', () => { for (const res of streams) { try { res.end(); } catch { /* closed */ } } streams.clear(); });
+  return server;
+}
