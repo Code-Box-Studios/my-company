@@ -14,6 +14,7 @@ process.stdin.on('error', () => {});
 for (const line of lines.slice(0, -1)) console.log(line);
 setTimeout(() => {
   if (rest.includes('echo')) console.log(JSON.stringify({ type: 'stub.stdin', text: got.join('') }));
-  console.log(lines.at(-1));
-  process.exit(Number(code));
+  // Leave only when everything written has been read: a reader that is late (a busy PC) would otherwise lose the
+  // end of a long fixture, because process.exit() does not wait for a pipe.
+  process.stdout.write(`${lines.at(-1)}\n`, () => process.exit(Number(code)));
 }, Number(delay));
