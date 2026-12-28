@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { summarize, programOf } from '../src/runner/events.mjs';
+import { summarize, programOf, codeOf } from '../src/runner/events.mjs';
 import { claudeArgs, claudeParse, claudeInput } from '../src/runner/claude.mjs';
 import { codexArgs, codexParse } from '../src/runner/codex.mjs';
 
@@ -38,8 +38,9 @@ test('a Claude turn that failed ends not ok, with why', () => {
 test('a Codex turn gives a session, speech and an end', { skip: RECORDED ? false : 'no recorded Codex turn yet (proof P2 needs the company Codex login)' }, () => { const ev = all(codexParse, 'codex-turn.jsonl'); assert.ok(ev.some((e) => e.kind === 'session')); assert.ok(ev.some((e) => e.kind === 'say')); assert.equal(ev.at(-1).kind, 'end'); });
 test('a Codex turn in the documented event schema gives a session, thought, acts, a refusal, speech and an end', () => {
   const ev = all(codexParse, 'codex-turn.documented.jsonl');
-  assert.deepEqual(ev.map((e) => e.kind), ['session', 'think', 'act', 'act', 'refused', 'act', 'note', 'say', 'end']); assert.equal(ev[0].sessionId, '0199a213-81c0-7800-8aa1-bbab2a035a53');
-  assert.deepEqual([ev[2].tool, ev[2].summary], ['command', 'ran git status']); assert.equal(ev[4].summary, 'ran curl'); assert.deepEqual([ev[5].tool, ev[5].summary], ['edit', 'review.json']);
+  assert.deepEqual(ev.map((e) => e.kind), ['session', 'think', 'act', 'result', 'act', 'refused', 'result', 'act', 'code', 'note', 'say', 'end']); assert.equal(ev[0].sessionId, '0199a213-81c0-7800-8aa1-bbab2a035a53');
+  assert.deepEqual([ev[2].tool, ev[2].summary], ['command', 'ran git status']); assert.equal(ev[5].summary, 'ran curl'); assert.deepEqual([ev[7].tool, ev[7].summary], ['edit', 'review.json']);
+  assert.deepEqual([ev[3].ok, ev[3].id === ev[2].id, ev[6].ok], [true, true, false]); assert.deepEqual(ev[8], { kind: 'code', id: ev[7].id, file: '/w/.superpowers/company/OE-1/review.json', change: 'add', applied: true });
   assert.ok(!JSON.stringify(ev).includes('Authorization')); assert.deepEqual(ev.at(-1), { kind: 'end', ok: true, costUsd: null, error: null });
 });
 test('a Codex turn that failed ends not ok, and an error alone is not the end', () => {
@@ -72,4 +73,33 @@ test('a summary is the model\'s own short description, a file name, or the progr
 test('the program of a command is its first word, with a subcommand only for a few known programs', () => {
   assert.equal(programOf('git push origin HEAD'), 'git push'); assert.equal(programOf("/bin/bash -lc 'npm test -- --watch'"), 'npm test'); assert.equal(programOf('echo hunter2'), 'echo'); assert.equal(programOf('TOKEN=abc curl x'), '');
   assert.equal(programOf('git Secret123'), 'git'); assert.equal(programOf('/usr/bin/curl -H "Authorization: x"'), 'curl'); assert.equal(programOf(''), ''); assert.equal(programOf(undefined), ''); assert.equal(programOf('cat /home/x/.ssh/id_rsa'), 'cat');
+});
+
+// What a bot is coding (Task 23): an edit is only asked for until its result says it was done.
+const use = (name, input) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu1', name, input }] } });
+const res = (blocks) => JSON.stringify({ type: 'user', message: { content: blocks } });
+test('an Edit gives what it would take out and put in, not yet as applied', () => { const [act, code] = claudeParse(use('Edit', { file_path: '/w/src/a.ts', old_string: 'old', new_string: 'new' })); assert.equal(act.kind, 'act'); assert.deepEqual(code, { kind: 'code', id: 'tu1', file: '/w/src/a.ts', change: 'edit', removed: 'old', added: 'new' }); });
+test('a Write gives the file, cut at 4000 characters', () => { const code = claudeParse(use('Write', { file_path: '/w/b.ts', content: 'x'.repeat(5000) }))[1]; assert.equal(code.added.length, 4000); assert.equal(code.cut, true); assert.equal(code.change, 'write'); assert.equal(code.removed, undefined); });
+test('a Read, and an Edit with no file, give no code event', () => { assert.equal(claudeParse(use('Read', { file_path: '/w/a.ts' })).length, 1); assert.equal(claudeParse(use('Edit', { old_string: 'a', new_string: 'b' })).length, 1); assert.equal(codeOf('Edit', null, 'x'), null); assert.equal(codeOf('Bash', { file_path: '/w/a' }, 'x'), null); });
+test('the text of a file that looks like it holds secrets is never carried', () => {
+  for (const file of ['/w/.env', '/w/.env.local', '/w/certs/server.pem', '/w/id_rsa', '/w/config/credentials.json', '/w/secrets.yaml', '/w/.npmrc']) { const c = codeOf('Write', { file_path: file, content: 'TOKEN=abc' }, 'x'); assert.deepEqual(c, { kind: 'code', id: 'x', file, change: 'write', hidden: true }, file); }
+  assert.equal(codeOf('Edit', { file_path: '/w/src/env.ts', old_string: 'a', new_string: 'b' }, 'x').added, 'b');
+});
+test('every tool result says how its call ended', () => assert.deepEqual(claudeParse(res([{ type: 'tool_result', tool_use_id: 'tu1', content: 'ok' }, { type: 'tool_result', tool_use_id: 'tu2', is_error: true, content: 'String to replace not found' }, { type: 'text', text: 'x' }])), [{ kind: 'result', id: 'tu1', ok: true }, { kind: 'result', id: 'tu2', ok: false }]));
+test('a user line that is plain text, or a result with no id, gives nothing', () => { assert.deepEqual(claudeParse(JSON.stringify({ type: 'user', message: { content: 'hello' } })), []); assert.deepEqual(claudeParse(res([{ type: 'tool_result', content: 'x' }])), []); });
+test('the recorded stream has a result for every tool call it shows', () => {
+  const events = all(claudeParse, 'claude-refused.jsonl'); const acts = events.filter((e) => e.kind === 'act'); const results = events.filter((e) => e.kind === 'result');
+  assert.equal(acts.length, 23); assert.equal(results.length, 23); assert.equal(results.filter((r) => !r.ok).length, 10); for (const a of acts) assert.equal(results.filter((r) => r.id === a.id).length, 1, a.id);
+  const codes = events.filter((e) => e.kind === 'code'); assert.ok(codes.length > 0); for (const c of codes) assert.ok(acts.some((a) => a.id === c.id && ['Edit', 'Write'].includes(a.tool)));
+  assert.ok(events.findIndex((e) => e.kind === 'code') < events.findIndex((e) => e.kind === 'result' && e.id === codes[0].id), 'the request comes before its result');
+});
+test('a Codex file change that completed gives the file and the kind as applied, and one that failed gives nothing', () => {
+  const item = (status) => JSON.stringify({ type: 'item.completed', item: { id: 'i1', type: 'file_change', changes: [{ path: 'src/a.ts', kind: 'update' }, { path: 'src/b.ts', kind: 'add' }], status } });
+  assert.deepEqual(codexParse(item('completed')).filter((e) => e.kind === 'code'), [{ kind: 'code', id: 'i1', file: 'src/a.ts', change: 'update', applied: true }, { kind: 'code', id: 'i1', file: 'src/b.ts', change: 'add', applied: true }]); assert.deepEqual(codexParse(item('failed')).filter((e) => e.kind === 'code'), []);
+  assert.match(codexParse(item('failed')).find((e) => e.kind === 'act').summary, /not applied/); assert.ok(!codexParse(item('completed')).find((e) => e.kind === 'act').summary.includes('not applied'));
+});
+test('a Codex command says whether it ended well', () => {
+  const done = (o) => codexParse(JSON.stringify({ type: 'item.completed', item: { id: 'c1', type: 'command_execution', command: 'npm test', ...o } })); const result = (o) => done(o).find((e) => e.kind === 'result');
+  assert.deepEqual(result({ status: 'completed', exit_code: 0 }), { kind: 'result', id: 'c1', ok: true }); assert.equal(result({ status: 'failed', exit_code: 1 }).ok, false); assert.equal(result({ status: 'completed', exit_code: 2 }).ok, false);
+  assert.deepEqual(done({ status: 'declined' }).map((e) => [e.kind, e.ok ?? null]), [['refused', null], ['result', false]]);
 });

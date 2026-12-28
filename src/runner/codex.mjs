@@ -20,12 +20,18 @@ function item(it, done) {
   if (it.type === 'command_execution') {
     // Shown when it starts, so the office says what the bot is doing now. A command Codex declined is a refusal.
     if (!done) return [{ kind: 'act', tool: 'command', summary: summarize('command', it), id: it.id }];
-    return it.status === 'declined' ? [{ kind: 'refused', tool: 'command', summary: summarize('command', it), id: it.id }] : [];
+    const ended = { kind: 'result', id: it.id, ok: it.status === 'completed' && it.exit_code === 0 };
+    return it.status === 'declined' ? [{ kind: 'refused', tool: 'command', summary: summarize('command', it), id: it.id }, ended] : [ended];
   }
   if (!done) return [];
   if (it.type === 'agent_message') return it.text ? [{ kind: 'say', text: text(it.text) }] : [];
   if (it.type === 'reasoning') return [{ kind: 'think', text: text(it.text) }];
-  if (it.type === 'file_change') return [{ kind: 'act', tool: 'edit', summary: summarize('edit', it), id: it.id }];
+  if (it.type === 'file_change') {
+    // Only a change Codex reports as completed happened. The stream carries the files and no text.
+    if (it.status !== 'completed') return [{ kind: 'act', tool: 'edit', summary: `${summarize('edit', it)} (not applied)`.trim(), id: it.id }];
+    const changes = (Array.isArray(it.changes) ? it.changes : []).filter((c) => typeof c?.path === 'string' && c.path);
+    return [{ kind: 'act', tool: 'edit', summary: summarize('edit', it), id: it.id }, ...changes.map((c) => ({ kind: 'code', id: it.id, file: c.path, change: typeof c.kind === 'string' ? c.kind : 'update', applied: true }))];
+  }
   if (it.type === 'mcp_tool_call') return [{ kind: 'act', tool: `${it.server ?? 'mcp'}.${it.tool ?? ''}`, summary: '', id: it.id }];
   if (it.type === 'web_search') return [{ kind: 'act', tool: 'web search', summary: '', id: it.id }];
   if (it.type === 'error') return [{ kind: 'note', text: text(it.message, 300) }];

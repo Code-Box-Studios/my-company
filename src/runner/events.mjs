@@ -4,6 +4,10 @@
 //   { kind: 'think', text }                            its thinking ('' when the CLI keeps the words to itself)
 //   { kind: 'act', tool, summary, id? }                something it does
 //   { kind: 'refused', tool, summary, id? }            something its limits stopped
+//   { kind: 'code', id, file, change, added?, removed?, cut?, hidden?, applied? }
+//                                                      an edit the bot asked for. It has happened only when `applied`
+//                                                      is true, or when a `result` with its id says ok
+//   { kind: 'result', id, ok }                         how the tool call with that id ended
 //   { kind: 'note', text, model? }                     something the CLI reports about the turn itself
 //   { kind: 'end', ok, costUsd, error }                the end of the turn
 import path from 'node:path';
@@ -41,3 +45,18 @@ export function summarize(tool, input = {}) {
 
 export const text = (s, max = 4000) => { const t = String(s ?? ''); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
 export const json = (line) => { if (typeof line !== 'string' || !line.startsWith('{')) return null; try { return JSON.parse(line); } catch { return null; } };
+
+// The edit a tool call asks for, for the office's Coding panel. Only Edit and Write carry the text; any other tool
+// gives null. The text of a file that looks like it holds secrets is never carried: the panel shows its name only.
+export const CODE_MAX = 4000;
+const SECRETISH = /^(\.env(\..*)?|\.npmrc|\.netrc|id_[a-z0-9]+|.*\.(pem|key|p12|pfx|keystore)|.*(secret|credential|password|token)s?(\.[a-z0-9]+)*)$/i;
+export function codeOf(tool, input, id) {
+  const i = input ?? {};
+  if ((tool !== 'Edit' && tool !== 'Write') || typeof i.file_path !== 'string' || !i.file_path) return null;
+  const e = { kind: 'code', id, file: i.file_path, change: tool === 'Edit' ? 'edit' : 'write' };
+  if (SECRETISH.test(base(i.file_path))) return { ...e, hidden: true };
+  const put = (key, value) => { if (typeof value !== 'string') return; if (value.length > CODE_MAX) { e[key] = value.slice(0, CODE_MAX); e.cut = true; } else e[key] = value; };
+  if (tool === 'Edit') put('removed', i.old_string);
+  put('added', tool === 'Edit' ? i.new_string : i.content);
+  return e;
+}

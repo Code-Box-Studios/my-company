@@ -1,6 +1,8 @@
 // A runner for tests and for the demo: turns that play a script and start no process.
 // The script is a list of entries used in order, or a function (opts, n) → entry. An entry is
 // { events?, afterHang?, effect?: (opts) => Promise<void>, ok?: boolean, hang?: boolean, error?, sessionId?, throw? }.
+// An event can be a function (opts) → event | nothing: it runs in its place, so a test can change a file between
+// two events.
 // A turn with `hang` waits until it is stopped or until finish() lets it go on; its `afterHang` events and its
 // effect come after that. An entry with `throw` is a CLI that could not be started.
 // A script that has run out gives turns that end ok and do nothing.
@@ -17,10 +19,11 @@ export function fakeRunner(script = []) {
     const done = (async () => {
       await null; // listeners attached right after startTurn get every event
       const emit = (e) => { for (const fn of listeners) fn(e); };
+      const play = async (list) => { for (const e of list ?? []) { if (stopped) break; const made = typeof e === 'function' ? await e(opts) : e; if (made) emit(made); } };
       emit({ kind: 'session', sessionId });
-      for (const e of entry.events ?? []) { if (stopped) break; emit(e); }
+      await play(entry.events);
       if (entry.hang && !stopped) await hung;
-      for (const e of entry.afterHang ?? []) { if (stopped) break; emit(e); }
+      await play(entry.afterHang);
       if (!stopped && entry.effect) await entry.effect(opts);
       const ok = !stopped && entry.ok !== false;
       const error = stopped ? 'stopped' : ok ? null : entry.error ?? 'the turn failed';

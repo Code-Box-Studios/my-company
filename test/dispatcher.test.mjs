@@ -222,3 +222,52 @@ test('replace puts a ticket where its facts say it stands', async () => {
   const w = await world({ script: plays({ 'review-code': ['hang'] }) }); await w.go(); await w.d.hold('t1', HOLD); const t = w.t(); fs.writeFileSync(path.join(t.worktree, 'by-hand.txt'), 'jb\n');
   const r = await w.d.replace('t1'); assert.deepEqual(r, { ok: true, step: 'review-code' }); assert.equal(git(t.worktree, 'status', '--porcelain'), ''); assert.match(git(t.worktree, 'log', '--format=%s', '-1'), /changes made by hand on OE-1/); assert.equal(w.t().step, 'review-code');
 });
+
+// What a bot is coding (Task 23): the feed shows only changes that happened.
+const editOf = (w, file, id = 'tu1', more = {}) => ({ kind: 'code', id, file: path.join(w.t().worktree, file), change: 'edit', removed: 'old line', added: 'new line', ...more });
+const okOf = (id = 'tu1', ok = true) => ({ kind: 'result', id, ok });
+// The Junior's implement turn plays `before`, hangs, plays `after`, and ends. `w` is known to the events through a box.
+async function coding(before, after = []) {
+  const box = {}; const seen = [];
+  const w = await world({ script: plays({ implement: [{ events: before.map((e) => (typeof e === 'function' ? (o) => e(box.w, o) : e)), hang: true, afterHang: after.map((e) => (typeof e === 'function' ? (o) => e(box.w, o) : e)) }] }) });
+  box.w = w; w.d.on((e) => seen.push(e)); await w.go(); assert.equal(w.t().step, 'implement');
+  return { w, seen, feed: () => w.d.feedOf('junior-1'), finish: async () => { w.runner.finish(); await w.drain(); } };
+}
+// When the made-up Junior's turn ends, the rig writes its "work" (implement-<attempt>.txt) with no edit event, so the
+// look at the end of the turn rightly lists that file as changed by a command. These tests are about the others.
+const own = (edits) => edits.filter((e) => !/^implement-att-/.test(e.file));
+test('work a turn leaves with no edit to show for it is listed when the turn ends', async () => { const c = await coding([]); assert.deepEqual(c.feed().edits, []); await c.finish(); assert.deepEqual(c.feed().edits.map((e) => [/^implement-att-/.test(e.file), e.change]), [[true, 'command']]); });
+test('an edit is shown only after its result came back ok, and the ticket code stays where it was', async () => {
+  const c = await coding([(w) => editOf(w, 'src/a.ts')], [okOf()]); assert.deepEqual(c.feed().edits, []); assert.equal(c.feed().code, 'OE-1'); assert.equal(c.seen.filter((e) => e.type === 'edit').length, 0);
+  await c.finish(); const [edit] = own(c.feed().edits); assert.deepEqual({ ...edit, at: 0 }, { file: 'src/a.ts', change: 'edit', removed: 'old line', added: 'new line', at: 0 }); assert.equal(typeof edit.at, 'number'); assert.equal(c.feed().code, 'OE-1');
+  const sent = c.seen.filter((e) => e.type === 'edit' && own([e.edit]).length); assert.equal(sent.length, 1); assert.deepEqual([sent[0].bot, sent[0].ticket, sent[0].edit.file], ['junior-1', 't1', 'src/a.ts']); assert.ok(sent[0].attempt);
+});
+test('an edit whose result is an error is never shown', async () => { const c = await coding([(w) => editOf(w, 'src/a.ts'), okOf('tu1', false)]); await c.finish(); assert.deepEqual(own(c.feed().edits), []); assert.equal(c.seen.filter((e) => e.type === 'edit' && own([e.edit]).length).length, 0); });
+test('a refused edit is never shown, even if a result for it comes later', async () => { const c = await coding([(w) => editOf(w, 'src/a.ts'), { kind: 'refused', tool: 'Edit', summary: 'a.ts', id: 'tu1' }, okOf()]); await c.finish(); assert.deepEqual(own(c.feed().edits), []); });
+test('what an edit would write stays inside the Dispatcher until it is done', async () => {
+  const c = await coding([(w) => editOf(w, 'src/a.ts', 'tu1', { added: 'SECRET-PENDING-TEXT' })], [okOf()]); assert.ok(!JSON.stringify(c.seen).includes('SECRET-PENDING-TEXT')); assert.ok(!JSON.stringify(c.feed()).includes('SECRET-PENDING-TEXT'));
+  await c.finish(); const holding = c.seen.filter((e) => JSON.stringify(e).includes('SECRET-PENDING-TEXT')); assert.deepEqual(holding.map((e) => e.type), ['edit']); assert.equal(c.seen.filter((e) => e.type === 'turn' && ['code', 'result'].includes(e.event.kind)).length, 0);
+});
+test('a Codex change that arrives as applied is shown at once', async () => { const c = await coding([{ kind: 'code', id: 'i1', file: 'src/a.ts', change: 'update', applied: true }]); assert.deepEqual(c.feed().edits.map((e) => [e.file, e.change, e.added ?? null]), [['src/a.ts', 'update', null]]); await c.finish(); });
+test('a file a command changed is listed by its name, with no text', async () => {
+  const write = (w) => { fs.writeFileSync(path.join(w.t().worktree, 'gen.txt'), 'made by a command\n'); };
+  const c = await coding([write, { kind: 'act', tool: 'Bash', summary: 'ran a generator', id: 'b1' }, okOf('b1')]); assert.deepEqual(c.feed().edits.map((e) => [e.file, e.change, e.added ?? null]), [['gen.txt', 'command', null]]); assert.equal(c.seen.filter((e) => e.type === 'edit')[0].edit.file, 'gen.txt');
+  await c.finish(); assert.equal(c.feed().edits.filter((e) => e.file === 'gen.txt').length, 1, 'the look at the end of the turn does not list it again');
+});
+test('a file that was already changed when the turn started is not listed, and a failed command is not looked at', async () => {
+  const w = await world({ script: plays({ plan: [{ after: (o) => { fs.writeFileSync(path.join(o.cwd, 'left-by-the-senior.txt'), 'x\n'); } }], implement: [{ events: [{ kind: 'act', tool: 'Bash', summary: 'x', id: 'b1' }, okOf('b1')], hang: true }] }) }); await w.go();
+  assert.equal(w.t().step, 'implement'); assert.deepEqual(w.d.feedOf('junior-1').edits, []);
+  const c = await coding([(x) => { fs.writeFileSync(path.join(x.t().worktree, 'gen.txt'), 'x\n'); }, { kind: 'act', tool: 'Bash', summary: 'x', id: 'b1' }, okOf('b1', false)]); assert.deepEqual(c.feed().edits, []); await c.finish(); assert.deepEqual(own(c.feed().edits).map((e) => e.file), ['gen.txt'], 'the end of the turn still finds it');
+});
+test('a file changed by an edit that was shown is not listed a second time as a command\'s', async () => {
+  const c = await coding([(w) => editOf(w, 'src/a.ts'), (w) => { fs.mkdirSync(path.join(w.t().worktree, 'src'), { recursive: true }); fs.writeFileSync(path.join(w.t().worktree, 'src/a.ts'), 'new line\n'); }, okOf(), { kind: 'act', tool: 'Bash', summary: 'ran tests', id: 'b1' }, okOf('b1')]);
+  assert.deepEqual(c.feed().edits.map((e) => [e.file, e.change]), [['src/a.ts', 'edit']]); await c.finish(); assert.deepEqual(own(c.feed().edits).map((e) => [e.file, e.change]), [['src/a.ts', 'edit']]);
+});
+test('the feed keeps the last five, with paths inside the worktree made relative', async () => {
+  const before = []; for (let i = 1; i <= 6; i++) before.push((w) => editOf(w, `src/f${i}.ts`, `t${i}`), okOf(`t${i}`)); before.push({ kind: 'code', id: 'out', file: '/etc/passwd', change: 'write', added: 'x' }, okOf('out'));
+  const c = await coding(before); assert.deepEqual(c.feed().edits.map((e) => e.file), ['src/f3.ts', 'src/f4.ts', 'src/f5.ts', 'src/f6.ts', 'passwd']); await c.finish();
+});
+test('a seat chat shows an edit of its own and takes no look at a project', async () => {
+  const w = await world({ script: () => ({ events: [{ kind: 'code', id: 'tu1', file: '/somewhere/else/notes.md', change: 'write', added: 'x' }, okOf(), { kind: 'act', tool: 'Bash', summary: 'x', id: 'b1' }, okOf('b1')] }) });
+  const { say } = await import('../src/chat.mjs'); await say(w.d, w.store, { bot: 'junior-3', text: 'hi' }); await w.drain(); assert.deepEqual(w.d.feedOf('junior-3').edits.map((e) => [e.file, e.change]), [['notes.md', 'write']]);
+});

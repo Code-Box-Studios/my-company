@@ -38,6 +38,20 @@ function treePrint(worktree) {
   return h.digest('hex');
 }
 
+// The uncommitted files of a worktree, each with a mark of what it holds: name → mark. Two of these compared say
+// which files changed in between, whoever changed them.
+function treeMap(worktree) {
+  const map = new Map();
+  let names = []; try { names = worktreeGit(worktree, ['ls-files', '-z', '-m', '-o', '-d', '--exclude-standard']).out.split('\0').filter(Boolean); } catch { return map; }
+  for (const name of new Set(names)) {
+    try {
+      const st = fs.lstatSync(path.join(worktree, name));
+      map.set(name, st.isFile() && st.size < 1_000_000 ? crypto.createHash('sha256').update(fs.readFileSync(path.join(worktree, name))).digest('hex') : `${st.size}:${st.mtimeMs}`);
+    } catch { map.set(name, 'gone'); }
+  }
+  return map;
+}
+
 const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
 export function createDispatcher({ cfg, store, admission, runner, clickup, git = realGit, now = Date.now, memory = null,
@@ -300,13 +314,46 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   }
 
   // Listens to a turn: keeps the bot's feed for the office, and writes down its end.
-  function wire(turn, { b, attempt, step, gate, ticket = null, code = null, onSession, onEnd }) {
-    const feed = { bot: b.id, ticket, code, step, attempt, startedAt: now(), say: '', think: '', thinking: false, acts: [], refused: [], notes: [], model: null, spoke: false, events: 0 };
+  // `dir` is the folder the bot works in. `project` says that it is a ticket's worktree, where a command can change
+  // files too: those are found by looking at the tree (a seat has no project to look at).
+  function wire(turn, { b, attempt, step, gate, ticket = null, code = null, dir = null, project = false, onSession, onEnd }) {
+    // `code` is the ticket's code. `edits` is what the bot is coding: the last five changes that happened.
+    const feed = { bot: b.id, ticket, code, step, attempt, startedAt: now(), say: '', think: '', thinking: false, acts: [], refused: [], notes: [], edits: [], model: null, spoke: false, events: 0 };
     const cur = { turn, ticket, attempt, step, feed, injected: [] };
     feeds.set(b.id, feed); turns.set(b.id, cur);
     let handled = Promise.resolve();
     running.set(attempt, { stop: async () => { await turn.stop(); await handled; }, ticket, bot: b.id });
+
+    const asked = new Map();   // id → an edit the bot asked for, held back until its result says it happened
+    const tools = new Map();   // id → the tool of a call, to know which results are a command's
+    const since = new Set();   // files an edit was shown for since the last look at the tree
+    let tree = project && dir ? treeMap(dir) : null; // what lay there before is not this turn's work
+    const inDir = (file) => { const f = String(file ?? ''); if (!dir) return path.basename(f); const abs = path.resolve(dir, f); return abs.startsWith(dir + path.sep) ? path.relative(dir, abs) : path.basename(f); };
+    const applied = (edit) => {
+      const shown = { ...edit, at: now() };
+      feed.edits = [...feed.edits.slice(-4), shown]; since.add(shown.file);
+      emit({ type: 'edit', bot: b.id, ticket, attempt, edit: shown });
+    };
+    const happened = (e) => applied({ file: inDir(e.file), change: e.change, ...(e.removed != null ? { removed: e.removed } : {}), ...(e.added != null ? { added: e.added } : {}), ...(e.cut ? { cut: true } : {}), ...(e.hidden ? { hidden: true } : {}) });
+    // A command changes files with no edit to show for it (sed, a generator, a formatter): those are listed by name.
+    const look = () => {
+      if (!tree) return;
+      const next = treeMap(dir);
+      for (const [name, mark] of next) if (tree.get(name) !== mark && !since.has(name)) applied({ file: name, change: 'command' });
+      tree = next; since.clear();
+    };
+
     turn.on((e) => {
+      // What an edit would write, and how each call ended, stay in here: only a change that happened goes out.
+      if (e.kind === 'code') { if (e.applied) happened(e); else if (e.id != null) asked.set(e.id, e); return; }
+      if (e.kind === 'result') {
+        const edit = asked.get(e.id); asked.delete(e.id);
+        if (edit && e.ok) happened(edit);
+        if (e.ok && ['Bash', 'command'].includes(tools.get(e.id))) { try { look(); } catch (err) { log(err); } }
+        return;
+      }
+      if (e.kind === 'act' && e.id != null) tools.set(e.id, e.tool);
+      if (e.kind === 'refused' && e.id != null) asked.delete(e.id);
       if (e.kind === 'session') { feed.model = e.model ?? feed.model; if (e.sessionId) Promise.resolve(onSession(e.sessionId)).catch(log); }
       else if (e.kind === 'say') { feed.say = e.text; feed.thinking = false; feed.spoke = true; feed.events += 1; }
       else if (e.kind === 'think') { feed.thinking = true; if (e.text) feed.think = e.text; feed.spoke = true; feed.events += 1; }
@@ -318,6 +365,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     handled = turn.done.then((res) => {
       const writing = (async () => {
         const release = await gate; release();
+        try { look(); } catch (err) { log(err); } // before the Dispatcher's own commit takes the changes out of the tree
         feed.endedAt = now(); feed.ok = res.ok;
         // A message written into the turn that the bot did nothing after has not been seen.
         const unseen = cur.injected.filter((x) => feed.events <= x.events).map((x) => x.id);
@@ -364,7 +412,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         ...(step === 'double-check' ? { lock: cfg.heavyLock } : {}), step, ticket: t.id,
       });
       wire(turn, {
-        b, attempt, step, gate, ticket: t.id, code: t.code,
+        b, attempt, step, gate, ticket: t.id, code: t.code, dir: wt, project: true,
         onSession: (id) => patch(t.id, (x) => { x.sessions = { ...x.sessions, [role]: { id, live: true } }; }),
         onEnd: (res) => { ended.set(attempt, res); },
       });
@@ -652,7 +700,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         minutes: cfg.limits.minutes, usd: cfg.limits.usd, logFile: path.join(cfg.stateDir, 'logs', 'seats', botId, `${attempt}.jsonl`), step: 'chat', ticket: null,
       });
       wire(turn, {
-        b, attempt, step: 'chat', gate,
+        b, attempt, step: 'chat', gate, dir,
         onSession: (id) => store.update((st) => { st.seats = { ...st.seats, [botId]: { id, live: true } }; }),
         onEnd: async (res) => {
           let failed = [];
