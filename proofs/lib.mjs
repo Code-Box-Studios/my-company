@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { botEnv } from '../src/runner/env.mjs';
 import { profile, ensureCodexHome } from '../src/runner/profiles.mjs';
 import { sandboxArgs } from '../src/sandbox.mjs';
+import { codexArgs } from '../src/runner/codex.mjs';
 
 export const REPO = fileURLToPath(new URL('..', import.meta.url));
 export const FIXTURES = path.join(REPO, 'test', 'fixtures');
@@ -231,12 +232,10 @@ export async function codex(kind, ctx, prompt, extra = {}) {
   const { sessionId, resume = false, model, effort, env = {}, attempt = `proof-${tag()}`, lock, timeoutMs } = extra;
   ensureCodexHome(ctx.engineHome);
   const p = profile(kind, ctx);
-  const opts = [...(model ? ['-m', model] : []), ...(effort ? ['--effort', effort] : [])];
-  const cli = resume
-    ? [CODEX_BIN, 'exec', 'resume', sessionId, '--json', ...p.resumed, ...opts, '--', prompt]
-    : [CODEX_BIN, 'exec', '--json', ...p.fresh, ...opts, '--', prompt];
+  // The arguments are the production adapter's own: the prompt goes in on stdin, never as an argument.
+  const cli = [CODEX_BIN, ...codexArgs({ kind, ctx, sessionId, resume, model, effort })];
   const argv = [...(lock ? ['flock', '-w', '1800', lock] : []), 'bwrap', ...sandboxArgs(p.view), '--', ...cli];
-  const r = await run(argv, { env: { ...botEnv(baseEnv(), { stateDir: STATE, attempt }), ...env }, cwd: ctx.worktree, timeoutMs });
+  const r = await run(argv, { env: { ...botEnv(baseEnv(), { stateDir: STATE, attempt }), ...env }, cwd: ctx.worktree, input: prompt, timeoutMs });
   return { ...r, ...parseCodex(r.lines), argv, attempt };
 }
 
