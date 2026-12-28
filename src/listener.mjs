@@ -1,5 +1,6 @@
 // The Ticket listener. It reads JB's list (through clickup.list, a read-only run), and code compares the answer
 // with the last one. No model decides what an event means or where it goes.
+import { staffedRepos } from './offices.mjs';
 import { owned } from './status.mjs';
 import { raise } from './door.mjs';
 
@@ -120,7 +121,7 @@ function textOf(t) {
 
 // From a ticket id to what the Dispatcher queues. The id must be in the last good list; everything else is
 // decided from one fresh read of the ticket.
-export async function resolveTarget(id, { cfg, snapshot, clickup, me, repo = null }) {
+export async function resolveTarget(id, { cfg, snapshot, clickup, me, repo = null, offices = undefined }) {
   if (!(snapshot ?? []).some((r) => r.id === id)) return { ok: false, why: "that ticket is not in JB's list" };
   const read = await clickup.ticket(id);
   if (!read.ok) return { ok: false, ...(read.busy ? { busy: true } : {}), why: read.why };
@@ -128,7 +129,8 @@ export async function resolveTarget(id, { cfg, snapshot, clickup, me, repo = nul
   if (!(t.assignees ?? []).some((a) => String(a.id) === String(me?.id))) return { ok: false, why: "the ticket is no longer JB's" };
   const code = codeOf(t.name);
   if (!code) return { ok: false, why: 'the ticket name has no code like [OE-123]' };
-  const repos = (cfg.repos ?? []).filter((r) => (r.office ?? 'browns') === 'browns' && (r.clickupLists ?? []).map(String).includes(String(t.listId)));
+  // Only a repository the bots work in can be a target: an office JB added from the page never is.
+  const repos = staffedRepos(cfg, offices).filter((r) => (r.clickupLists ?? []).map(String).includes(String(t.listId)));
   if (!repos.length) return { ok: false, why: `no repo is configured for the list of this ticket (${t.list || t.listId})` };
   let chosen = repos[0];
   if (repos.length > 1) {

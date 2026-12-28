@@ -4,21 +4,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { projectFolder } from './memory.mjs';
+import { officesOf, placeOf } from './offices.mjs';
 
 const read = (file) => fs.readFileSync(file, 'utf8');
-const under = (dir, root) => dir === root || dir.startsWith(root + path.sep);
 
 function kindOf(comm, argv) {
   const names = [comm, path.basename(argv[0] ?? '')];
   if (names.includes('claude')) return 'claude';
   if (names.includes('codex')) return 'codex';
-  return null;
-}
-
-export function officeOf(cwd, repos = [], home = os.homedir()) {
-  for (const r of repos) if ([r.path, r.worktreeDir].filter(Boolean).some((root) => under(cwd, root))) return r.office ?? 'browns';
-  if (under(cwd, path.join(home, 'Documents', 'Github'))) return 'browns';
-  if (under(cwd, path.join(home, 'Documents', 'cbs'))) return 'cbs';
   return null;
 }
 
@@ -38,7 +31,9 @@ export function transcriptOf({ pid, kind, cwd, argv, procRoot = '/proc', home = 
   return newest(names.filter((n) => n.endsWith('.jsonl')).map((n) => mtime(path.join(dir, n))));
 }
 
-export function handSessions({ procRoot = '/proc', repos = [], now = Date.now(), transcriptOf: lastChange = transcriptOf, home = os.homedir() } = {}) {
+// → [{ pid, kind, cwd, office: company id|null, repo: repo office id|null, working }]. `offices` is what officesOf gives.
+export function handSessions({ procRoot = '/proc', offices = null, now = Date.now(), transcriptOf: lastChange = transcriptOf, home = os.homedir() } = {}) {
+  const campus = offices ?? officesOf({}, { repos: [] }, home);
   const found = [];
   let pids = []; try { pids = fs.readdirSync(procRoot).filter((n) => /^\d+$/.test(n)); } catch { return []; }
   for (const pid of pids) {
@@ -57,6 +52,7 @@ export function handSessions({ procRoot = '/proc', repos = [], now = Date.now(),
   const sessions = found.filter((p) => !found.some((q) => q.pid === p.parent && q.kind === p.kind));
   return sessions.sort((a, b) => a.pid - b.pid).map(({ pid, kind, cwd, argv }) => {
     let changed = null; try { changed = lastChange({ pid, kind, cwd, argv, procRoot, home }); } catch { /* unreadable: not working */ }
-    return { pid, kind, cwd, office: officeOf(cwd, repos, home), working: changed != null && now - changed <= 30_000 };
+    const place = placeOf(cwd, campus);
+    return { pid, kind, cwd, office: place.company, repo: place.repo, working: changed != null && now - changed <= 30_000 };
   });
 }

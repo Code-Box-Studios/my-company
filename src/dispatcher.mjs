@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import * as realGit from './git.mjs';
+import { staffedRepos } from './offices.mjs';
 import { worktreeGit, repoGit } from './gitrun.mjs';
 import { STEPS, nextMove, placeTicket } from './stages.mjs';
 import { brief, seatBrief, whileWorking } from './briefs.mjs';
@@ -129,6 +130,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const { id, code, title, repo, text } = target ?? {};
     if (!id || !code) return { ok: false, why: 'that is not a ticket' };
     if (!repoOf({ repo })) return { ok: false, why: `no repo named ${repo} is configured` };
+    if (!staffedRepos(cfg).includes(repoOf({ repo }))) return { ok: false, why: `the bots do not work in ${repo}: its office in the config file is not Browns Office` };
     let why = null;
     await store.update((st) => {
       const old = st.tickets[id];

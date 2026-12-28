@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { handSessions, officeOf, transcriptOf } from '../src/hand.mjs';
+import { handSessions, transcriptOf } from '../src/hand.mjs';
+import { officesOf } from '../src/offices.mjs';
 
 const dirs = [];
 test.after(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); });
@@ -25,18 +26,19 @@ function proc(entries) {
 }
 const fake = proc({ 10: { comm: 'claude', argv: ['claude', '--resume', 'abc'] }, 20: { comm: 'codex', argv: ['codex', '--no-daemon'] }, 30: { comm: 'claude', env: { COMPANY_ATTEMPT: 'att-1' } }, 40: { comm: 'bash' }, 50: { comm: 'node', argv: ['node', '/x/claude-helper.js'] } });
 
-test('finds Claude and Codex, skips the company\'s own runs', () => { const s = handSessions({ procRoot: fake, repos: [], now, transcriptOf: () => now - 5000 }); assert.deepEqual(s.map((x) => [x.pid, x.kind, x.working]), [[10, 'claude', true], [20, 'codex', true]]); }); // pid 30 has COMPANY_ATTEMPT
-test('a quiet transcript means not working', () => { assert.equal(handSessions({ procRoot: fake, repos: [], now, transcriptOf: () => now - 90000 })[0].working, false); assert.equal(handSessions({ procRoot: fake, repos: [], now, transcriptOf: () => null })[0].working, false); assert.equal(handSessions({ procRoot: fake, repos: [], now, transcriptOf: () => { throw new Error('gone'); } })[0].working, false); });
+test('finds Claude and Codex, skips the company\'s own runs', () => { const s = handSessions({ procRoot: fake, now, transcriptOf: () => now - 5000 }); assert.deepEqual(s.map((x) => [x.pid, x.kind, x.working]), [[10, 'claude', true], [20, 'codex', true]]); }); // pid 30 has COMPANY_ATTEMPT
+test('a quiet transcript means not working', () => { assert.equal(handSessions({ procRoot: fake, now, transcriptOf: () => now - 90000 })[0].working, false); assert.equal(handSessions({ procRoot: fake, now, transcriptOf: () => null })[0].working, false); assert.equal(handSessions({ procRoot: fake, now, transcriptOf: () => { throw new Error('gone'); } })[0].working, false); });
 test('a process that vanishes mid-read is skipped', () => { const root = proc({ 10: { comm: 'claude' }, 11: { comm: 'claude', cwd: null } }); fs.rmSync(path.join(root, '10', 'environ')); assert.deepEqual(handSessions({ procRoot: root, now, transcriptOf: () => now }), []); });
 test('a helper a session started for itself is not a second session', () => { const root = proc({ 10: { comm: 'claude' }, 11: { comm: 'claude', parent: 10 }, 12: { comm: 'codex', parent: 10 } }); assert.deepEqual(handSessions({ procRoot: root, now, transcriptOf: () => now }).map((x) => x.pid), [10, 12]); });
 test('a program run through a wrapper is still seen by its name', () => { const root = proc({ 10: { comm: 'MainThread', argv: ['/home/jb/.local/bin/claude'] } }); assert.equal(handSessions({ procRoot: root, now, transcriptOf: () => now })[0].kind, 'claude'); });
 test('a proc folder that is not there gives nothing', () => assert.deepEqual(handSessions({ procRoot: '/nowhere/at/all' }), []));
-test('the office comes from where the session works', () => {
-  const home = '/home/jb'; const repos = [{ name: 'app', path: '/srv/app', worktreeDir: '/home/jb/.herdr/worktrees/app', office: 'browns' }];
-  assert.equal(officeOf('/home/jb/Documents/Github/app/src', [], home), 'browns'); assert.equal(officeOf('/home/jb/Documents/cbs/my-company', [], home), 'cbs');
-  assert.equal(officeOf('/srv/app', repos, home), 'browns'); assert.equal(officeOf('/home/jb/.herdr/worktrees/app/oe-1', repos, home), 'browns');
-  assert.equal(officeOf('/home/jb', [], home), null); assert.equal(officeOf('/home/jb/Documents/cbsx', [], home), null); assert.equal(officeOf('/srv/app-other', repos, home), null);
-  const s = handSessions({ procRoot: proc({ 10: { comm: 'claude', cwd: '/home/jb/Documents/cbs/x' } }), now, home, transcriptOf: () => now }); assert.equal(s[0].office, 'cbs'); assert.equal(s[0].cwd, '/home/jb/Documents/cbs/x');
+test('the office and the repo office come from where the session works', () => {
+  const home = '/home/jb'; const offices = officesOf({}, { repos: [{ name: 'app', path: '/srv/app', worktreeDir: '/home/jb/.herdr/worktrees/app', office: 'browns' }] }, home);
+  const at = (cwd, o = offices) => { const [s] = handSessions({ procRoot: proc({ 10: { comm: 'claude', cwd } }), now, home, offices: o, transcriptOf: () => now }); return [s.office, s.repo]; };
+  assert.deepEqual(at('/home/jb/Documents/Github/other/src'), ['browns', null]); assert.deepEqual(at('/home/jb/Documents/cbs/my-company'), ['cbs', null]);
+  assert.deepEqual(at('/srv/app'), ['browns', 'browns/app']); assert.deepEqual(at('/home/jb/.herdr/worktrees/app/oe-1'), ['browns', 'browns/app']);
+  assert.deepEqual(at('/home/jb'), [null, null]); assert.deepEqual(at('/home/jb/Documents/cbsx'), [null, null]); assert.deepEqual(at('/srv/app-other'), [null, null]);
+  const s = handSessions({ procRoot: proc({ 10: { comm: 'claude', cwd: '/home/jb/Documents/cbs/x' } }), now, home, transcriptOf: () => now }); assert.deepEqual([s[0].office, s[0].repo, s[0].cwd], ['cbs', null, '/home/jb/Documents/cbs/x']); // with no offices given: the two built-in companies
 });
 test('a Claude session\'s transcript is the one it resumed, or the newest of its folder', () => {
   const home = tmp(); const cwd = '/work/my.app'; const dir = path.join(home, '.claude', 'projects', '-work-my-app'); fs.mkdirSync(dir, { recursive: true }); const id = '11111111-2222-3333-4444-555555555555';
