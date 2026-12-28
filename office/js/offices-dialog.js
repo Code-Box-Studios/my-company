@@ -1,0 +1,79 @@
+// The Offices dialog: the companies and their repo offices, renamed in place, removed with one more press, and a
+// form to add one. A name is shown with textContent only; what the server refuses is said in a live region.
+import { post, del, q } from './api.js';
+import { officeRows } from './sidebar.js';
+
+export function createOffices({ dialog, opener, app }) {
+  const body = dialog.querySelector('.body'); let editing = null; let asking = null; const errs = new Map();
+  body.innerHTML = `<div data-rows></div>
+    <form class="oform" data-add><h4 class="full" style="font-size:13px;margin-top:4px">Add an office</h4>
+      <label for="of-kind">Kind</label><select id="of-kind" name="kind"><option value="company">A company</option><option value="repo">A repo office in a company</option></select>
+      <label for="of-co" data-co hidden>Company</label><select id="of-co" name="company" data-co hidden></select>
+      <label for="of-name">Name</label><input id="of-name" name="name" maxlength="40" autocomplete="off" required>
+      <label for="of-folder">Folder</label><input id="of-folder" name="folder" maxlength="400" autocomplete="off" spellcheck="false" required placeholder="/home/…">
+      <div class="full btns" style="margin-top:0"><button class="pri" type="submit">Add</button></div>
+      <div class="full err" data-said role="status" aria-live="polite"></div>
+    </form>`;
+  const rowsEl = body.querySelector('[data-rows]'); const form = body.querySelector('[data-add]'); const said = body.querySelector('[data-said]');
+
+  function render() {
+    const offices = app.state?.offices; const rows = officeRows(offices);
+    const co = form.elements.company; const want = (offices?.companies ?? []).map((c) => `${c.id}\n${c.name}`).join('\n\n');
+    if (co.dataset.of !== want) { const keep = co.value; co.dataset.of = want; co.replaceChildren(...(offices?.companies ?? []).map((c) => Object.assign(document.createElement('option'), { value: c.id, textContent: c.name }))); if ([...co.options].some((o) => o.value === keep)) co.value = keep; }
+    const focusOn = document.activeElement?.closest?.('[data-rows] [data-act]'); const back = focusOn ? [focusOn.closest('.orow').dataset.id, focusOn.dataset.act] : null;
+    const nodes = rows.map((r) => {
+      const row = document.createElement('div'); row.className = `orow d${r.depth}`; row.dataset.id = r.id;
+      const btn = (text, act, label) => { const b = document.createElement('button'); b.type = 'button'; b.dataset.act = act; b.textContent = text; if (label) b.setAttribute('aria-label', label); return b; };
+      if (editing === r.id) {
+        const f = document.createElement('form'); f.dataset.rename = r.id; f.style.cssText = 'display:contents';
+        const input = document.createElement('input'); input.name = 'name'; input.value = r.name; input.maxLength = 40; input.setAttribute('aria-label', `New name for ${r.name}`); input.autocomplete = 'off';
+        const save = document.createElement('button'); save.type = 'submit'; save.className = 'pri'; save.textContent = 'Save';
+        f.append(input, save, btn('Cancel', 'cancel')); row.append(f);
+      } else if (asking === r.id) {
+        const name = document.createElement('span'); name.textContent = `Remove ${r.name}?${r.repos ? ` Its ${r.repos} repo office${r.repos > 1 ? 's' : ''} go too.` : ''}`;
+        row.append(name, btn('Yes, remove', 'remove-yes'), btn('No', 'cancel'));
+      } else {
+        const name = document.createElement('span'); name.textContent = r.name;
+        if (r.note || r.kind === 'company') { const s = document.createElement('small'); s.textContent = r.note || (r.repos ? `${r.repos} repo office${r.repos > 1 ? 's' : ''}` : 'no repo office yet'); name.append(s); }
+        row.append(name, r.canRename ? btn('Rename', 'rename', `Rename ${r.name}`) : document.createElement('span'), r.canRemove ? btn('Remove', 'remove', `Remove ${r.name}`) : document.createElement('span'));
+      }
+      if (errs.has(r.id)) { const e = document.createElement('div'); e.className = 'err'; e.setAttribute('role', 'alert'); e.textContent = errs.get(r.id); row.append(e); }
+      return row;
+    });
+    rowsEl.replaceChildren(...nodes);
+    if (editing) { const i = rowsEl.querySelector('form[data-rename] input'); if (i && document.activeElement !== i) { i.focus(); i.select(); } }
+    else if (asking) rowsEl.querySelector(`.orow[data-id="${CSS.escape(asking)}"] [data-act="cancel"]`)?.focus();
+    else if (back) (rowsEl.querySelector(`.orow[data-id="${CSS.escape(back[0])}"] [data-act="${back[1] === 'cancel' || back[1] === 'remove-yes' ? 'rename' : back[1]}"]`) ?? form.elements.name).focus();
+  }
+
+  const kind = () => { const repo = form.elements.kind.value === 'repo'; for (const x of form.querySelectorAll('[data-co]')) x.hidden = !repo; };
+  form.elements.kind.addEventListener('change', kind);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault(); const f = form.elements; said.textContent = '';
+    const r = await post('/api/offices', { kind: f.kind.value, name: f.name.value, folder: f.folder.value, ...(f.kind.value === 'repo' ? { company: f.company.value } : {}) });
+    if (!r.ok) { said.textContent = `Not added: ${r.why}`; return; }
+    said.textContent = `${f.name.value.trim()} was added.`; f.name.value = ''; f.folder.value = ''; await app.refresh(); render(); f.name.focus();
+  });
+  rowsEl.addEventListener('submit', async (e) => {
+    e.preventDefault(); const id = e.target.dataset.rename; if (!id) return;
+    const r = await post(`/api/office?${q({ id })}`, { name: e.target.elements.name.value });
+    if (!r.ok) { errs.set(id, `Not renamed: ${r.why}`); return render(); }
+    errs.delete(id); editing = null; await app.refresh(); render(); rowsEl.querySelector(`.orow[data-id="${CSS.escape(id)}"] [data-act="rename"]`)?.focus();
+  });
+  rowsEl.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-act]'); if (!b) return; const id = b.closest('.orow').dataset.id; const act = b.dataset.act;
+    if (act === 'rename') { editing = id; asking = null; errs.delete(id); return render(); }
+    if (act === 'remove') { asking = id; editing = null; errs.delete(id); return render(); }
+    if (act === 'cancel') { const was = editing ? 'rename' : 'remove'; editing = null; asking = null; render(); return rowsEl.querySelector(`.orow[data-id="${CSS.escape(id)}"] [data-act="${was}"]`)?.focus(); }
+    if (act === 'remove-yes') {
+      const r = await del(`/api/office?${q({ id })}`); asking = null;
+      if (!r.ok) { errs.set(id, `Not removed: ${r.why}`); return render(); }
+      errs.delete(id); await app.refresh(); render(); said.textContent = 'The office was removed.'; form.elements.name.focus();
+    }
+  });
+  dialog.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) dialog.close(); });
+  dialog.addEventListener('close', () => { editing = null; asking = null; errs.clear(); said.textContent = ''; opener.focus(); });
+  opener.addEventListener('click', () => { kind(); render(); dialog.showModal(); });
+
+  return { render: () => { if (dialog.open) render(); } };
+}

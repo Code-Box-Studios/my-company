@@ -1,0 +1,21 @@
+// The screen on JB's desk: what waits for him, in the order he should take it. No DOM in this file.
+
+const TITLES = [[/^senior-|^dev-branch$|^qa-branch$/, 'Senior Software Engineer'], [/^junior-/, 'Junior Software Engineer'], [/^taqa-/, 'TA/QA'], [/^pr-checker$/, 'PR checker'], [/^listener$/, 'Ticket listener']];
+export const titleOf = (botId) => TITLES.find(([re]) => re.test(String(botId ?? '')))?.[1] ?? null;
+
+// The one name every list uses for a bot: its nickname, else its title.
+export const displayName = (bot) => bot?.nickname || bot?.title || titleOf(bot?.id) || 'Bot';
+
+const ORDER = ['approve', 'ask', 'note'];
+// An item JB decides with a button is an approval, one he answers in words is a question, the rest are notes.
+export const kindOf = (item) => (!item.blocking ? 'note' : Array.isArray(item.choices) && item.choices.length ? 'approve' : 'ask');
+const oneLine = (text, max) => { const t = String(text ?? '').replace(/\s+/g, ' ').trim(); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
+
+// door: the items of /api/state. names: { botId: nickname }.
+// → { lines: [{ id, kind, who, ticket, text }], more }
+export function ceoScreen(door, names = {}) {
+  const open = (door ?? []).filter((d) => d && !d.answer).map((d) => ({ d, kind: kindOf(d) }))
+    .sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || (a.d.raisedAt ?? 0) - (b.d.raisedAt ?? 0));
+  const lines = open.slice(0, 6).map(({ d, kind }) => ({ id: d.id, kind, who: names?.[d.bot] || titleOf(d.bot) || 'Dispatcher', ticket: d.ticket ?? null, text: oneLine(d.question, 90) }));
+  return { lines, more: Math.max(0, open.length - 6) };
+}

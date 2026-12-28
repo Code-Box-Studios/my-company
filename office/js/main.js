@@ -1,0 +1,252 @@
+// The office page: it reads the company from its own server, draws it, and sends JB's decisions back.
+import { get, post, events } from './api.js';
+import { esc } from './md.js';
+import { ceoScreen, displayName } from './ceo-screen.js';
+import { limitRows } from './limits.js';
+import { povState } from './pov.js';
+import { campus, standOf } from './campus.js';
+import { createTickets } from './tickets.js';
+import { createTicketDetail } from './ticket-detail.js';
+import { createBotPanel } from './bot-panel.js';
+import { createRoster } from './roster.js';
+import { createDoor } from './door.js';
+import { createMemory } from './memory.js';
+import { createLimitsPanel } from './limits-panel.js';
+import { createOffices } from './offices-dialog.js';
+import { avatar } from './avatar.js';
+
+const $ = (id) => document.getElementById(id);
+const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const narrow = () => window.matchMedia('(max-width: 1150px)').matches;
+
+const app = { state: null, tickets: null, limits: null, view: { at: 'campus' }, selected: null, ticketId: null };
+let floor = null; let pov = { of: null }; let tab = 'tickets'; let connected = true; let limitsAt = 0; let lastFocus = null; let footKey = '';
+
+const who = $('who'); const back = $('back');
+const tickets = createTickets({ head: $('tix-head'), list: $('tix-list'), app });
+const roster = createRoster({ head: $('tix-head'), list: $('tix-list'), app });
+const memory = createMemory({ head: $('tix-head'), list: $('tix-list'), app });
+const detail = createTicketDetail({ el: $('tdetail'), app });
+const panel = createBotPanel({ el: who, app });
+const door = createDoor({ el: $('door'), app });
+const limitsPanel = createLimitsPanel({ app });
+const offices = createOffices({ dialog: $('offices'), opener: $('offices-btn'), app });
+const TABS = { tickets, staff: roster, memory };
+
+// ---------- the drawers of a narrow window ----------
+
+function drawer(side, open) {
+  document.body.classList.toggle(`${side}-open`, open); if (open) document.body.classList.remove(side === 'left' ? 'right-open' : 'left-open');
+  $('open-left').setAttribute('aria-expanded', String(document.body.classList.contains('left-open'))); $('open-right').setAttribute('aria-expanded', String(document.body.classList.contains('right-open')));
+}
+$('open-left').addEventListener('click', () => drawer('left', !document.body.classList.contains('left-open')));
+$('open-right').addEventListener('click', () => drawer('right', !document.body.classList.contains('right-open')));
+
+// ---------- the left side ----------
+
+function renderTab() { for (const b of document.querySelectorAll('#tix .tabs button')) b.setAttribute('aria-pressed', String(b.dataset.tab === tab)); TABS[tab].render(); }
+document.querySelector('#tix .tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (!b || b.dataset.tab === tab) return; tab = b.dataset.tab; TABS[tab].redraw(); renderTab(); });
+
+function renderBrand() {
+  const st = app.state; const el = $('brand');
+  if (!st) { el.innerHTML = `<div class="t">CEO JB · the office</div><div class="s">${connected ? 'Opening the office…' : 'The office server does not answer. Start it again and open its link.'}</div>`; return; }
+  const working = st.staff.filter((b) => b.status === 'working').length; const needs = (st.door ?? []).filter((d) => d.blocking).length; const inWork = Object.values(st.tickets ?? {}).filter((t) => !['built', 'dropped'].includes(t.stage)).length;
+  const setup = (st.setup ?? []).map((s) => `<div>${esc(s.what)}${s.fix ? `<code>${esc(s.fix)}</code>` : ''}</div>`).join('');
+  el.innerHTML = `<div class="t">CEO JB · the office</div>
+    <div class="s">${!connected ? 'The line to the office server dropped. It connects again by itself.' : !st.ready ? 'The company is starting…' : st.paused ? 'Paused: running turns finish, no new one starts.' : 'Your company, live.'}</div>
+    <div class="stats"><span><i style="background:var(--green)"></i>${working} working</span><span><i style="background:var(--accent)"></i>${inWork} ticket${inWork === 1 ? '' : 's'}</span><span><i style="background:${needs ? 'var(--red)' : 'var(--dim)'}"></i>${needs} need${needs === 1 ? 's' : ''} you</span></div>
+    <div class="pc">${st.room?.ok ? 'The PC has room for another bot team.' : `<span style="color:var(--amber)">The PC is full: ${esc((st.room?.why ?? []).join(', '))}. New work waits.</span>`}</div>
+    ${setup ? `<div class="setup"><b>Not ready yet</b>${setup}</div>` : ''}`;
+  const n = (st.door ?? []).length; $('open-right').textContent = n ? `Needs you (${n})` : 'Needs you';
+  const p = $('pause'); const pk = String(Boolean(st.paused)); if (p.dataset.key !== pk) { p.dataset.key = pk; p.classList.toggle('on', st.paused); p.innerHTML = st.paused ? `${ICON.play}<span>Paused: resume</span>` : `${ICON.pause}<span>Pause</span>`; p.title = st.paused ? 'No new turn starts. Press to let the bots go on.' : 'Running turns finish, no new one starts.'; }
+}
+
+// ---------- the views bar ----------
+
+// Small pictures for the bar, drawn here: nothing is fetched.
+const svg = (d) => `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="${d}"/></svg>`;
+const ICON = {
+  campus: svg('M1.5 2.5h5.5v4.5H1.5zM9 2.5h5.5v4.5H9zM1.5 9h5.5v4.5H1.5zM9 9h5.5v4.5H9z'),
+  ceo: svg('M8 1.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM2 14.5c.4-3.4 2.9-5.5 6-5.5s5.6 2.1 6 5.5z'),
+  company: svg('M2.5 14.5v-12h7v12zM10.5 14.5v-8h3v8zM4.5 4.5v1.5H6V4.5zM4.5 7.5V9H6V7.5zM4.5 10.5V12H6v-1.5zM7 4.5v1.5h1.5V4.5zM7 7.5V9h1.5V7.5zM7 10.5V12h1.5v-1.5z'),
+  park: svg('M8 1.5c2.2 0 4 1.8 4 4 0 .5-.1 1-.3 1.4 1 .6 1.8 1.8 1.8 3.1 0 2-1.6 3.5-3.5 3.5H9v1.5H7V13.5H6C4.1 13.5 2.5 12 2.5 10c0-1.3.7-2.5 1.8-3.1C4.1 6.5 4 6 4 5.5c0-2.2 1.8-4 4-4z'),
+  eye: svg('M8 3.5c3.3 0 5.9 2.2 7 4.5-1.1 2.3-3.7 4.5-7 4.5S2.1 10.3 1 8c1.1-2.3 3.7-4.5 7-4.5zM8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z'),
+  pause: svg('M4 2.5h3v11H4zM9 2.5h3v11H9z'),
+  play: svg('M4.5 2.5l8.5 5.5-8.5 5.5z'),
+};
+
+// Who works where right now: the green count on a company and on a repo office.
+function census(st) {
+  const co = {}; const repo = {}; const add = (o, k) => { if (k) o[k] = (o[k] ?? 0) + 1; };
+  for (const b of st?.staff ?? []) { if (b.status !== 'working') continue; const at = standOf(b, b.ticketId ? st.tickets?.[b.ticketId] : null, st.offices); add(co, at.company); add(repo, at.repo); }
+  for (const h of st?.hand ?? []) if (h.working) { add(co, h.office); add(repo, h.repo); }
+  return { co, repo };
+}
+
+function renderViews() {
+  const st = app.state; const cos = st?.offices?.companies ?? []; const v = app.view; const held = pov.of;
+  const inCo = v.at === 'company' ? v.id : v.at === 'repo' ? cos.find((c) => c.repos.some((r) => r.id === v.id))?.id : null;
+  const busy = census(st); const door = (st?.door ?? []).length; const needs = (st?.door ?? []).filter((d) => d.blocking).length;
+  const eyes = !held ? null : held === 'ceo' ? 'your own eyes' : held === 'coderabbit' ? 'CodeRabbit' : held.startsWith('hand-') ? 'a session by hand' : displayName(st?.staff?.find((b) => b.id === held));
+  const key = JSON.stringify([cos.map((c) => [c.id, c.name, c.repos.map((r) => [r.id, r.name])]), v, eyes, busy, door, needs]); const box = $('view-btns'); if (box.dataset.key === key) return; box.dataset.key = key;
+  const had = document.activeElement?.closest?.('#view-btns button')?.dataset.v;
+  const count = (n, words, cls = '') => { if (!n) return null; const c = document.createElement('span'); c.className = `ct ${cls}`; const num = document.createElement('span'); num.setAttribute('aria-hidden', 'true'); num.textContent = String(n); const sr = document.createElement('span'); sr.className = 'sr'; sr.textContent = `, ${n} ${words}`; c.append(num, sr); c.title = `${n} ${words}`; return c; };
+  const btn = (label, view, { icon = '', cls = '', badge = null } = {}) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = `v ${cls}`; b.dataset.v = JSON.stringify(view);
+    b.setAttribute('aria-pressed', String(!held && view.at === v.at && view.id === v.id));
+    if (icon) b.insertAdjacentHTML('beforeend', icon);
+    const l = document.createElement('span'); l.className = 'lb'; l.textContent = label; b.append(l); if (badge) b.append(badge);
+    return b;
+  };
+  const all = [];
+  if (eyes) { const e = document.createElement('button'); e.type = 'button'; e.className = 'v eye'; e.dataset.release = '1'; e.insertAdjacentHTML('beforeend', ICON.eye); const l = document.createElement('span'); l.className = 'lb'; l.textContent = held === 'ceo' ? 'Your own eyes' : `Eyes of ${eyes}`; const x = document.createElement('span'); x.className = 'x'; x.setAttribute('aria-hidden', 'true'); x.textContent = '×'; const sr = document.createElement('span'); sr.className = 'sr'; sr.textContent = ', back to the office'; e.append(l, x, sr); all.push(e); }
+  all.push(btn('Campus', { at: 'campus' }, { icon: ICON.campus }));
+  all.push(btn('Park', { at: 'park' }, { icon: ICON.park }));
+  all.push(btn('CEO room', { at: 'ceo' }, { icon: ICON.ceo, badge: count(door, needs ? 'wait for you' : 'notes for you', needs ? 'need' : 'note') }));
+  for (const c of cos) {
+    const open = inCo === c.id && c.repos.length > 0;
+    const g = document.createElement('span'); g.className = `vg${open ? ' open' : ''}`; g.setAttribute('role', 'group'); g.setAttribute('aria-label', c.repos.length ? `${c.name} and its repo offices` : c.name);
+    g.append(btn(c.name, { at: 'company', id: c.id }, { icon: ICON.company, cls: 'co', badge: count(busy.co[c.id], 'working here') }));
+    if (open) { const j = document.createElement('span'); j.className = 'join'; g.append(j); for (const r of c.repos) g.append(btn(r.name, { at: 'repo', id: r.id }, { cls: 'repo', badge: count(busy.repo[r.id], 'working here') })); }
+    all.push(g);
+  }
+  box.replaceChildren(...all);
+  if (had) [...box.querySelectorAll('button')].find((b) => b.dataset.v === had)?.focus({ preventScroll: true });
+  // on a narrow window the bar scrolls: keep the place JB is in on the screen
+  if (narrow()) box.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+}
+function setView(v) {
+  app.view = v; floor?.setView(v);
+  if (pov.of || app.selected) release({ toView: true });
+  renderViews(); TABS[tab].redraw(); TABS[tab].render();
+}
+$('view-btns').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.release) return release(); setView(JSON.parse(b.dataset.v)); });
+$('pause').addEventListener('click', async () => { const r = await post('/api/pause', { paused: !app.state?.paused }); if (r.ok) refresh(); });
+
+// ---------- the right side: who JB looks at ----------
+
+const isBot = (id) => Boolean(app.state?.staff?.some((b) => b.id === id));
+const closeBtn = '<button class="x" data-close aria-label="Close this panel and go back to the office">×</button>';
+
+// The head every panel of the right side has: a portrait, a name, one line about it.
+function whoHead(actor, name, role, status = null) {
+  who.innerHTML = `<div class="bp-head"><span data-av></span><div class="id"><div class="nm"></div><div class="role"></div></div>${closeBtn}</div>`;
+  who.querySelector('[data-av]').replaceWith(avatar(actor, 44)); who.querySelector('.nm').textContent = name; who.querySelector('.role').textContent = role;
+  if (status) { const now = document.createElement('div'); now.className = 'bp-now'; now.style.margin = '0 0 4px'; now.innerHTML = `<div class="line"><span class="st ${status[1]}"></span><span class="what"></span></div>`; now.querySelector('.st').textContent = status[0]; now.querySelector('.what').textContent = status[2] ?? ''; who.append(now); }
+}
+const hint = (text) => { const p = document.createElement('p'); p.className = 'hint'; p.style.marginTop = '10px'; p.textContent = text; who.append(p); };
+
+function renderWho() {
+  const id = app.selected;
+  if (isBot(id)) return panel.show(id);
+  panel.hide();
+  if (id === 'ceo' || id === 'limits') {
+    const n = (app.state?.door ?? []).length;
+    whoHead({ id: 'ceo' }, 'CEO JB', 'This is you. The screen on your desk lists what waits for you.', n ? [`${n} wait${n > 1 ? '' : 's'} for you`, 'need', 'answer in "Needs you" above'] : ['Nothing waits for you', '', '']);
+    limitsPanel.render(); who.append(limitsPanel.el); return;
+  }
+  if (id?.startsWith('hand-')) {
+    const h = (app.state?.hand ?? []).find((x) => `hand-${x.pid}` === id);
+    whoHead({ id, kind: h?.kind, pid: h?.pid }, `${h?.kind === 'codex' ? 'Codex' : 'Claude'} by hand`, 'A session you run yourself. The company shows it and never touches it.', [h?.working ? 'Working' : 'Idle', h?.working ? '' : 'idle', '']);
+    who.insertAdjacentHTML('beforeend', '<h5>Folder</h5><div class="cmd"></div>'); who.querySelector('.cmd').textContent = h?.cwd ?? 'this session has ended'; return;
+  }
+  if (id === 'coderabbit') { whoHead({ id }, 'CodeRabbit', 'It reviews pull requests on GitHub.'); hint('The PR checker reads what CodeRabbit finds and hands it to TA/QA. That work starts in phase 4; until then the rabbit only keeps the PR checker company.'); return; }
+  who.innerHTML = '<p class="hint">Click a bot, or yourself, to see the office from its eyes, with what it thinks, does and codes. The Staff tab on the left lists every bot.</p>';
+}
+who.addEventListener('click', (e) => { if (e.target.closest('[data-close]') && !isBot(app.selected)) select(null); });
+
+// Give the view back: to the view from above that was there before, or to the view JB just chose.
+function release({ toView = false } = {}) {
+  pov = povState(pov, { type: toView ? 'view' : 'escape' }); floor?.setPov(null, { toView }); floor?.select(null);
+  app.selected = null; back.hidden = true; renderWho(); renderViews(); if (tab === 'staff') roster.render();
+  const f = lastFocus; lastFocus = null; if (f?.isConnected) f.focus({ preventScroll: true }); else if (document.activeElement === document.body || document.activeElement === back) $('view-btns').querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+}
+
+function select(id) {
+  if (!id) return release();
+  if (id !== app.selected && !lastFocus) lastFocus = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+  app.selected = id; renderWho(); if (tab === 'staff') roster.render();
+  if (id === 'limits') { floor?.select(null); if (narrow()) drawer('right', true); return; }
+  const stands = floor?.has(id);
+  if (stands) { pov = povState(pov, { type: 'click', id }); floor.setPov(id); back.hidden = false; back.focus({ preventScroll: true }); } else { floor?.select(null); }
+  renderViews();
+  // On a narrow window the panel would cover the view just taken: it opens from "Needs you" when JB wants it.
+  if (narrow()) drawer('right', !stands);
+}
+back.addEventListener('click', () => release());
+
+// ---------- tickets ----------
+
+function openTicket(id) { if (narrow()) { drawer('left', false); drawer('right', false); } detail.open(id); }
+app.select = select; app.openTicket = openTicket;
+app.doingOf = (id) => floor?.doingOf(id) ?? null;
+app.ticketChanged = (id) => { app.ticketId = id; footKey = ''; if (tab === 'tickets') tickets.redraw(); };
+app.setTickets = (t) => { app.tickets = t; if (tab === 'tickets') tickets.render(); };
+app.setLimits = (l, fresh) => { app.limits = l; if (fresh) limitsAt = Date.now(); drawLimits(); };
+app.refresh = () => refresh();
+
+function drawLimits() { const rows = limitRows(app.limits, Date.now()); floor?.setLimits(rows); if (app.selected === 'ceo' || app.selected === 'limits') limitsPanel.render(); }
+
+// ---------- reading the server ----------
+
+let stateBusy = false; let stateAgain = false; let soon = null;
+async function refresh() {
+  if (stateBusy) { stateAgain = true; return; } stateBusy = true;
+  const r = await get('/api/state'); stateBusy = false;
+  if (r.ok) { connected = true; apply(r.data); } else if (r.status === 0) { connected = false; renderBrand(); } else if (r.status === 403) { connected = true; $('brand').innerHTML = '<div class="t">CEO JB · the office</div><div class="s">This tab has no key. Open the link the company printed when it started.</div>'; }
+  if (stateAgain) { stateAgain = false; refresh(); }
+}
+const refreshSoon = () => { clearTimeout(soon); soon = setTimeout(refresh, 150); };
+
+function apply(st) {
+  app.state = st;
+  // an office that is gone gives its view back
+  const cos = st.offices?.companies ?? [];
+  if ((app.view.at === 'company' && !cos.some((c) => c.id === app.view.id)) || (app.view.at === 'repo' && !cos.some((c) => c.repos.some((r) => r.id === app.view.id)))) { app.view = { at: 'campus' }; floor?.setView(app.view); TABS[tab].redraw(); }
+  const names = Object.fromEntries(st.staff.filter((b) => b.nickname).map((b) => [b.id, b.nickname]));
+  const codes = Object.fromEntries(Object.values(st.tickets ?? {}).map((t) => [t.id, t.code]));
+  if (floor) { floor.setState(st); floor.setCeoScreen(ceoScreen(st.door, names), codes); }
+  if (app.selected?.startsWith('hand-') && !(st.hand ?? []).some((h) => `hand-${h.pid}` === app.selected)) release();
+  renderBrand(); renderViews(); door.render(); TABS[tab].render(); offices.render();
+  if (!isBot(app.selected)) { const k = JSON.stringify([app.selected, (st.door ?? []).length, st.hand]); if (who.dataset.key !== k) { who.dataset.key = k; renderWho(); } } else delete who.dataset.key;
+  if (app.ticketId) { const k = JSON.stringify([st.tickets?.[app.ticketId], st.queue, st.room]); if (k !== footKey) { footKey = k; detail.render(); } }
+}
+
+async function loadTickets() { const r = await get('/api/tickets'); if (r.ok) { app.setTickets(r.data); if (app.ticketId) detail.render(); } }
+async function loadLimits() { const r = await get('/api/limits'); if (r.ok) app.setLimits(r.data, true); }
+
+events((e) => {
+  if (e.type === 'tickets') return loadTickets();
+  if (e.type === 'limits') return loadLimits();
+  if ((e.type === 'turn' || e.type === 'edit' || e.type === 'turn-ended') && e.bot === panel.id()) panel.poke();
+  if (e.type === 'turn' && e.event?.kind !== 'end') return; // the words of a turn change nothing on the floor
+  refreshSoon();
+}, (up) => { if (up !== connected) { connected = up; renderBrand(); } if (up) refreshSoon(); });
+
+setInterval(() => { if (!document.hidden) refresh(); }, 3000);
+setInterval(() => { if (!document.hidden) { loadTickets(); loadLimits(); } }, 60_000);
+setInterval(() => { if (!document.hidden) drawLimits(); }, 15_000); // a figure leaves the board at its reset time with no new answer
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); loadLimits(); loadTickets(); } });
+
+// ---------- keys ----------
+
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || $('offices').open) return;
+  if (app.ticketId) return detail.close();
+  if (narrow() && (document.body.classList.contains('left-open') || document.body.classList.contains('right-open'))) { drawer('left', false); drawer('right', false); return; }
+  if (app.selected) release();
+});
+
+// ---------- the floor ----------
+
+async function start() {
+  renderBrand(); renderWho(); renderTab();
+  try {
+    const { createFloor } = await import('./floor.js');
+    floor = createFloor({ stage: $('stage'), labels: $('labels'), reduced, onPick: (p) => { if (p.type === 'actor') select(p.id); else if (p.type === 'ceo-screen') select('ceo'); else if (p.type === 'limits') select('limits'); else if (p.type === 'gone' && app.selected === p.id) release(); } });
+    floor.start();
+  } catch (err) { console.error(err); $('fail').style.display = 'flex'; $('fail').style.pointerEvents = 'none'; }
+  window.__office = { calls: () => floor?.calls() ?? 0, frames: () => floor?.frames() ?? 0, view: () => (pov.of ? { at: 'pov', id: pov.of } : app.view), limitsAt: () => limitsAt, plan: () => campus(app.state?.offices), flying: () => floor?.flying() ?? false, shown: (id) => floor?.shown(id) ?? null, placeOf: (id) => floor?.placeOf(id) ?? null, selected: () => app.selected };
+  await refresh(); loadTickets(); loadLimits();
+}
+start();

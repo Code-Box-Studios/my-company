@@ -25,3 +25,32 @@ export function shown(reading, now) {
   if (!windows.length) return { ok: false, at, why: 'the reading has no usable figures' };
   return { ok: true, at, ...(reading.plan ? { plan: reading.plan } : {}), windows };
 }
+
+// "resets in 2 h 10 min", "resets in 3 d 4 h": two units, so a window that ends tomorrow does not read like one
+// that ends in a week.
+function until(ms) {
+  const min = Math.max(0, Math.floor(ms / 60_000));
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return min % 60 ? `${h} h ${min % 60} min` : `${h} h`;
+  return h % 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${Math.floor(h / 24)} d`;
+}
+
+// limits = { claude, codex } as GET /api/limits gives them. Every row goes through `shown` with the clock of now,
+// so a number leaves the board at its reset time, and a whole reading after an hour, with no new answer.
+// → [{ name, plan, windows: [{ label, pct, fill, resets }], age, why, setup? }]
+export function limitRows(limits, now) {
+  return [['Claude', limits?.claude], ['ChatGPT', limits?.codex]].map(([name, reading]) => {
+    const r = shown(reading, now);
+    const age = typeof r.at === 'number' ? `read ${span(now - r.at)} ago` : '';
+    if (!r.ok) return { name, plan: null, windows: [], age, why: r.why ?? 'not read yet', ...(reading?.setup ? { setup: reading.setup } : {}) };
+    const windows = r.windows.map((w) => {
+      const pct = w.reset || typeof w.used !== 'number' ? null : w.used;
+      return { label: w.name, pct, fill: pct == null ? 0 : Math.min(1, Math.max(0, pct / 100)), resets: w.reset ? 'has reset' : w.resetsAt == null ? '' : `resets in ${until(w.resetsAt - now)}` };
+    });
+    return { name, plan: r.plan ?? null, windows, age, why: null };
+  });
+}
+
+// What the page keeps after an answer: the new limits, or the ones it had when the answer is not a good one.
+export const limitsAfter = (prev, reply) => (reply?.ok && reply.limits ? reply.limits : prev);

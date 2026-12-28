@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { sidebarFor, officeRows } from '../office/js/sidebar.js';
+import { limitRows, limitsAfter } from '../office/js/limits.js';
+import { codeHtml } from '../office/js/code.js';
+import { ceoScreen, displayName } from '../office/js/ceo-screen.js';
+
+// added in v7: test/office-panels.test.mjs
+test('the offices dialog lets JB rename every placed office and remove only what he added', () => {
+  const rows = officeRows({ companies: [{ id: 'browns', name: 'Browns Office', builtin: true, repos: [{ id: 'browns/fe', name: 'fe', fromConfig: true }, { id: 'browns/be', name: 'be', fromConfig: false }] }, { id: 'co-acme', name: 'Acme', builtin: false, repos: [] }], unplaced: [{ id: 'unplaced/x', name: 'x', fromConfig: true }] });
+  assert.deepEqual(rows.map((r) => [r.id, r.depth, r.canRename, r.canRemove]), [['browns', 0, true, false], ['browns/fe', 1, true, false], ['browns/be', 1, true, true], ['co-acme', 0, true, true], ['unplaced/x', 0, false, false]]); assert.match(rows[4].note, /does not exist/);
+});
+const offices = { companies: [{ id: 'browns', name: 'Browns Office', lists: ['L1', 'L2'], repos: [{ id: 'browns/fe', name: 'fe', lists: ['L1'] }, { id: 'browns/sched', name: 'sched', lists: ['L2'] }] }, { id: 'cbs', name: 'Code Box Studios', lists: [], repos: [] }] };
+const tickets = [{ id: 'a', offices: [{ company: 'browns', repo: 'browns/fe' }] }, { id: 'b', offices: [{ company: 'browns', repo: 'browns/sched' }] }, { id: 'c', offices: [] }];
+const hand = [{ pid: 1, office: 'cbs', repo: null }, { pid: 2, office: 'browns', repo: 'browns/fe' }];
+const ids = (s) => s.groups.flatMap((g) => g.tickets.map((t) => t.id));
+test('in Browns Office the left side shows the tickets of its lists and no others', () => assert.deepEqual(ids(sidebarFor({ at: 'company', id: 'browns' }, offices, tickets, hand)), ['a', 'b']));
+test('in a repo office it shows that repository\'s tickets', () => assert.deepEqual(ids(sidebarFor({ at: 'repo', id: 'browns/sched' }, offices, tickets, hand)), ['b']));
+test('in an office with no ClickUp list there is no ticket list, only the sessions run by hand there', () => { const s = sidebarFor({ at: 'company', id: 'cbs' }, offices, tickets, hand); assert.equal(s.kind, 'sessions'); assert.deepEqual(s.sessions.map((x) => x.pid), [1]); });
+test('on the campus and in the CEO room every ticket is shown, under its company', () => { const s = sidebarFor({ at: 'campus' }, offices, tickets, hand); assert.deepEqual(ids(s), ['a', 'b', 'c']); assert.deepEqual(s.groups.map((g) => g.name), ['Browns Office', 'Other lists']); assert.deepEqual(ids(sidebarFor({ at: 'ceo' }, offices, tickets, hand)), ['a', 'b', 'c']); });
+test('a limit row has its bars, its reset times and its age', () => {
+  const now = 1_800_000_000_000; const rows = limitRows({ claude: { ok: true, at: now - 180_000, windows: [{ name: '5-hour', used: 42.5, resetsAt: now + 7_800_000 }, { name: 'Weekly', used: 88, resetsAt: now + 273_600_000 }] }, codex: { ok: false, why: 'no company Codex login yet' } }, now);
+  assert.deepEqual(rows[0].windows.map((w) => [w.label, w.pct, w.fill, w.resets]), [['5-hour', 42.5, 0.425, 'resets in 2 h 10 min'], ['Weekly', 88, 0.88, 'resets in 3 d 4 h']]); assert.equal(rows[0].age, 'read 3 min ago'); assert.deepEqual([rows[1].name, rows[1].windows, rows[1].why], ['ChatGPT', [], 'no company Codex login yet']);
+});
+test('a ChatGPT window over 100 fills its bar and keeps its number, and one with no reset time says nothing about it', () => { const w = limitRows({ claude: { ok: false, why: 'x' }, codex: { ok: true, at: 0, plan: 'pro', windows: [{ name: 'Weekly', used: 130, resetsAt: null }] } }, 5)[1].windows[0]; assert.deepEqual([w.pct, w.fill, w.resets], [130, 1, '']); });
+test('a row with no reading carries the line to add when there is one', () => assert.equal(limitRows({ claude: { ok: false, why: 'no reading yet', setup: 'node /x/limits-statusline.mjs --' }, codex: { ok: false, why: 'y' } }, 0)[0].setup, 'node /x/limits-statusline.mjs --'));
+test('a window that has reset shows no number', () => { const w = limitRows({ claude: { ok: true, at: 0, windows: [{ name: '5-hour', used: null, reset: true, resetsAt: 1 }] }, codex: { ok: false, why: 'x' } }, 5)[0].windows[0]; assert.deepEqual([w.pct, w.fill, w.resets], [null, 0, 'has reset']); });
+test('a board that stays open lets go of a number at its reset and of a whole reading after an hour, from the same answer', () => {
+  const T = 1_800_000_000_000; const kept = { claude: { ok: true, at: T, windows: [{ name: '5-hour', used: 42.5, resetsAt: T + 600_000 }, { name: 'Weekly', used: 88, resetsAt: T + 90_000_000 }] }, codex: { ok: true, at: T, plan: 'pro', windows: [{ name: '5-hour', used: 12, resetsAt: T + 600_000 }] } };
+  const at = (ms) => limitRows(kept, T + ms).map((r) => r.windows.map((w) => w.pct));
+  assert.deepEqual(at(60_000), [[42.5, 88], [12]]); assert.deepEqual(at(600_001), [[null, 88], [null]]); assert.equal(limitRows(kept, T + 600_001)[1].windows[0].resets, 'has reset');
+  const old = limitRows(kept, T + 3_600_001); assert.deepEqual(old.map((r) => r.windows), [[], []]); assert.deepEqual(old.map((r) => r.why), ['the last reading is 1 h old', 'the last reading is 1 h old']);
+});
+test('a refresh that is refused keeps the last answer, which still expires by the clock', () => {
+  const T = 1_800_000_000_000; const prev = { claude: { ok: false, why: 'x' }, codex: { ok: true, at: T, windows: [{ name: '5-hour', used: 12, resetsAt: T + 600_000 }] } };
+  assert.equal(limitsAfter(prev, { ok: false, status: 409, why: '3 GB of memory free' }), prev); const next = { claude: prev.claude, codex: { ok: false, why: 'y' } }; assert.equal(limitsAfter(prev, { ok: true, limits: next }), next);
+  assert.equal(limitRows(limitsAfter(prev, { ok: false }), T + 600_001)[1].windows[0].pct, null);
+});
+test('the page and the server use the one rule', async () => { const page = await import('../office/js/limits.js'); const server = await import('../src/limits.mjs'); assert.equal(server.shown, page.shown); });
+test('code in the panel is shown, not run', () => { const h = codeHtml({ file: 'src/a.ts', change: 'edit', removed: 'a < b', added: '<script>alert(1)</script>\nsecond' }); assert.ok(!h.includes('<script>')); assert.ok(h.includes('&lt;script&gt;')); assert.ok(h.indexOf('- a &lt; b') < h.indexOf('+ &lt;script&gt;')); assert.ok(h.includes('+ second')); });
+test('a piece of code that was cut says so, and one with no text shows its file', () => { assert.ok(codeHtml({ file: 'a', change: 'write', added: 'x', cut: true }).includes('… cut')); const h = codeHtml({ file: 'src/<b>.ts', change: 'update' }); assert.ok(h.includes('src/&lt;b&gt;.ts')); assert.ok(!h.includes('<pre>')); });
+test('JB\'s screen lists what waits for him: approvals and questions first, then notes', () => {
+  const door = [{ id: '1', blocking: false, kind: 'note', question: 'FYI', bot: null, ticket: 't9', raisedAt: 1 }, { id: '2', blocking: true, kind: 'question', question: 'Blue or green?', bot: 'senior-1', ticket: 't1', raisedAt: 3 }, { id: '3', blocking: true, kind: 'failed', question: 'x'.repeat(200), choices: ['Try again', 'Drop it'], bot: 'junior-1', ticket: 't2', raisedAt: 2 }, { id: '4', blocking: true, kind: 'question', question: 'answered', answer: { text: 'y' }, raisedAt: 0 }];
+  const s = ceoScreen(door, { 'senior-1': 'Mike' }); assert.deepEqual(s.lines.map((l) => [l.kind, l.who]), [['approve', 'Junior Software Engineer'], ['ask', 'Mike'], ['note', 'Dispatcher']]); assert.equal(s.lines[0].text.length, 90); assert.equal(s.more, 0);
+});
+test('the order is approvals, then questions, then notes, whatever their ages, and the oldest first inside each', () => {
+  const it = (id, raisedAt, blocking, choices) => ({ id, raisedAt, blocking, choices, kind: 'x', question: id });
+  const s = ceoScreen([it('note-new', 9, false, null), it('ask-old', 1, true, null), it('approve-new', 8, true, ['a', 'b']), it('note-old-with-choices', 0, false, ['OK']), it('approve-old', 3, true, ['a']), it('ask-new', 7, true, null)], {});
+  assert.deepEqual(s.lines.map((l) => l.id), ['approve-old', 'approve-new', 'ask-old', 'ask-new', 'note-old-with-choices', 'note-new']);
+});
+test('the screen shows six lines and counts the rest', () => { const s = ceoScreen(Array.from({ length: 9 }, (_, i) => ({ id: String(i), blocking: true, kind: 'question', question: 'q', raisedAt: i })), {}); assert.equal(s.lines.length, 6); assert.equal(s.more, 3); });
+test('a label is the nickname, else the title', () => { assert.equal(displayName({ title: 'TA/QA', nickname: 'Mike' }), 'Mike'); assert.equal(displayName({ title: 'TA/QA', nickname: null }), 'TA/QA'); });
+test('a ticket of a list two offices share is shown once in its company and in both repo offices', () => {
+  const t = [{ id: 's', offices: [{ company: 'browns', repo: 'browns/fe' }, { company: 'browns', repo: 'browns/sched' }] }];
+  assert.deepEqual(ids(sidebarFor({ at: 'campus' }, offices, t, [])), ['s']); assert.deepEqual(ids(sidebarFor({ at: 'repo', id: 'browns/fe' }, offices, t, [])), ['s']); assert.deepEqual(ids(sidebarFor({ at: 'repo', id: 'browns/sched' }, offices, t, [])), ['s']);
+});
+test('a view of an office that is gone shows what the campus shows', () => assert.deepEqual(ids(sidebarFor({ at: 'company', id: 'gone' }, offices, tickets, hand)), ['a', 'b', 'c']));
+test('a change made by a command, and one whose text is hidden, show the file and say so', () => { assert.ok(codeHtml({ file: 'a.ts', change: 'command' }).includes('changed by a command')); const h = codeHtml({ file: '.env', change: 'write', hidden: true }); assert.ok(h.includes('not shown')); assert.ok(!h.includes('<pre>')); });

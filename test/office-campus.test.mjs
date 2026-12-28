@@ -1,0 +1,18 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { campus, standOf } from '../office/js/campus.js';
+
+// added in v7: test/office-campus.test.mjs
+const two = { companies: [{ id: 'browns', repos: [{ id: 'browns/fe' }, { id: 'browns/sched' }] }, { id: 'cbs', repos: [] }] };
+const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.z < b.z + b.d && b.z < a.z + a.d;
+test('no two buildings overlap, and none overlaps the CEO room', () => { const c = campus({ companies: [...two.companies, { id: 'co-a', repos: [] }, { id: 'co-b', repos: Array.from({ length: 8 }, (_, i) => ({ id: `co-b/r${i}` })) }] }); const all = [c.ceo, ...c.companies]; for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) assert.equal(overlap(all[i], all[j]), false); });
+test('a new company does not move the ones already there', () => { const before = campus(two); const after = campus({ companies: [...two.companies, { id: 'co-a', repos: [] }] }); assert.deepEqual(after.companies.slice(0, 2), before.companies); });
+test('every repo office is a room inside its company, and rooms do not overlap', () => { const b = campus(two).companies[0]; assert.deepEqual(b.rooms.map((r) => r.id), ['browns/fe', 'browns/sched']); for (const r of [...b.rooms, b.shared]) assert.ok(r.x >= b.x && r.x + r.w <= b.x + b.w && r.z >= b.z && r.z + r.d <= b.z + b.d); assert.equal(overlap(b.rooms[0], b.rooms[1]), false); assert.equal(overlap(b.rooms[0], b.shared), false); });
+test('a company on the left has its door on its right side, and one on the right on its left', () => { const [l, r] = campus(two).companies; assert.equal(l.door[0], l.x + l.w); assert.equal(r.door[0], r.x); });
+test('a working bot stands in its ticket\'s repo office, an idle one in the game room of Browns Office', () => { assert.deepEqual(standOf({ role: 'junior', status: 'working', step: 'implement' }, { office: { company: 'browns', repo: 'browns/fe' } }, two), { company: 'browns', repo: 'browns/fe', room: 'dev' }); assert.deepEqual(standOf({ role: 'junior', status: 'idle' }, null, two), { company: 'browns', repo: null, room: 'game' }); });
+test('a company with no repo office has its shared part only, and its door is on the passage', () => { const c = campus(two).companies[1]; assert.deepEqual(c.rooms, []); assert.deepEqual([c.shared.x, c.shared.z, c.shared.w, c.shared.d], [c.x, c.z, c.w, c.d]); assert.equal(c.door[1], 0); assert.ok(c.z <= 0 && c.z + c.d >= 0); });
+test('a ninth repo office is not drawn, and a company with five has two rows', () => { const nine = campus({ companies: [{ id: 'a', repos: Array.from({ length: 9 }, (_, i) => ({ id: `a/${i}` })) }] }).companies[0]; assert.equal(nine.rooms.length, 8); const five = campus({ companies: [{ id: 'a', repos: Array.from({ length: 5 }, (_, i) => ({ id: `a/${i}` })) }] }).companies[0]; assert.equal(new Set(five.rooms.map((r) => r.z)).size, 2); });
+test('a bot at the door, a listener and a bot of a ticket with no repo office each have a place', () => {
+  assert.deepEqual(standOf({ role: 'senior', status: 'door' }, { office: { company: 'browns', repo: 'browns/fe' } }, two), { company: 'browns', repo: null, room: 'door' }); assert.deepEqual(standOf({ role: 'listener', status: 'working', step: null }, null, two), { company: 'browns', repo: null, room: 'frontdesk' });
+  assert.deepEqual(standOf({ role: 'junior', status: 'working', step: 'implement' }, { office: { company: 'browns', repo: 'browns/gone' } }, two), { company: 'browns', repo: null, room: 'dev' }); assert.deepEqual(standOf({ role: 'junior', status: 'working', step: 'implement' }, { office: { company: 'nowhere', repo: null } }, two), { company: 'browns', repo: null, room: 'dev' });
+});

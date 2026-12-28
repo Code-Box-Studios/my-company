@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CEO JB · the office</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/office/office.css">
+</head>
+<body>
+<div id="stage" aria-hidden="true"></div>
+<div id="labels"></div>
+
+<nav class="hud" id="views" aria-label="Views and controls">
+  <button class="drawer-btn tool" id="open-left" aria-expanded="false" aria-controls="left">Tickets</button>
+  <span id="view-btns" role="group" aria-label="Where to look"></span>
+  <span class="sep"></span>
+  <button class="tool" id="offices-btn" title="Add, rename or remove an office"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M1.5 14.5v-10h6v10zM3.5 6.5V8H5V6.5zM3.5 9.5V11H5V9.5zM11 6.5h2v2.5h2.5v2H13v2.5h-2V11H8.5V9H11z"/></svg><span>Offices</span></button>
+  <button class="tool" id="pause"><span>Pause</span></button>
+  <button class="drawer-btn tool" id="open-right" aria-expanded="false" aria-controls="right">Needs you</button>
+</nav>
+
+<aside id="left" aria-label="Tickets and staff">
+  <div class="hud" id="brand"></div>
+  <div class="hud" id="tix">
+    <div class="tabs" role="group" aria-label="What this list shows">
+      <button data-tab="tickets" aria-pressed="true">Tickets</button>
+      <button data-tab="staff" aria-pressed="false">Staff</button>
+      <button data-tab="memory" aria-pressed="false">Memory</button>
+    </div>
+    <div id="tix-head"></div>
+    <div id="tix-list"></div>
+  </div>
+</aside>
+
+<section class="hud" id="tdetail" hidden aria-label="One ticket"></section>
+
+<aside id="right" aria-label="What needs you, and the bot you look at">
+  <div class="hud calm" id="door" aria-live="polite"></div>
+  <div class="hud" id="who"></div>
+</aside>
+
+<button id="back" hidden>Back to the office</button>
+
+<dialog id="offices" aria-labelledby="offices-title">
+  <button class="x" data-close aria-label="Close the offices dialog">×</button>
+  <h3 id="offices-title">Offices</h3>
+  <div class="body"></div>
+</dialog>
+
+<div id="fail">The 3D view did not load. The lists on both sides still work.</div>
+<script type="module" src="/office/js/main.js"></script>
+</body>
+</html>

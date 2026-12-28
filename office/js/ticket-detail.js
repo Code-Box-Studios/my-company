@@ -1,0 +1,161 @@
+// One ticket in full. Three fixed parts: the head says which ticket this is, the body is for reading, the foot
+// holds the decision. Every word of other people goes through esc(), md() or plain().
+import { get, post, del, q } from './api.js';
+import { esc, md, plain } from './md.js';
+import { codeOf, titleOf, companyWords } from './tickets.js';
+import { displayName } from './ceo-screen.js';
+
+const fmtDate = (ms) => (ms ? new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+const fmtDur = (ms) => { const m = Math.round(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} m` : `${m} m`; };
+// "3 weeks ago" or "in 2 days": how far a date is from now, in the largest unit that fits.
+export function ago(ms) {
+  const d = Date.now() - ms; const a = Math.abs(d);
+  for (const [size, name] of [[31536e6, 'year'], [2592e6, 'month'], [6048e5, 'week'], [864e5, 'day'], [36e5, 'hour'], [6e4, 'minute']]) {
+    if (a >= size) { const n = Math.floor(a / size); const u = `${n} ${name}${n > 1 ? 's' : ''}`; return d >= 0 ? `${u} ago` : `in ${u}`; }
+  }
+  return 'just now';
+}
+// A person: initials on a colour that is always the same for the same name.
+const face = (name) => {
+  let h = 0; for (const c of String(name)) h = (h * 31 + c.charCodeAt(0)) % 360;
+  const ini = String(name).trim().split(/\s+/).map((w) => w[0] ?? '').slice(0, 2).join('').toUpperCase();
+  return `<i class="face" style="background:hsl(${h} 45% 42%)">${esc(ini)}</i>`;
+};
+const hex = (c) => /^#[0-9a-f]{3,8}$/i.test(c || '');
+const clickup = (t, id) => (/^https:\/\/app\.clickup\.com\//.test(t?.url ?? '') ? t.url : `https://app.clickup.com/t/${encodeURIComponent(id)}`);
+
+export function createTicketDetail({ el, app }) {
+  let id = null; let data = null; let reading = false; let failed = ''; let hint = null; let older = false; let pics = []; let asked = null; let note = ''; let from = null;
+
+  const rowOf = () => app.tickets?.rows?.find((r) => r.id === id) ?? null;
+
+  function close() { if (!id) return; id = null; data = null; el.hidden = true; app.ticketChanged(null); from?.focus?.({ preventScroll: true }); from = null; }
+
+  async function read() {
+    const want = id; reading = true; failed = ''; render();
+    const r = await post(`/api/ticket/read?${q({ id: want })}`);
+    if (id !== want) return; reading = false;
+    if (r.ok) data = r.data; else failed = r.status === 404 ? 'This ticket is not in your list, so the company does not read it. Open it in ClickUp.' : `ClickUp did not give this ticket: ${r.why}`;
+    render();
+  }
+
+  async function open(next, more = null) {
+    if (next !== id) { older = false; asked = null; note = ''; pics = []; from = from ?? document.activeElement; }
+    id = next; hint = more; data = null; failed = ''; reading = false; el.hidden = false; app.ticketChanged(id); render();
+    const want = id; const [saved, shots] = await Promise.all([get(`/api/ticket?${q({ id })}`), get(`/api/ticket/pictures?${q({ id })}`)]);
+    if (id !== want) return;
+    pics = shots.ok ? shots.data.pictures ?? [] : [];
+    if (saved.ok && saved.data.cached) { data = saved.data; render(); el.querySelector('[data-close]')?.focus({ preventScroll: true }); return; }
+    el.querySelector('[data-close]')?.focus({ preventScroll: true });
+    if (rowOf()) read(); else { failed = 'This ticket is not in your list, so the company does not read it. Open it in ClickUp.'; render(); }
+  }
+
+  function foot(t) {
+    const st = app.state; const mine = st?.tickets?.[id]; const says = companyWords(mine); const url = clickup(data?.ticket, id); let btn = ''; const lines = [];
+    if (mine && mine.stage === 'queued') {
+      const pos = (st.queue ?? []).indexOf(id);
+      btn = '<button data-unqueue>Take it back from the queue</button>';
+      lines.push(`In the queue${pos >= 0 ? `, place ${pos + 1} of ${st.queue.length}` : ''}.${mine.why ? ` It waits: ${esc(mine.why)}.` : ''}`);
+    } else if (mine && mine.stage !== 'dropped' && mine.stage !== 'built') {
+      const bot = mine.turn?.bot ?? st.staff.find((b) => b.ticketId === id)?.id ?? null; const who = bot ? st.staff.find((b) => b.id === bot) : null;
+      btn = bot ? `<button class="pri" data-bot="${esc(bot)}">Show its bot</button>` : '';
+      lines.push(`The company has ${esc(mine.code)}: ${esc(says?.[0] ?? mine.stage)}${who && mine.turn ? `, ${esc(displayName(who))} is on it` : ''}.${mine.why ? ` ${esc(mine.why)}.` : ''}`);
+    } else {
+      if (!rowOf()) lines.push('Only a ticket of your own list can be given to a bot.');
+      else if (asked) { btn = ''; lines.push(`${esc(asked.why)} Which repository is it for?`); }
+      else btn = '<button class="pri" data-queue>Put a bot on it</button>';
+      if (mine?.stage === 'built') lines.push(`The company built ${esc(mine.code)} before.`);
+      if (mine?.stage === 'dropped') lines.push(`${esc(mine.code)} was dropped before.`);
+      if (rowOf() && st) lines.push(st.room?.ok ? 'The PC has room for one more bot team right now.' : `<span class="amber">No room on the PC right now (${esc((st.room?.why ?? []).join(', '))}). A queued ticket waits.</span>`);
+    }
+    const choose = asked ? `<div class="choose">${asked.choices.map((c) => `<button data-repo="${esc(c)}">${esc(c)}</button>`).join('')}<button data-repo-cancel>Cancel</button></div>` : '';
+    return `<div class="td-foot"><div class="btns">${btn}<a class="btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open in ClickUp</a></div>${choose}${lines.map((l) => `<p${l.includes('class="amber"') ? ' class="no"' : ''}>${l}</p>`).join('')}${note ? `<p class="no" role="alert">${esc(note)}</p>` : ''}</div>`;
+  }
+
+  function render() {
+    if (!id) return;
+    const row = rowOf(); const d = data?.ticket ?? null;
+    const name = d?.name ?? row?.name ?? hint?.name ?? ''; const status = d?.status ?? row?.status ?? hint?.status ?? ''; const priority = d?.priority ?? row?.priority ?? '';
+    const code = codeOf(name); const urgent = priority === 'high' || priority === 'urgent';
+    const cs = d?.comments ? [...d.comments].sort((x, y) => y.at - x.at) : [];
+    const jump = d ? [['sec-facts', 'Details', 0], ['sec-desc', 'Description', 0], d.subtasks.length && ['sec-subs', 'Subtasks', d.subtasks.length], (cs.length || d.commentsWhy) && ['sec-cm', 'Comments', cs.length], pics.length && ['sec-pics', 'Pictures', pics.length]].filter(Boolean) : pics.length ? [['sec-pics', 'Pictures', pics.length]] : [];
+
+    const head = `<div class="td-head"${d && hex(d.statusColor) ? ` style="--st:${d.statusColor}"` : ''}>
+      <button class="x" data-close aria-label="Close this ticket">×</button>
+      <div class="th">${code ? `<span class="code">${esc(code)}</span>` : ''}<span class="pill"${d && hex(d.statusColor) ? ` style="background:${d.statusColor}"` : ''}>${esc(status || 'ticket')}</span>${priority ? `<span class="pill ${urgent ? 'hi' : 'quiet'}">${esc(priority)} priority</span>` : ''}</div>
+      <h3>${esc(titleOf(name) || 'Ticket')}</h3>
+      ${d && (d.list || d.folder) ? `<div class="where">${esc([d.list, d.folder].filter(Boolean).join(', in '))}</div>` : ''}
+      <nav class="jump" aria-label="Parts of this ticket">${jump.map(([sec, label, n]) => `<button data-jump="${sec}">${label}${n ? `<b>${n}</b>` : ''}</button>`).join('')}</nav>
+    </div>`;
+
+    let body = '';
+    if (reading && !d) body = '<div class="wait" role="status">Reading this ticket from ClickUp. The first read takes about 10 seconds.</div>';
+    else if (!d) body = failed ? `<p class="none" role="alert">${esc(failed)}</p>${rowOf() ? '<div class="read"><button data-fresh>Try again</button></div>' : ''}` : '<div class="wait" role="status">Opening…</div>';
+    else {
+      const fact = (k, v, cls) => (v ? `<dt>${k}</dt><dd${cls ? ` class="${cls}"` : ''}>${v}</dd>` : '');
+      const when = (ms, by) => (ms ? `${fmtDate(ms)}${by ? ` by ${esc(by)}` : ''}<small>${ago(ms)}</small>` : '');
+      const parent = d.parentId ? app.tickets?.rows?.find((r) => r.id === d.parentId) : null;
+      const people = (d.assignees ?? []).map((a) => a.username).filter(Boolean);
+      body += `<dl class="facts" id="sec-facts">
+        ${fact('Assigned to', people.length ? `<div class="people">${people.map((n) => `<span>${face(n)}${esc(n)}</span>`).join('')}</div>` : '')}
+        ${fact('Opened', when(d.created, d.creator))}
+        ${fact('Last updated', when(d.updated))}
+        ${fact('Due', when(d.due), d.due && d.due < Date.now() ? 'late' : '')}
+        ${fact('Time tracked', d.timeSpent ? fmtDur(d.timeSpent) : '')}
+        ${fact('Tags', (d.tags ?? []).length ? esc(d.tags.join(', ')) : '')}
+        ${fact('Part of', d.parentId ? (parent ? `<a href="#" data-open="${esc(d.parentId)}">${esc(codeOf(parent.name))} ${esc(titleOf(parent.name))}</a>` : 'a parent task that is not on your list') : '')}
+      </dl>`;
+      const text = String(d.description ?? '').trim();
+      // a description that opens with its own "Description" heading does not get a second one
+      const ownHead = /^\s*(#{1,6}\s*|\*\*)?description(\*\*)?:?\s*$/i.test(text.split('\n')[0] || '');
+      body += `<section id="sec-desc">${ownHead ? '' : '<h4 class="sec">Description</h4>'}${text ? `<div class="md">${md(text)}</div>` : '<p class="none">This ticket has no description.</p>'}</section>`;
+      if (d.subtasks.length) body += `<section id="sec-subs"><h4 class="sec">Subtasks <small>${d.subtasks.length}</small></h4>${d.subtasks.map((x) => `<div class="sub" data-open="${esc(x.id)}" data-name="${esc(x.name)}" data-status="${esc(x.status)}" tabindex="0" role="button"><span>${esc(x.name)}</span><span class="pill quiet">${esc(x.status)}</span></div>`).join('')}</section>`;
+      if (d.commentsWhy && !d.comments) body += '<section id="sec-cm"><h4 class="sec">Comments</h4><p class="none">The comments could not be read. "Read it again" tries once more.</p></section>';
+      else if (cs.length) {
+        const one = (c) => {
+          const txt = c.text.trim(); const long = txt.length > 700 || txt.split('\n').length > 9;
+          return `<div class="cm${long ? ' long' : ''}">${face(c.by)}<div><div class="who"><b>${esc(c.by)}</b><span title="${esc(new Date(c.at).toLocaleString())}">${ago(c.at)}</span></div><div class="txt">${plain(txt)}</div>${long ? '<button class="more-txt" data-more>Show the whole comment</button>' : ''}</div></div>`;
+        };
+        const rest = cs.slice(5);
+        body += `<section id="sec-cm"><h4 class="sec">Comments <small>${cs.length}, newest first</small></h4>${cs.slice(0, 5).map(one).join('')}${!rest.length ? '' : older ? rest.map(one).join('') : `<button class="older-btn" data-older>Show ${rest.length} older comment${rest.length > 1 ? 's' : ''}</button>`}</section>`;
+      }
+    }
+    if (pics.length) body += `<section id="sec-pics"><h4 class="sec">Pictures <small>taken by the bots after the build</small></h4><div class="pics">${pics.map((p) => { const src = `/api/ticket/picture?${q({ id, file: p.file })}`; return `<a href="${esc(src)}" target="_blank" rel="noopener noreferrer"><img src="${esc(src)}" alt="${esc(p.file.replace(/\.png$/, '').replace(/-/g, ', '))}" loading="lazy"><span>${esc(p.file)}</span></a>`; }).join('')}</div></section>`;
+    if (d) body += `<div class="read">${reading ? '<span role="status">Reading it again…</span>' : `Read from ClickUp ${ago(data.at ?? Date.now())}.${failed ? ` <span class="err" role="alert">${esc(failed)}</span>` : ''} <button data-fresh>Read it again</button>`}</div>`;
+
+    // keep the reading position and the focus when the same ticket is drawn again
+    const old = el.querySelector('.td-body'); const keep = old && el.dataset.id === id ? old.scrollTop : 0;
+    const focus = el.contains(document.activeElement) ? [...Object.keys(document.activeElement.dataset)].map((k) => `[data-${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}${document.activeElement.dataset[k] ? `="${CSS.escape(document.activeElement.dataset[k])}"` : ''}]`).join('') : '';
+    el.innerHTML = `${head}<div class="td-body" tabindex="-1">${body}</div>${foot()}`;
+    el.dataset.id = id; el.querySelector('.td-body').scrollTop = keep;
+    if (focus) el.querySelector(focus)?.focus({ preventScroll: true });
+  }
+
+  async function queue(repo) {
+    note = ''; const r = await post(`/api/queue?${q({ id, repo })}`);
+    if (r.ok) { asked = null; await app.refresh(); } else if (r.choices?.length) asked = { why: r.why, choices: r.choices }; else { asked = null; note = `Not queued: ${r.why}`; }
+    render();
+  }
+
+  el.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-close]')) return close();
+    const jump = e.target.closest('[data-jump]');
+    if (jump) { const sec = el.querySelector(`#${jump.dataset.jump}`); if (sec) el.querySelector('.td-body').scrollTop = Math.max(0, sec.offsetTop - 12); return; }
+    const more = e.target.closest('[data-more]');
+    if (more) { more.closest('.cm').classList.add('open'); more.remove(); return; }
+    if (e.target.closest('[data-older]')) { older = true; return render(); }
+    const next = e.target.closest('[data-open]');
+    if (next) { e.preventDefault(); return open(next.dataset.open, next.dataset.name ? { name: next.dataset.name, status: next.dataset.status ?? '' } : null); }
+    const bot = e.target.closest('[data-bot]');
+    if (bot) { close(); return app.select(bot.dataset.bot); }
+    if (e.target.closest('[data-fresh]')) return read();
+    if (e.target.closest('[data-queue]')) return queue(null);
+    const repo = e.target.closest('[data-repo]');
+    if (repo) return queue(repo.dataset.repo);
+    if (e.target.closest('[data-repo-cancel]')) { asked = null; return render(); }
+    if (e.target.closest('[data-unqueue]')) { note = ''; const r = await del(`/api/queue?${q({ id })}`); if (!r.ok) note = `Still queued: ${r.why}`; await app.refresh(); render(); }
+  });
+  el.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.sub')) { e.preventDefault(); e.target.click(); } });
+
+  return { open, close, render, id: () => id };
+}

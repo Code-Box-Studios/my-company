@@ -1,0 +1,70 @@
+// "Needs you": what waits at JB's door. A fixed choice is a button; a bot's question gets a box to answer in.
+import { post } from './api.js';
+import { kindOf, titleOf } from './ceo-screen.js';
+
+const KIND = { approve: 'Decide', ask: 'Question', note: 'Note' };
+const ORDER = ['approve', 'ask', 'note'];
+
+export function createDoor({ el, app }) {
+  const made = new Map(); // id → { node, sig }
+  el.innerHTML = '<h4>Needs you <span class="n" hidden></span></h4><p class="ok" data-calm>Nothing needs you. The bots are getting on with it.</p><div data-items></div>';
+  const items = el.querySelector('[data-items]');
+
+  function build(d, kind) {
+    const st = app.state; const node = document.createElement('div'); node.className = 'item'; node.dataset.id = d.id;
+    const bot = d.bot ? st.staff.find((b) => b.id === d.bot) : null; const t = d.ticket ? st.tickets?.[d.ticket] : null;
+    const from = document.createElement('div'); from.className = 'from';
+    const chip = document.createElement('span'); chip.className = `kind ${kind}`; chip.textContent = KIND[kind];
+    from.append(chip, [bot?.nickname || titleOf(d.bot) || 'Dispatcher', t?.code].filter(Boolean).join(' · '));
+    if (bot) { const see = document.createElement('button'); see.type = 'button'; see.dataset.bot = bot.id; see.textContent = 'Show'; see.style.cssText = 'margin-left:8px;padding:0 8px;font-size:10.5px'; see.setAttribute('aria-label', `Show ${bot.nickname || bot.title}`); from.append(see); }
+    const text = document.createElement('div'); text.className = 'q'; text.textContent = d.question;
+    node.append(from, text);
+    const btns = document.createElement('div'); btns.className = 'btns';
+    if (Array.isArray(d.choices) && d.choices.length) {
+      d.choices.forEach((c, i) => { const b = document.createElement('button'); b.type = 'button'; b.dataset.choice = c; b.textContent = c; if (i === 0) b.className = 'pri'; btns.append(b); });
+    } else if (d.blocking) {
+      const label = document.createElement('label'); label.className = 'sr'; label.htmlFor = `door-${d.id}`; label.textContent = 'Your answer';
+      const box = document.createElement('textarea'); box.id = `door-${d.id}`; box.maxLength = 4000; box.placeholder = 'Your answer';
+      const send = document.createElement('button'); send.type = 'button'; send.className = 'pri'; send.dataset.send = '1'; send.textContent = 'Send answer';
+      node.append(label, box); btns.append(send);
+    } else { const ok = document.createElement('button'); ok.type = 'button'; ok.dataset.seen = '1'; ok.textContent = 'OK, seen'; btns.append(ok); }
+    const err = document.createElement('div'); err.className = 'err'; err.setAttribute('role', 'alert');
+    node.append(btns, err);
+    return node;
+  }
+
+  function render() {
+    const st = app.state; if (!st) return;
+    const open = (st.door ?? []).filter((d) => d && !d.answer).map((d) => ({ d, kind: kindOf(d) })).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || (a.d.raisedAt ?? 0) - (b.d.raisedAt ?? 0));
+    const need = open.filter((x) => x.d.blocking).length;
+    const n = el.querySelector('.n'); n.hidden = !open.length; n.textContent = String(open.length);
+    el.querySelector('[data-calm]').hidden = open.length > 0; el.classList.toggle('calm', need === 0);
+    const ids = new Set(open.map((x) => x.d.id));
+    for (const [id, m] of made) if (!ids.has(id)) { m.node.remove(); made.delete(id); }
+    let prev = null;
+    for (const { d, kind } of open) {
+      const bot = d.bot ? st.staff.find((b) => b.id === d.bot) : null;
+      const sig = JSON.stringify([d.question, d.choices, d.blocking, bot?.nickname, st.tickets?.[d.ticket]?.code]);
+      let m = made.get(d.id);
+      if (!m || m.sig !== sig) { const node = build(d, kind); const typed = m?.node.querySelector('textarea')?.value; if (typed) { const box = node.querySelector('textarea'); if (box) box.value = typed; } if (m) m.node.replaceWith(node); m = { node, sig }; made.set(d.id, m); }
+      if (prev ? prev.nextSibling !== m.node : items.firstChild !== m.node) items.insertBefore(m.node, prev ? prev.nextSibling : items.firstChild);
+      prev = m.node;
+    }
+  }
+
+  el.addEventListener('click', async (e) => {
+    const see = e.target.closest('[data-bot]'); if (see) return app.select(see.dataset.bot);
+    const node = e.target.closest('.item'); const b = e.target.closest('button'); if (!node || !b) return;
+    const err = node.querySelector('.err'); const body = { id: node.dataset.id };
+    if (b.dataset.choice != null) body.choice = b.dataset.choice;
+    else if (b.dataset.send) { body.text = node.querySelector('textarea').value.trim(); if (!body.text) { err.textContent = 'Write your answer first.'; return; } }
+    else if (b.dataset.seen) body.text = 'seen';
+    else return;
+    for (const x of node.querySelectorAll('button')) x.disabled = true; err.textContent = '';
+    const r = await post('/api/door/answer', body);
+    if (!r.ok) { for (const x of node.querySelectorAll('button')) x.disabled = false; err.textContent = `Not answered: ${r.why}`; return; }
+    await app.refresh();
+  });
+
+  return { render };
+}

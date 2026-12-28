@@ -1,0 +1,176 @@
+// One bot, seen from beside it. The head says who it is and what it is doing right now; under it three tabs:
+// Live (what it thinks, does and codes), Chat (the conversation with JB) and Settings.
+// A bot's own words and a file's text reach the page only through textContent, esc() or codeHtml().
+import { get, post, q } from './api.js';
+import { esc } from './md.js';
+import { codeHtml } from './code.js';
+import { displayName } from './ceo-screen.js';
+import { avatar } from './avatar.js';
+
+const STATUS = { working: ['Working', ''], idle: ['On a break', 'idle'], waiting: ['Waits for its team', 'wait'], door: ['Waits for you', 'need'] };
+const SENT = { waiting: 'waits to be delivered', sent: 'delivered', acked: 'read', failed: 'not delivered' };
+const HOW = { now: 'Sent. The bot reads it now.', started: 'Sent. A turn has started to read it.', queued: 'Sent.', answered: 'Sent. That answered its question at the door.' };
+const clock = (ms) => (ms ? new Date(ms).toTimeString().slice(0, 5) : '');
+const lasted = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`; };
+
+const SKELETON = `
+  <div class="bp-head"><span data-av></span><div class="id"><div class="nm" data-name></div><div class="role" data-role></div></div>
+    <button class="x" data-close aria-label="Close this panel and go back to the office">×</button></div>
+  <div class="bp-now"><div class="line"><span class="st" data-status></span><span class="what" data-what></span><span class="for" data-for></span></div><div class="tk" data-ticket hidden></div></div>
+  <div class="bp-tabs" role="group" aria-label="What to show of this bot">
+    <button type="button" data-tab="live" aria-pressed="true">Live</button><button type="button" data-tab="chat" aria-pressed="false">Chat<span class="n" data-unread hidden></span></button><button type="button" data-tab="set" aria-pressed="false">Settings</button></div>
+  <div class="bp-body">
+    <section data-pane="live">
+      <div class="bp-empty" data-idle hidden></div>
+      <div data-feed>
+        <h5>Thinking</h5><div class="think" data-think></div>
+        <h5>Doing <span data-acts-n></span></h5><div class="acts" data-acts></div>
+        <h5>Coding <span data-code-n></span></h5><div class="coding" data-coding></div>
+      </div>
+    </section>
+    <section data-pane="chat" hidden>
+      <div class="chat" data-chat></div>
+      <form data-say><label class="sr" for="bot-msg">A message to this bot</label><textarea id="bot-msg" maxlength="4000" placeholder="Write to this bot"></textarea>
+        <div class="btns"><button class="pri" type="submit">Send</button><span class="gap"></span><button type="button" data-interrupt title="Stop its turn now, so it reads your messages at once. What it was doing starts again after.">Interrupt</button><button type="button" data-takeover title="Take its ticket yourself and continue its session in your own terminal.">Take over</button><button type="button" data-giveback hidden>Give it back</button></div></form>
+      <div data-cmd hidden></div>
+    </section>
+    <section data-pane="set" hidden>
+      <form class="set" data-set>
+        <label class="wide">Nickname<input name="nickname" maxlength="24" autocomplete="off" placeholder="none"></label>
+        <label>Model<input name="model" maxlength="64" autocomplete="off" spellcheck="false" placeholder="default"></label>
+        <label>Effort<select name="effort"></select></label>
+        <div class="wide btns"><button class="pri" type="submit">Save</button></div>
+      </form>
+      <p class="bp-note">A nickname shows over the bot, in the staff list and at your door. A new model or effort counts from the bot's next turn. Leave a field empty for the default.</p>
+    </section>
+    <div class="err" data-err role="status"></div>
+  </div>`;
+
+let tab = 'live'; // JB's choice stays when he looks at another bot
+const seen = new Map(); // bot id → when JB last had its chat open
+
+export function createBotPanel({ el, app }) {
+  let id = null; let data = null; let timer = null; let soon = null; let dirty = new Set(); let command = null;
+  const $ = (sel) => el.querySelector(sel);
+  const say = (text) => { const e = $('[data-err]'); if (e) e.textContent = text ?? ''; };
+
+  function showTab(next) {
+    tab = next; for (const b of el.querySelectorAll('.bp-tabs button')) b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
+    for (const p of el.querySelectorAll('[data-pane]')) p.hidden = p.dataset.pane !== tab;
+    if (tab === 'chat' && id) { seen.set(id, Date.now()); const u = $('[data-unread]'); if (u) u.hidden = true; const c = $('[data-chat]'); if (c) $('.bp-body').scrollTop = $('.bp-body').scrollHeight; }
+    say('');
+  }
+
+  function fill() {
+    if (!id || !data?.bot) return;
+    const b = data.bot; const t = data.ticket; const f = data.feed; const [word, cls] = STATUS[b.status] ?? [b.status, ''];
+    const name = displayName(b); const nm = $('[data-name]'); if (nm.textContent !== name) { nm.textContent = name; nm.title = name; }
+    const role = [b.nickname ? b.title : null, b.engine === 'codex' ? 'Codex' : 'Claude', b.team ? `team ${b.team}` : null, f?.model ?? b.model ?? null, b.effort ? `${b.effort} effort` : null].filter(Boolean).join(' · ');
+    const rl = $('[data-role]'); if (rl.textContent !== role) { rl.textContent = role; rl.title = role; }
+    const live = b.status === 'working' && f;
+    const st = $('[data-status]'); st.textContent = b.phase > 1 ? `Starts in phase ${b.phase}` : word; st.className = `st ${b.phase > 1 ? 'idle' : cls}`;
+    const doing = app.doingOf?.(id);
+    $('[data-what]').textContent = b.status === 'working' ? (b.step ?? '') : b.status === 'door' ? 'it stands at your door' : doing ?? '';
+    $('[data-for]').textContent = live && f.startedAt ? `for ${lasted(Date.now() - f.startedAt)}` : '';
+    const tk = $('[data-ticket]'); tk.hidden = !t; if (t) { const k = `${t.id}\n${t.code}\n${t.title}`; if (tk.dataset.key !== k) { tk.dataset.key = k; tk.innerHTML = `<b>${esc(t.code)}</b><a href="#" data-open="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</a>`; } }
+
+    // Live: one calm card while there is nothing to show, the three parts when there is
+    const idle = $('[data-idle]'); const feed = $('[data-feed]'); idle.hidden = Boolean(f); feed.hidden = !f;
+    if (!f) { idle.innerHTML = `<b>${b.phase > 1 ? 'Not started yet' : b.status === 'working' ? 'Its turn is starting' : 'Nothing to show yet'}</b>${b.phase > 1 ? `This bot's work starts in phase ${b.phase} of the company.` : 'What it thinks, does and codes shows here as soon as it has a turn.'}`; }
+    else {
+      const think = $('[data-think]'); think.replaceChildren();
+      const p = (text, cls2) => { const e = document.createElement('p'); if (cls2) e.className = cls2; e.textContent = text; think.append(e); return e; };
+      if (!live) p(`Its last turn (${f.step ?? 'a step'} on ${f.code ?? 'a ticket'}) has ended.`, 'old');
+      if (f.think) p(f.think); else if (live && f.thinking) p('Thinking. This model keeps the words of its thinking to itself.', 'old');
+      if (f.say) { const e = p('', ''); const s = document.createElement('b'); s.textContent = 'Says: '; e.append(s, f.say); }
+      if (!think.childElementCount) p('The turn has started. No word yet.', 'old');
+      if (live && f.thinking) { const c = document.createElement('span'); c.className = 'caret'; think.lastElementChild.append(c); }
+
+      const rows = [...(f.acts ?? [])].reverse().slice(0, 12).map((a) => `<div><time>${clock(a.at)}</time><em>${esc(a.tool)}</em><span>${esc(a.summary)}</span></div>`);
+      const refused = (f.refused ?? []).slice(-3).reverse().map((r) => `<div><time></time><em class="no">stopped</em><span class="no">${esc(r)}</span></div>`);
+      const notes = (f.notes ?? []).slice(-2).reverse().map((n) => `<div><time></time><em>note</em><span>${esc(n)}</span></div>`);
+      $('[data-acts]').innerHTML = [...refused, ...rows, ...notes].join('') || '<p class="none">Nothing done in this turn yet.</p>';
+      $('[data-acts-n]').textContent = (f.acts ?? []).length ? `${f.acts.length} in this turn` : '';
+      $('[data-coding]').innerHTML = [...(f.edits ?? [])].reverse().map(codeHtml).join('') || '<p class="none">No file changed in this turn yet.</p>';
+      $('[data-code-n]').textContent = (f.edits ?? []).length ? `${f.edits.length} file change${f.edits.length > 1 ? 's' : ''}, newest first` : '';
+    }
+
+    // Chat: JB's messages from the log, the bot's own words from the stream
+    const said = (data.events ?? []).filter((e) => e.kind === 'say' && e.text).map((e) => ({ at: e.at ?? 0, who: 'bot', text: e.text }));
+    const mine = (data.chat ?? []).map((m) => ({ at: m.at ?? 0, who: 'jb', text: m.text, state: m.state }));
+    const all = [...said, ...mine].sort((a, b2) => a.at - b2.at).slice(-30);
+    const chat = $('[data-chat]'); const key = JSON.stringify(all.map((m) => [m.at, m.who, m.state, m.text.length]));
+    if (chat.dataset.key !== key) {
+      chat.dataset.key = key; const body = $('.bp-body'); const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+      chat.replaceChildren(...(all.length ? all.map((m) => { const d = document.createElement('div'); d.className = `msg ${m.who}`; d.textContent = m.text; const s = document.createElement('small'); s.textContent = `${m.who === 'jb' ? 'You' : name} · ${clock(m.at)}${m.state ? ` · ${SENT[m.state] ?? m.state}` : ''}`; d.append(s); return d; }) : [Object.assign(document.createElement('div'), { className: 'bp-empty', innerHTML: '<b>No message yet</b>What you write here reaches this bot before its next step.' })]));
+      if (tab === 'chat' && atEnd) body.scrollTop = body.scrollHeight;
+    }
+    if (tab === 'chat') seen.set(id, Date.now());
+    const fresh = said.filter((m) => m.at > (seen.get(id) ?? 0)).length; const u = $('[data-unread]'); u.hidden = !fresh || tab === 'chat'; u.textContent = String(fresh);
+
+    $('[data-interrupt]').disabled = b.status !== 'working';
+    const held = Boolean(t?.waiting?.jb); $('[data-takeover]').hidden = held; $('[data-takeover]').disabled = !t; $('[data-giveback]').hidden = !held;
+    $('[data-cmd]').hidden = !command || !held;
+    // settings: never write over a field JB is in or has changed
+    const set = $('[data-set]'); const eff = set.elements.effort; const want = ['', ...(b.efforts ?? [])].join('|');
+    if (eff.dataset.of !== want) { eff.dataset.of = want; eff.replaceChildren(...['', ...(b.efforts ?? [])].map((v) => Object.assign(document.createElement('option'), { value: v, textContent: v || 'default' }))); }
+    for (const [field, value] of [['nickname', b.nickname ?? ''], ['model', b.model ?? ''], ['effort', b.effort ?? '']]) { const input = set.elements[field]; if (!dirty.has(field) && document.activeElement !== input) input.value = value; }
+  }
+
+  async function load() {
+    if (!id) return; const want = id; const r = await get(`/api/bot?${q({ id })}`);
+    if (id !== want) return;
+    if (r.ok) { data = r.data; fill(); } else say(`This bot could not be read: ${r.why}`);
+  }
+
+  function show(next) {
+    if (next === id) return load();
+    hide(); id = next; data = null; dirty = new Set(); command = null;
+    el.classList.add('bot'); el.innerHTML = SKELETON; el.dataset.bot = id;
+    const known = app.state?.staff?.find((b) => b.id === id);
+    $('[data-av]').replaceWith(avatar(known ?? { id }, 44));
+    if (!seen.has(id)) seen.set(id, Date.now());
+    showTab(tab);
+    if (known) { data = { bot: known, ticket: known.ticketId ? app.state.tickets?.[known.ticketId] ?? null : null, feed: null, events: [], chat: [] }; fill(); }
+    load(); timer = setInterval(() => { if (!document.hidden) load(); }, 2500);
+  }
+  function hide() { clearInterval(timer); clearTimeout(soon); timer = null; id = null; data = null; delete el.dataset.bot; el.classList.remove('bot'); }
+
+  el.addEventListener('input', (e) => { if (e.target.closest('[data-set]') && e.target.name) dirty.add(e.target.name); });
+  el.addEventListener('submit', async (e) => {
+    if (!id) return; e.preventDefault(); say('');
+    if (e.target.matches('[data-say]')) {
+      const box = e.target.querySelector('textarea'); const text = box.value.trim(); if (!text) return say('Write something first.');
+      const r = await post('/api/chat', { bot: id, text });
+      if (r.ok) { box.value = ''; say(r.data?.why ? `Sent. It waits: ${r.data.why}.` : HOW[r.data?.how] ?? 'Sent.'); app.refresh(); await load(); $('.bp-body').scrollTop = $('.bp-body').scrollHeight; } else say(`Not sent: ${r.why}`);
+    } else if (e.target.matches('[data-set]')) {
+      const b = data?.bot ?? {}; const f = e.target.elements; const body = {};
+      if (f.nickname.value.trim() !== (b.nickname ?? '')) body.nickname = f.nickname.value.trim();
+      if (f.model.value.trim() !== (b.model ?? '')) body.model = f.model.value.trim();
+      if (f.effort.value !== (b.effort ?? '')) body.effort = f.effort.value;
+      if (!Object.keys(body).length) return say('Nothing was changed.');
+      const r = await post(`/api/bot/settings?${q({ id })}`, body);
+      if (r.ok) { dirty = new Set(); say('Saved.'); await app.refresh(); load(); } else say(`Not saved: ${r.why}`);
+    }
+  });
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target.matches('[data-say] textarea')) { e.preventDefault(); e.target.form.requestSubmit(); } });
+  el.addEventListener('click', async (e) => {
+    if (!id) return;
+    if (e.target.closest('[data-close]')) return app.select(null);
+    const t0 = e.target.closest('.bp-tabs [data-tab]'); if (t0) return showTab(t0.dataset.tab);
+    const open = e.target.closest('[data-open]'); if (open) { e.preventDefault(); return app.openTicket(open.dataset.open); }
+    if (e.target.closest('[data-interrupt]')) { const r = await post(`/api/interrupt?${q({ bot: id })}`); say(r.ok ? 'Its turn was stopped.' : `Not stopped: ${r.why}`); return load(); }
+    if (e.target.closest('[data-takeover]')) {
+      const t = data?.ticket; if (!t) return;
+      const r = await post(`/api/takeover?${q({ ticket: t.id, bot: id })}`);
+      if (!r.ok) return say(`Not taken over: ${r.why}`);
+      command = r.data.command; const cmd = $('[data-cmd]');
+      cmd.innerHTML = '<p class="bp-note">The ticket is yours now. Run this in a terminal to continue this bot\'s session, and give the ticket back when you are done.</p><div class="cmd"></div><div class="btns"><button type="button" data-copy>Copy the command</button></div>';
+      cmd.querySelector('.cmd').textContent = command; await app.refresh(); return load();
+    }
+    if (e.target.closest('[data-copy]')) { try { await navigator.clipboard.writeText(command ?? ''); say('Copied.'); } catch { say('Select the command and copy it by hand.'); } return; }
+    if (e.target.closest('[data-giveback]')) { const t = data?.ticket; if (!t) return; const r = await post(`/api/giveback?${q({ ticket: t.id })}`); say(r.ok ? 'Given back. The bots go on from where it stood.' : `Not given back: ${r.why}`); command = null; await app.refresh(); return load(); }
+  });
+
+  return { show, hide, id: () => id, poke() { if (!id) return; clearTimeout(soon); soon = setTimeout(load, 200); } };
+}
