@@ -56,7 +56,8 @@ export function createAdmission({ store, readPc, floors, now = Date.now, ready =
     await store.update((st) => {
       why = refusal(req, st, pc);
       if (why) return;
-      st.attempts[attempt] = { kind: req.kind, bot: req.bot ?? null, ticket: req.ticket ?? null, messages: req.messages ?? [], startedAt: at };
+      st.attempts[attempt] = { kind: req.kind, bot: req.bot ?? null, ticket: req.ticket ?? null, ...(req.solve ? { solve: req.solve } : {}), messages: req.messages ?? [], startedAt: at };
+      req.mark?.(st, attempt); // what the one who asks writes down along with it
       if (req.kind === 'turn' && req.turn && req.ticket && st.tickets[req.ticket]) st.tickets[req.ticket].turn = { ...req.turn, attempt, startedAt: at };
     });
     if (why) return no(why);

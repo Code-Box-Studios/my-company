@@ -1,0 +1,77 @@
+// A job: work the company itself gives to a bot that is on no team, such as the conflicts of a merge for the
+// Development Claude. It takes a slot like every process, and what came of it is written down until it is read.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { world, plays, target, cleanupWorlds, alive, ended, HOLD } from './helpers/world.mjs';
+import { say, interrupt } from '../src/chat.mjs';
+
+test.after(cleanupWorlds);
+const BOT = 'dev-branch'; const says = (text, more = {}) => ({ events: [{ kind: 'say', text }], ...more });
+// A folder is made only inside the slot, and counted.
+function asks(w, more = {}) {
+  const seen = { prepared: [], marks: [], sessions: [] }; const dir = path.join(w.stateDir, 'made-up-merge');
+  const go = (o = {}) => w.d.job(BOT, { ticket: 't1', code: 'OE-1', solve: 's1', step: 'solve', prepare: async (attempt) => { seen.prepared.push(attempt); fs.mkdirSync(dir, { recursive: true }); return { ok: true, dir }; },
+    prompt: ({ attempt, messages }) => `solve ${attempt}\n${messages.join('\n')}`, mark: (st, attempt) => { seen.marks.push(attempt); st.tickets.t1.mine = attempt; }, onSession: (id) => { seen.sessions.push(id); }, ...more, ...o });
+  return { go, seen, dir };
+}
+const built = async (o) => { const w = await world(o); await w.go(); assert.equal(w.t().stage, 'built'); return w; };
+const jobs = (w) => w.runner.calls.filter((c) => c.step === 'solve'); const record = (w, id) => w.store.get().attempts[id];
+
+test('a job is one admitted turn, its end is written down, and a second one for that bot is refused', async () => {
+  const w = await built({ script: plays({ solve: [{ ...says('Solved.'), hang: true }] }) }); const j = asks(w); const r = await j.go(); assert.equal(r.ok, true, r.why); assert.deepEqual([j.seen.prepared, j.seen.marks, w.t().mine], [[r.attempt], [r.attempt], r.attempt]);
+  const [c] = jobs(w); assert.deepEqual([c.kind, c.bot.id, c.cwd, c.resume, c.ticket, c.attempt], ['worker', BOT, j.dir, false, 't1', r.attempt]); assert.match(c.prompt, new RegExp(`^solve ${r.attempt}`)); assert.equal(c.ctx.worktree, j.dir); assert.equal(c.ctx.repoGit, path.join(j.dir, '.git')); assert.ok(!JSON.stringify(c.ctx).includes(`${w.r.repo}/.git`), "JB's repository is not named to it");
+  assert.deepEqual({ ...record(w, r.attempt), startedAt: 0 }, { kind: 'job', bot: BOT, ticket: 't1', solve: 's1', messages: [], startedAt: 0 }); assert.deepEqual(w.d.working(BOT), { ticket: 't1', attempt: r.attempt, step: 'solve' }); assert.equal(w.d.feedOf(BOT).code, 'OE-1');
+  const two = await j.go({ solve: 's2' }); assert.deepEqual([two.ok, two.busy], [false, true]); assert.equal(j.seen.prepared.length, 1); assert.equal(j.seen.marks.length, 1);
+  w.runner.finish(); await w.d.idle(); const { receipt } = record(w, r.attempt); assert.deepEqual([receipt.ok, receipt.error], [true, null]); assert.equal(w.d.working(BOT), null); assert.equal(w.admission.active().length, 0); assert.equal(j.seen.sessions.length >= 1, true); assert.equal(w.t().stage, 'built');
+});
+test('nothing is prepared while the company is paused, the ticket is held or the PC is busy', async () => {
+  const w = await built(); const j = asks(w); const no = async (want) => { const r = await j.go(); assert.deepEqual([r.ok, r.busy], [false, true]); assert.match(r.why, want); const s = await w.d.slot(BOT, { ticket: 't1', solve: 's1' }, async () => { j.seen.prepared.push('slot'); }); assert.deepEqual([s.ok, s.busy], [false, true]); };
+  await w.d.pause(true); await no(/paused/); await w.d.pause(false); w.pc.availGb = 1; await no(/memory|GB/i); w.pc.availGb = 20; w.pc.load1 = 90; await no(/./); w.pc.load1 = 1; await w.store.update((st) => { st.tickets.t1.waiting = { hold: 'taken-away' }; }); await no(/on hold/);
+  assert.deepEqual([j.seen.prepared, j.seen.marks, jobs(w).length], [[], [], 0]); await w.store.update((st) => { st.tickets.t1.waiting = null; }); assert.equal((await j.go()).ok, true); await w.d.idle();
+});
+test('a folder that cannot be made gives the slot back, with the reason', async () => {
+  const w = await built(); const j = asks(w); for (const prepare of [async () => ({ ok: false, why: 'the install failed', retry: true }), async () => { throw new Error('no space'); }]) { const r = await j.go({ prepare }); assert.deepEqual([r.ok, r.busy], [false, false]); assert.match(r.why, /the install failed|no space/); assert.equal(Object.keys(w.store.get().attempts).length, 0); assert.equal(w.admission.active().length, 0); }
+  const cannot = await world({ script: plays({ solve: [{ throw: 'claude is not there' }] }) }); await cannot.go(); const k = asks(cannot); await say(cannot.d, cannot.store, { bot: BOT, text: 'x' }).catch(() => {}); const r = await k.go(); assert.deepEqual([r.ok, r.busy], [false, false]); assert.match(r.why, /claude is not there/); assert.equal(Object.keys(cannot.store.get().attempts).length, 0); assert.equal(cannot.admission.active().length, 0); assert.equal((await k.go()).ok, true); await cannot.d.idle();
+});
+test('what JB writes to the bot goes into the running job, and what waited goes into its brief', async () => {
+  const w = await built({ script: plays({ solve: [{ events: [{ kind: 'say', text: 'Reading.' }], hang: true, afterHang: [{ kind: 'say', text: 'JB: yes.' }] }] }) }); const j = asks(w); await w.d.pause(true); await say(w.d, w.store, { bot: BOT, text: 'Keep both tables.' }); assert.equal(w.store.get().chat.at(-1).state, 'waiting'); await w.store.update((st) => { st.paused = false; });
+  const r = await j.go(); assert.equal(r.ok, true, r.why); assert.match(jobs(w)[0].prompt, /Keep both tables\./); await say(w.d, w.store, { bot: BOT, text: 'Is it hard?' }); assert.equal(jobs(w)[0].sent.length, 1); assert.match(jobs(w)[0].sent[0], /Is it hard\?/);
+  w.runner.finish(); await w.d.idle(); assert.deepEqual(w.store.get().chat.map((m) => m.state), ['acked', 'acked']); assert.equal(w.runner.calls.filter((c) => c.step === 'chat').length, 0);
+});
+test('a stop ends it, is written down as one, and its messages wait again', async () => {
+  const w = await built({ script: plays({ solve: ['hang'], chat: [says('Hello.')] }) }); const j = asks(w); const r = await j.go(); await say(w.d, w.store, { bot: BOT, text: 'Stop that.' }); assert.equal((await interrupt(w.d, w.store, BOT)).ok, true); assert.equal(jobs(w)[0].ended, true); assert.deepEqual([record(w, r.attempt).receipt.ok, record(w, r.attempt).receipt.error], [false, 'stopped']);
+  assert.equal(w.store.get().chat[0].tries, 0); await w.drain(); assert.equal(w.store.get().chat[0].state, 'acked');
+  // One that went in with the brief: a stop is no try of it, a turn that failed is one.
+  const v = await built({ script: plays({ solve: ['hang', { ok: false }] }) }); const k = asks(v); await v.d.pause(true); await say(v.d, v.store, { bot: BOT, text: 'Both.' }); await v.store.update((st) => { st.paused = false; }); await k.go(); assert.equal(v.store.get().chat[0].tries, 1); await v.d.pause(true); await interrupt(v.d, v.store, BOT); assert.deepEqual([v.store.get().chat[0].state, v.store.get().chat[0].tries], ['waiting', 0]);
+  await v.store.update((st) => { st.paused = false; }); await k.go(); await v.d.idle(); assert.deepEqual([v.store.get().chat[0].state, v.store.get().chat[0].tries], ['waiting', 1]);
+});
+test('a program that is started after the stop is ended too, and no job begins before the company has recovered', async () => {
+  const w = await built(); const pids = []; const s = w.d.slot(BOT, { ticket: 't1', solve: 's1' }, async (attempt) => { for (let i = 0; i < 2; i += 1) { const kid = spawn('sleep', ['30'], { env: { ...process.env, COMPANY_ATTEMPT: attempt } }); pids.push(kid.pid); await ended(kid); } }); while (!pids.length) await new Promise((x) => setTimeout(x, 10));
+  await w.d.stopJob('s1'); assert.equal(pids.length, 2); assert.deepEqual(pids.map(alive), [false, false]); assert.equal((await s).stopped, true);
+  const v = await world({ raw: true }); const r = await asks(v).go(); assert.deepEqual([r.ok, r.busy], [false, true]); assert.match(r.why, /still starting/); assert.equal(v.admission.active().length, 0);
+});
+test('a hold of the ticket stops its job, also while the folder is still being made', async () => {
+  const w = await built({ script: plays({ solve: ['hang'] }) }); const j = asks(w); const r = await j.go(); await w.d.hold('t1', HOLD); assert.equal(jobs(w)[0].ended, true); assert.equal(record(w, r.attempt)?.receipt?.error ?? 'stopped', 'stopped');
+  const v = await built(); const k = asks(v); let kid = null; const slow = async (attempt) => { k.seen.prepared.push(attempt); kid = spawn('sleep', ['30'], { env: { ...process.env, COMPANY_ATTEMPT: attempt } }); await ended(kid); return { ok: true, dir: v.stateDir }; }; const job = k.go({ prepare: slow }); while (!kid) await new Promise((x) => setTimeout(x, 10));
+  await v.d.hold('t1', HOLD); const out = await job; assert.deepEqual([out.ok, out.busy], [false, true]); assert.equal(alive(kid.pid), false); assert.equal(jobs(v).length, 0); assert.equal(Object.keys(v.store.get().attempts).length, 0);
+});
+test('stopJob returns after everything of that solve is gone, and leaves the others alone', async () => {
+  const w = await built({ script: plays({ solve: ['hang', 'hang'] }) }); const j = asks(w); await j.go(); await w.d.stopJob('s2'); assert.equal(jobs(w)[0].ended, false); await w.d.stopJob('s1'); assert.equal(jobs(w)[0].ended, true); assert.equal(w.d.working(BOT), null); await w.d.idle();
+  let kid = null; let over = false; const s = w.d.slot(BOT, { ticket: 't1', solve: 's3' }, async (attempt, stopped) => { for (let i = 0; i < 3 && !stopped(); i += 1) { kid = spawn('sleep', ['30'], { env: { ...process.env, COMPANY_ATTEMPT: attempt } }); await ended(kid); } over = true; return i3(stopped); }); while (!kid) await new Promise((x) => setTimeout(x, 10)); await w.d.stopJob('s3'); assert.equal(over, true); assert.equal(alive(kid.pid), false); const r = await s; assert.deepEqual([r.ok, r.stopped, r.value], [true, true, 'stopped']); assert.equal(Object.keys(w.store.get().attempts).filter((id) => w.store.get().attempts[id].solve === 's3').length, 0);
+});
+const i3 = (stopped) => (stopped() ? 'stopped' : 'whole');
+test('a slot is the same place without a turn, and goes also when what ran in it breaks', async () => {
+  const w = await built(); const r = await w.d.slot(BOT, { ticket: 't1', solve: 's1' }, async (attempt) => { assert.equal(record(w, attempt).solve, 's1'); assert.equal((await asks(w).go()).busy, true); return 7; }); assert.deepEqual([r.ok, r.value, r.stopped], [true, 7, false]);
+  await assert.rejects(w.d.slot(BOT, { ticket: 't1', solve: 's1' }, async () => { throw new Error('broken'); }), /broken/); assert.equal(Object.keys(w.store.get().attempts).length, 0); assert.equal((await asks(w).go()).ok, true); await w.d.idle();
+});
+test('a restart in the middle drops the attempt, a restart after its end keeps what came of it, and no message is lost', async () => {
+  const w = await built({ script: plays({ solve: ['hang'] }) }); const j = asks(w); const r = await j.go(); await say(w.d, w.store, { bot: BOT, text: 'Hello?' }); assert.equal(w.store.get().chat[0].state, 'sent'); await w.restart(plays({ chat: [says('Yes?')] })); assert.equal(record(w, r.attempt), undefined); assert.equal(w.t().mine, r.attempt); await w.drain(); assert.equal(w.store.get().chat[0].state, 'acked');
+  const v = await built({ script: plays({ solve: [says('Done.')] }) }); const k = asks(v); const done = await k.go(); await v.d.idle(); await v.restart(plays()); assert.equal(record(v, done.attempt).receipt.ok, true); await v.drain(); assert.equal(record(v, done.attempt).receipt.ok, true, 'it stays until it is read');
+});
+test('a conversation is gone on with when it is there', async () => {
+  const w = await built(); const j = asks(w); await j.go({ session: { id: 'made-up-session', live: true } }); await w.d.idle(); await j.go({ session: { id: 'never-named', live: false } }); await w.d.idle(); const [a, b] = jobs(w); assert.deepEqual([a.resume, a.sessionId], [true, 'made-up-session']); assert.equal(b.resume, false); assert.notEqual(b.sessionId, 'never-named');
+});
+test('the bot is never given a ticket', async () => { const w = await world(); for (const id of ['t1', 't2', 't3', 't4']) await w.d.queue(target(id)); await w.drain(); assert.ok(w.runner.calls.every((c) => c.bot.team != null)); });

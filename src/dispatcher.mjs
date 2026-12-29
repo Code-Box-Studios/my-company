@@ -527,10 +527,10 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   // `dir` is the folder the bot works in. `project` says that it is a ticket's worktree, where a command can change
   // files too: those are found by looking at the tree (a seat has no project to look at).
   // `askedModel` is the model the turn was started with, as JB chose it ("opus"); null when the engine decides.
-  function wire(turn, { b, attempt, step, gate, ticket = null, code = null, dir = null, project = false, askedModel = null, card = null, onSession, onEnd }) {
+  function wire(turn, { b, attempt, step, gate, ticket = null, code = null, dir = null, project = false, askedModel = null, card = null, job: solve = null, onSession, onEnd }) {
     // `code` is the ticket's code. `edits` is what the bot is coding: the last five changes that happened.
     const feed = { bot: b.id, ticket, code, step, attempt, startedAt: now(), say: '', think: '', thinking: false, acts: [], refused: [], notes: [], edits: [], model: null, spoke: false, events: 0 };
-    const cur = { turn, ticket, attempt, step, feed, card, injected: [] }; // card: the one at the door this turn answers on
+    const cur = { turn, ticket, attempt, step, feed, card, solve, injected: [] }; // card: the one at the door this turn answers on. solve: the job it is
     feeds.set(b.id, feed); turns.set(b.id, cur);
     let handled = Promise.resolve(); const named = []; // the writes of the conversation's id
     running.set(attempt, { stop: async () => { await turn.stop(); await handled; }, ticket, bot: b.id });
@@ -1107,6 +1107,68 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     return { ok: true, attempt: r.attempt };
   }
 
+  // ---------- a job of a bot that is on no team ----------
+  // Work the company itself gives to a bot: the conflicts of a merge, for the Development Claude. Nothing is made
+  // ready before the slot is taken, so a pause, a hold or a busy PC costs nothing. `solve` names what it is for.
+  const slots = new Map(); // attempt → { solve, stopped, over, end }
+
+  // mark(st, attempt): written in the very update that takes the slot.
+  async function takeSlot(botId, { ticket = null, solve, mark = null }) {
+    const b = staffBot(botId); if (!b) return { ok: false, busy: false, why: `there is no bot ${botId}` };
+    const s = { solve, stopped: false }; s.over = new Promise((done) => { s.end = done; });
+    const r = await admission.start({ kind: 'job', bot: botId, ticket, solve, mark }, async (attempt) => {
+      slots.set(attempt, s); ends.add(s.over); s.over.finally(() => ends.delete(s.over));
+      // Until a turn runs in it: what runs is ended, and what would start next is told (`stopped`).
+      running.set(attempt, { stop: async () => { s.stopped = true; while (slots.has(attempt)) { await stopAttempt(attempt); await Promise.race([s.over, new Promise((next) => { setTimeout(next, 200); })]); } }, ticket, bot: botId });
+      return attempt;
+    });
+    return r.ok ? { ok: true, b, s, attempt: r.attempt, release: r.release } : { ok: false, busy: Boolean(r.busy), why: r.why };
+  }
+  const leaveSlot = (attempt, s) => { running.delete(attempt); slots.delete(attempt); s.end(); again(); };
+  async function dropSlot({ attempt, s, release }) { release(); try { await store.update((st) => { delete st.attempts[attempt]; }); } finally { leaveSlot(attempt, s); } }
+
+  // The slot alone, for what the company runs itself. fn(attempt, stopped). → { ok, attempt, value, stopped } | { ok: false, busy, why }
+  async function slot(botId, opts, fn) {
+    const o = await takeSlot(botId, opts); if (!o.ok) return o;
+    try { const value = await fn(o.attempt, () => o.s.stopped); return { ok: true, attempt: o.attempt, value, stopped: o.s.stopped }; } finally { await dropSlot(o); }
+  }
+
+  // One turn of the bot. prepare(attempt) → { ok, dir } | { ok: false, why }: the folder it works in. prompt({ attempt,
+  // messages, preamble, nickname }) → its brief. How the turn ended stays in the attempt's record as `receipt`, until the
+  // one who gave the job takes the record away together with what it changes because of it.
+  // → { ok, attempt }, as soon as it runs | { ok: false, busy, why, made? }
+  async function job(botId, { ticket = null, code = null, solve, step, prepare, prompt, session = null, onSession = () => {}, mark = null }) {
+    const o = await takeSlot(botId, { ticket, solve, mark }); if (!o.ok) return o; const { b, s, attempt, release } = o;
+    let made; try { made = await prepare(attempt); } catch (e) { made = { ok: false, why: String(e?.message ?? e) }; }
+    if (s.stopped || !made?.ok) { await dropSlot(o); return { ok: false, busy: s.stopped, why: s.stopped ? 'it was stopped' : made?.why ?? 'its folder could not be made', made }; }
+    const { dir } = made; const own = settings(store.get(), cfg, botId); const repo = ticket ? repoOf(tk(ticket)) : null; const resume = Boolean(session?.live && session.id); let ids = []; let turn;
+    try {
+      await store.update((st) => { const wait = (st.chat ?? []).filter((m) => m.to === botId && m.ticket == null && m.state === 'waiting').sort((x, y) => x.at - y.at); ids = wait.map((m) => m.id); take(st, ids, attempt, {}); if (st.attempts[attempt]) st.attempts[attempt].messages = ids; });
+      turn = runner.startTurn({
+        bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', cwd: dir, attempt, sessionId: resume ? session.id : b.engine === 'claude' ? crypto.randomUUID() : null, resume, model: own.model, effort: own.effort,
+        ctx: { worktree: dir, memoryDir: (repo && memory?.dir(repo)) ?? path.join(cfg.stateDir, 'no-memory'), skillsDir: cfg.skillsDir, repoGit: path.join(dir, '.git'), tools: cfg.tools, home: os.homedir(), engineHome: path.join(cfg.stateDir, 'codex-home') },
+        prompt: prompt({ attempt, messages: msgs().filter((m) => ids.includes(m.id)).map((m) => m.text), preamble: (repo && memory?.preamble(repo)) ?? '', nickname: nameOf(store.get(), botId) }),
+        minutes: cfg.limits.minutes, usd: cfg.limits.usd, logFile: path.join(cfg.stateDir, 'logs', code ?? 'jobs', `${attempt}.jsonl`), step, ticket,
+      });
+    } catch (e) {
+      let failed = []; await store.update((st) => { failed = unsend(st, attempt, true); }); await dropSlot(o); for (const m of failed) await chatFailed(m);
+      return { ok: false, busy: false, why: String(e?.message ?? e) };
+    }
+    wire(turn, {
+      b, attempt, step, gate: Promise.resolve(release), ticket, code, dir, project: true, askedModel: own.model ?? null, job: solve, onSession: (id) => onSession(id, attempt),
+      onEnd: async (res) => {
+        let failed = []; const cut = ['stopped', 'busy'].includes(res.error);
+        await store.update((st) => { if (res.ok) ack(st, attempt, res.unseen); else failed = unsend(st, attempt, !cut); if (st.attempts[attempt]) st.attempts[attempt].receipt = { ok: res.ok, error: res.error ?? null, spoke: Boolean(res.spoke), at: now() }; });
+        for (const m of failed) await chatFailed(m);
+        leaveSlot(attempt, s); record('job-ended', { bot: botId, ticket, solve, attempt, ok: res.ok, error: res.error ?? null, costUsd: res.costUsd ?? null });
+      },
+    });
+    record('job', { bot: botId, ticket, solve, attempt, step, resume });
+    return { ok: true, attempt };
+  }
+  // Ends all that runs for one solve. It returns when the processes are gone.
+  async function stopJob(solve) { for (const [attempt, s] of [...slots]) if (s.solve === solve) await stopOne(attempt); }
+
   // ---------- JB asks about a card ----------
 
   // He writes about a card before he decides it. A bot of its ticket answers him on the card, in a short turn of its own in
@@ -1194,7 +1256,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     await store.update((st) => {
       const a = st.attempts[cur.attempt]; const x = (st.chat ?? []).find((y) => y.id === id);
       if (!a || !x) return; // the turn has ended meanwhile: the message waits and is delivered again
-      Object.assign(x, { state: 'sent', attempt: cur.attempt, ...(cur.ticket ? { ticket: cur.ticket } : {}) });
+      Object.assign(x, { state: 'sent', attempt: cur.attempt, ...(cur.ticket && !cur.solve ? { ticket: cur.ticket } : {}) }); // a bot with a job is on no team: what is said to it stays its own
       a.messages = [...(a.messages ?? []), id];
     });
     return msgs().find((x) => x.id === id)?.state === 'sent';
@@ -1206,7 +1268,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     if (!cur) return { ok: false, why: `${botId} has no turn running` };
     await stopOne(cur.attempt);
     record('interrupt', { bot: botId, ticket: cur.ticket, attempt: cur.attempt });
-    if (cur.ticket) { await jobs.get(cur.ticket); await kick(cur.ticket); } else await seat(botId);
+    if (cur.solve) again(); else if (cur.ticket) { await jobs.get(cur.ticket); await kick(cur.ticket); } else await seat(botId); // the landing starts a job again, with JB's words in it
     return { ok: true };
   }
 
@@ -1301,6 +1363,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         if (a.receipt?.ok) ack(st, id); else unsend(st, id, false);
         const t = a.ticket ? st.tickets[a.ticket] : null;
         if (a.receipt && a.kind === 'turn' && t?.turn?.attempt === id) return; // it had ended: finalizing runs again on the first tick
+        if (a.receipt && a.kind === 'job') return; // the one who gave the job reads it, and takes it away
         delete st.attempts[id];
         if (t?.turn?.attempt === id) t.turn = null; // cut off: nothing counts, and the step runs again
       });
@@ -1358,6 +1421,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     prove: (id) => { const t = tk(id); if (!t?.worktree || t.team != null || t.turn) return null; try { return proof.keepProof(t, factsOf(t)); } catch (e) { log(e); return null; } },
     // for chat (src/chat.mjs)
     nudge, seat, inject, stopBot, bringBack, takeOver, giveBack,
+    // for the merges (src/solver.mjs)
+    job, slot, stopJob,
     working: (botId) => { const cur = turns.get(botId); return cur ? { ticket: cur.ticket, attempt: cur.attempt, step: cur.step } : null; },
     codexHome: path.join(cfg.stateDir, 'codex-home'),
     on: (fn) => { listeners.push(fn); },

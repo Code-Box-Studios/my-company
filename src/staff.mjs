@@ -5,8 +5,9 @@ export const STAFF = [
   ...[1, 2, 3].map((n) => seat(`senior-${n}`, 'senior', 'claude', n, 'Senior Software Engineer')),
   ...[1, 2, 3].map((n) => seat(`junior-${n}`, 'junior', 'claude', n, 'Junior Software Engineer')),
   ...[1, 2, 3].map((n) => seat(`taqa-${n}`, 'taqa', 'codex', n, 'TA/QA')),
-  // Reserved: on no team, never given a ticket. Each starts its work in the phase named.
-  seat('dev-branch', 'branch', 'claude', null, 'Senior Software Engineer', 2),
+  // Reserved: on no team, never given a ticket. Each starts its work in the phase named. The Development Claude solves
+  // what conflicts with development when a finished ticket is merged (src/solver.mjs).
+  seat('dev-branch', 'branch', 'claude', null, 'Senior Software Engineer'),
   seat('qa-branch', 'branch', 'claude', null, 'Senior Software Engineer', 3),
   seat('pr-checker', 'pr-checker', 'codex', null, 'PR checker', 4),
   seat('listener', 'listener', 'claude', null, 'Ticket listener', 1),
