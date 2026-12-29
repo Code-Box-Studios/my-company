@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { botScreen, typed, typingChars, wrap, typeFrom, tookWords, tokens, langOf, badgeOf } from '../office/js/bot-screen.js';
+import { botScreen, typed, typingChars, wrap, typeFrom, tookWords, tokens, langOf, badgeOf, actWords } from '../office/js/bot-screen.js';
 
 const bot = (o = {}) => ({ id: 'senior-1', title: 'Senior Software Engineer', nickname: 'JC', role: 'senior', status: 'working', step: 'plan', ...o });
 const feed = (o = {}) => ({ step: 'plan', code: 'OE-9', startedAt: 1000, say: 'I have what I need.', think: ' Checking the filters. ', thinking: true, acts: [], edits: [], ...o });
@@ -88,3 +88,14 @@ test('markdown has its headings, its list marks and its code', () => {
   assert.deepEqual(tokens('- one', 'Markdown')[0], { text: '- ', kind: 'key' }); assert.deepEqual(tokens('plain words', 'Markdown'), [{ text: 'plain words', kind: 'text' }]);
 });
 test('a changed file has the letter a list of changes gives it', () => assert.deepEqual(['added', 'deleted', 'edited', 'written', 'changed by a command'].map(badgeOf), ['A', 'D', 'M', 'M', 'M']));
+
+test('a command is written on the screen as it was run, and any other call keeps its tool and short words', () => {
+  assert.deepEqual(actWords({ tool: 'command', summary: 'ran pnpm vitest', line: 'pnpm vitest run src/a.test.ts' }), { command: true, tool: 'command', words: 'pnpm vitest run src/a.test.ts', why: '' });
+  assert.deepEqual(actWords({ tool: 'Bash', summary: 'Run the tests', line: 'npm  test' }), { command: true, tool: 'Bash', words: 'npm test', why: 'Run the tests' }); // what a Claude bot said it is for
+  assert.deepEqual(actWords({ tool: 'Bash', summary: 'ran a command', line: 'npm test' }), { command: true, tool: 'Bash', words: 'npm test', why: '' });
+  assert.deepEqual(actWords({ tool: 'Read', summary: 'a.ts' }), { command: false, tool: 'Read', words: 'a.ts', why: '' });
+  assert.deepEqual(actWords({ tool: 'command', summary: 'ran git status' }), { command: false, tool: 'command', words: 'ran git status', why: '' }); // a company that runs older code sends no line
+  assert.deepEqual(actWords(null), { command: false, tool: '', words: '', why: '' });
+  const m = botScreen({ bot: { id: 'taqa-1', status: 'working' }, feed: { acts: [{ tool: 'command', summary: 'ran npm test', line: 'npm test', at: 5 }, { tool: 'Read', summary: 'a.ts', at: 6 }] } });
+  assert.deepEqual(m.acts, [{ at: 5, tool: 'command', summary: 'ran npm test', line: 'npm test' }, { at: 6, tool: 'Read', summary: 'a.ts' }]);
+});

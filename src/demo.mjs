@@ -84,14 +84,14 @@ const EDITS = {
 const STORY = {
   plan: { think: 'What does the ticket ask for, and where does that live in the code?', acts: [['Read', 'README.md'], ['Grep', 'src'], ['Write', 'plan.md']], say: 'The plan is written: the files to touch, the order, and the checks.' },
   'revise-plan': { think: 'The TA/QA has two points. Both are fair.', acts: [['Read', 'plan-verdict.json'], ['Edit', 'plan.md']], say: 'Plan revised for both points.' },
-  'review-plan': { think: 'Does the plan cover every line of the ticket, and can each step be checked?', acts: [['command', 'cat'], ['command', 'git log']], say: 'The plan covers the ticket.' },
-  implement: { think: 'Follow the plan, one file at a time.', acts: [['Read', 'plan.md']], after: [['Bash', 'npm test']], say: 'Done as planned. The tests pass.' },
-  'review-code': { think: 'Read the diff against the plan, line by line.', acts: [['Bash', 'git diff'], ['Read', 'plan.md']], say: 'The code does what the plan says.' },
-  correct: { think: "The Senior's points, one by one.", acts: [['Read', 'review.json']], after: [['Bash', 'npm test']], say: 'Corrected.' },
-  takeover: { think: 'I take the code from here.', acts: [['Read', 'review.json']], after: [['Bash', 'npm test']], say: 'Finished it myself.' },
-  'double-check': { think: 'Run it, look at it on every size, try to break it.', acts: [['command', 'npm test'], ['command', 'npm run'], ['command', 'node']], say: 'Clean. Pictures are in the ticket folder.' },
+  'review-plan': { think: 'Does the plan cover every line of the ticket, and can each step be checked?', acts: [['command', 'ran cat', 'cat .superpowers/company/plan.md'], ['command', 'ran git log', 'git log --oneline -5']], say: 'The plan covers the ticket.' },
+  implement: { think: 'Follow the plan, one file at a time.', acts: [['Read', 'plan.md']], after: [['Bash', 'Run the tests', 'npm test']], say: 'Done as planned. The tests pass.' },
+  'review-code': { think: 'Read the diff against the plan, line by line.', acts: [['Bash', 'Read the change', 'git diff main...HEAD --stat'], ['Read', 'plan.md']], say: 'The code does what the plan says.' },
+  correct: { think: "The Senior's points, one by one.", acts: [['Read', 'review.json']], after: [['Bash', 'Run the tests', 'npm test']], say: 'Corrected.' },
+  takeover: { think: 'I take the code from here.', acts: [['Read', 'review.json']], after: [['Bash', 'Run the tests', 'npm test']], say: 'Finished it myself.' },
+  'double-check': { think: 'Run it, look at it on every size, try to break it.', acts: [['command', 'ran npm test', 'npm test'], ['command', 'ran npm run', 'npm run build'], ['command', 'ran node', 'node preview/capture.mjs --sizes 390,768,1024,1440']], say: 'Clean. Pictures are in the ticket folder.' },
   'fix-instructions': { think: 'Turn the findings into exact instructions.', acts: [['Read', 'check-verdict.json'], ['Write', 'instructions.md']], say: 'Instructions written for the Junior.' },
-  fix: { think: 'Fix exactly what the instructions say.', acts: [['Read', 'instructions.md']], after: [['Bash', 'npm test']], say: 'Fixed.' },
+  fix: { think: 'Fix exactly what the instructions say.', acts: [['Read', 'instructions.md']], after: [['Bash', 'Run the tests', 'npm test']], say: 'Fixed.' },
   'answer-junior': { think: 'The Junior is stuck on one point.', acts: [['Read', 'plan.md'], ['Write', 'answers.md']], say: 'Answered.' },
   chat: { think: 'JB wrote to me.', acts: [], say: 'I read your message. This is the demo, so I only play my part here: in the real company I would answer you from my own session and act on it.' },
 };
@@ -248,7 +248,7 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
     const edits = CODING.has(o.step) && n === 1 ? EDITS[o.ticket] ?? [] : [];
     const parts = [];
     parts.push({ kind: 'think', text: blocked ? 'The ticket leaves one thing open, and guessing it would be wrong.' : empty ? 'The settings page looks fine to me as it is.' : story.think });
-    for (const [tool, summary] of story.acts) parts.push({ kind: 'act', tool, summary, id: `a${parts.length}` });
+    for (const [tool, summary, line] of story.acts) parts.push({ kind: 'act', tool, summary, ...(line ? { line } : {}), id: `a${parts.length}` });
     edits.forEach((e, i) => {
       parts.push(() => { write(o, e); return { kind: 'act', tool: e.change === 'write' ? 'Write' : 'Edit', summary: path.basename(e.file), id: `e${i}` }; });
       parts.push({ kind: 'code', id: `e${i}`, file: path.join(o.cwd, e.file), change: e.change, ...(e.removed ? { removed: e.removed } : {}), added: e.added });
@@ -256,7 +256,7 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
       // An edit that did not go through: asked for, refused by the tool, and so never shown.
       if (e.failed) { parts.push({ kind: 'code', id: `f${i}`, file: path.join(o.cwd, e.failed.file), change: e.failed.change, removed: e.failed.removed, added: e.failed.added }); parts.push({ kind: 'result', id: `f${i}`, ok: false }); }
     });
-    for (const [tool, summary] of story.after ?? []) { parts.push({ kind: 'act', tool, summary, id: `b${parts.length}` }); parts.push({ kind: 'result', id: `b${parts.length - 1}`, ok: true }); }
+    for (const [tool, summary, line] of story.after ?? []) { parts.push({ kind: 'act', tool, summary, ...(line ? { line } : {}), id: `b${parts.length}` }); parts.push({ kind: 'result', id: `b${parts.length - 1}`, ok: true }); }
     parts.push({ kind: 'say', text: blocked ? `I have a question for JB before I plan: ${blocked}` : empty ? 'I looked at the settings page. I think it is fine as it is.' : verdict === 'CHANGES' ? 'Two points before this plan can be built.' : story.say });
     const shownParts = parts.filter((p) => typeof p === 'function' || !['code', 'result'].includes(p.kind)).length;
     const gap = turnMs / (shownParts + 1);

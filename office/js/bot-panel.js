@@ -1,6 +1,7 @@
 // One bot, seen from beside it. The head says who it is and what it is doing right now; under it three tabs:
 // Live (what it thinks, does and codes), Chat (the conversation with JB) and Settings.
 // A bot's own words and a file's text reach the page only through textContent, esc() or codeHtml().
+import { actWords } from './bot-screen.js';
 import { get, post, q } from './api.js';
 import { esc } from './md.js';
 import { roleBadge } from './badge.js';
@@ -93,7 +94,7 @@ export function createBotPanel({ el, app }) {
       if (!think.childElementCount) p('The turn has started. No word yet.', 'old');
       if (live && f.thinking) { const c = document.createElement('span'); c.className = 'caret'; think.lastElementChild.append(c); }
 
-      const rows = [...(f.acts ?? [])].reverse().slice(0, 12).map((a) => `<div><time>${clock(a.at)}</time><em>${esc(a.tool)}</em><span>${esc(a.summary)}</span></div>`);
+      const rows = [...(f.acts ?? [])].reverse().slice(0, 12).map((a) => { const w = actWords(a); return `<div><time>${clock(a.at)}</time><em>${esc(a.tool)}</em><span>${w.command ? `${w.why ? `${esc(w.why)} ` : ''}<code class="cmd">${esc(w.words)}</code>` : esc(w.words)}</span></div>`; });
       const refused = (f.refused ?? []).slice(-3).reverse().map((r) => `<div><time></time><em class="no">stopped</em><span class="no">${esc(r)}</span></div>`);
       const notes = (f.notes ?? []).slice(-2).reverse().map((n) => `<div><time></time><em>note</em><span>${esc(n)}</span></div>`);
       $('[data-acts]').innerHTML = [...refused, ...rows, ...notes].join('') || '<p class="none">Nothing done in this turn yet.</p>';

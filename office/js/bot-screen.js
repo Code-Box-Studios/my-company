@@ -28,7 +28,7 @@ export function botScreen(data) {
     step: String((working ? b.step : null) ?? f?.step ?? ''), ticket: String(t?.code ?? f?.code ?? ''),
     state: live ? 'working' : working ? 'starting' : f ? 'ended' : 'idle', startedAt: live ? f.startedAt ?? null : null,
     think: f ? String(f.think ?? '').trim() : '', thinking: Boolean(live && f.thinking), say: f ? one(f.say) : '',
-    acts: acts.slice(-9).map((a) => ({ at: Number(a?.at) || 0, tool: String(a?.tool ?? ''), summary: one(a?.summary), ...(a?.took != null ? { took: Number(a.took) || 0, ok: a.ok !== false } : {}) })), done: acts.length,
+    acts: acts.slice(-9).map((a) => ({ at: Number(a?.at) || 0, tool: String(a?.tool ?? ''), summary: one(a?.summary), ...(a?.line ? { line: one(a.line) } : {}), ...(a?.took != null ? { took: Number(a.took) || 0, ok: a.ok !== false } : {}) })), done: acts.length,
     hands, running,
     code: last ? { key: `${last.file ?? ''}\n${last.at ?? ''}\n${edits.length}`, file: String(last.file ?? ''), lang: langOf(last.file), change: CHANGE[last.change] ?? String(last.change ?? ''), hidden: Boolean(last.hidden), cut: Boolean(last.cut), lines: [...rows(last.removed, '-'), ...rows(last.added, '+')] } : null,
     files: edits.slice(-6).reverse().map((e) => ({ file: String(e?.file ?? ''), change: CHANGE[e?.change] ?? String(e?.change ?? '') })), changed: edits.length,
@@ -78,6 +78,14 @@ export function typeFrom(was, shown, text) {
   const a = String(was ?? ''); const b = String(text ?? ''); let n = 0; const max = Math.min(a.length, b.length, Math.max(0, Math.floor(shown) || 0));
   while (n < max && a.charCodeAt(n) === b.charCodeAt(n)) n += 1;
   return n;
+}
+// What a line of the terminal and of the Live tab says for one call. A command is written as it was run (`line`,
+// which the company has masked); `why` is what a Claude bot said the command is for. Any other call keeps its tool
+// and its short words.
+export function actWords(act) {
+  const line = one(act?.line); const summary = one(act?.summary); const tool = String(act?.tool ?? '');
+  if (!line) return { command: false, tool, words: summary, why: '' };
+  return { command: true, tool, words: line, why: summary && !/^ran /.test(summary) ? summary : '' };
 }
 // How long a call took, in a few letters: "8 s", "2 min 05 s".
 export const tookWords = (ms) => { const s = Math.max(0, Math.round((Number(ms) || 0) / 1000)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`; };

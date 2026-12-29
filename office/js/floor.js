@@ -8,7 +8,7 @@ import { campus, standOf, CEO } from './campus.js';
 import { lookOf } from './looks.js';
 import { povPose } from './pov.js';
 import { shortName, dutyOf, roleOf, saysRole } from './ceo-screen.js';
-import { typed, typingChars, wrap, typeFrom, tookWords, tokens, langOf, badgeOf } from './bot-screen.js';
+import { typed, typingChars, wrap, typeFrom, tookWords, tokens, langOf, badgeOf, actWords } from './bot-screen.js';
 import { Batch, floorTextures, canvasTexture, screenTexture, palette, clockHours, lights, desk, chair, stool, plant, shelf, sofa, poolTable, arcade, arcadeGlow, coffee, highTable, counter, lampPost, floorLamp, tree, whiteboardFrame, wall, hoopCourt, pickleCourt, bench, fountain, flowerBed, yogaMat, canteenTable, servery, vending, snackKiosk, parasolTable } from './dressing.js';
 import { makeFigure, figureMaterial, poseFigure } from './bodies.js';
 import { breakPlan } from './breaks.js';
@@ -313,8 +313,8 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
     const text = model.think;
     if (first || !thought) thought = { text, from: 0, t0: t, cps: Math.max(90, text.length / 1.6), done: !text };
     else if (thought.text !== text) { const from = typeFrom(thought.text, thought.done ? thought.text.length : thought.from + ((t - thought.t0) / 1000) * thought.cps, text); thought = { text, from, t0: t, cps: Math.max(90, (text.length - from) / 2.2), done: from >= text.length }; }
-    const act = model.acts.at(-1) ?? null; const lk = act ? `${act.at}\n${act.summary}` : null;
-    if (lk == null) line = null; else if (first || line?.key !== lk) line = { key: lk, t0: t, len: act.summary.length, done: !act.summary };
+    const act = model.acts.at(-1) ?? null; const shown = act ? actWords(act).words : ''; const lk = act ? `${act.at}\n${shown}` : null;
+    if (lk == null) line = null; else if (first || line?.key !== lk) line = { key: lk, t0: t, len: shown.length, done: !shown };
     botView = { id, model }; botBoard.key = null;
   }
   const MONO = 'ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace'; const SANS = 'system-ui, sans-serif';
@@ -455,11 +455,12 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
       inside(EX, PY + 38, PW, PH - 38, () => {
         if (!acts.length && !prompt) put(live ? 'Nothing run in this turn yet.' : 'Nothing was run in that turn.', EX + 20, y + 18, VS.dim);
         acts.forEach((act, i) => {
-          const newest = i === acts.length - 1; const run = newest && m.running; let words = act.summary; let caret = false;
+          const newest = i === acts.length - 1; const run = newest && m.running; const said = actWords(act); let words = said.words; let caret = false;
           if (newest && line && !line.done && !still) { const n = Math.floor(((now - line.t0) / 1000) * Math.max(60, line.len / 1.2)); if (n >= line.len) line.done = true; else { words = words.slice(0, n); caret = true; } } else if (newest && line) line.done = true;
           const ended = act.took != null ? `${act.ok ? 'done' : 'failed'}${act.took >= 950 ? ` in ${tookWords(act.took)}` : ''}` : run ? tookWords(Date.now() - act.at) : ''; g.font = `400 18px ${MONO}`; const ew = ended ? measure(ended) + 30 : 14;
-          let x = EX + 20; put(hhmm(act.at), x, y + 18, VS.faint); x += 6 * cw; put('$', x, y + 18, '#89d185'); x += 2 * cw; put(act.tool, x, y + 18, '#4fc1ff'); x += (act.tool.length + 1) * cw;
+          let x = EX + 20; put(hhmm(act.at), x, y + 18, VS.faint); x += 6 * cw; put('$', x, y + 18, '#89d185'); x += 2 * cw; if (!said.command) { put(act.tool, x, y + 18, '#4fc1ff'); x += (act.tool.length + 1) * cw; } // a command is written as it was run
           const room = Math.max(4, Math.floor((EX + PW - ew - x) / cw)); const cut = words.length > room ? `${words.slice(0, room - 1)}…` : words; put(cut, x, y + 18, newest ? '#ffffff' : '#c5c5c5');
+          const left = room - cut.length - 2; if (said.why && !caret && left >= 12) { const why = `# ${said.why}`; put(why.length > left ? `${why.slice(0, left - 1)}…` : why, x + (cut.length + 2) * cw, y + 18, VS.faint); } // what the command is for, when there is room
           if (newest && (caret || (run && blink))) { g.fillStyle = '#cccccc'; g.fillRect(x + cut.length * cw + 3, y + 2, cw, 20); }
           if (ended) { g.textAlign = 'right'; put(ended, EX + PW - 18, y + 18, act.took != null ? (act.ok ? '#89d185' : '#f48771') : '#e2b93d'); g.textAlign = 'left'; }
           y += LH;

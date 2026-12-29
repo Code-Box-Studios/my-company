@@ -2,7 +2,8 @@
 //   { kind: 'session', sessionId, model?, sandbox? }   the conversation this turn belongs to
 //   { kind: 'say', text }                              the bot's own words
 //   { kind: 'think', text }                            its thinking ('' when the CLI keeps the words to itself)
-//   { kind: 'act', tool, summary, id? }                something it does
+//   { kind: 'act', tool, summary, line?, id? }         something it does. `line` is the command it runs, with
+//                                                      what looks like a secret masked
 //   { kind: 'refused', tool, summary, id? }            something its limits stopped
 //   { kind: 'code', id, file, change, added?, removed?, cut?, hidden?, applied? }
 //                                                      an edit the bot asked for. It has happened only when `applied`
@@ -18,19 +19,65 @@ const WORD = /^[A-Za-z][A-Za-z0-9._-]{0,24}$/;
 const SUB = /^[a-z][a-z-]{1,20}$/;
 const WITH_SUBCOMMAND = new Set(['git', 'gh', 'npm', 'pnpm', 'yarn', 'npx', 'node', 'docker', 'make']);
 
-// The program a command starts, and for a few well-known programs its subcommand. Never more: a command line can
-// hold a token, a header or a password, and what a bot does is shown on a page and kept in a log.
+// A command as the bot wrote it, without the shell that both CLIs wrap around it.
+function unwrap(command) {
+  const c = String(command ?? '').trim();
+  const m = /^(?:\S*\/)?(?:ba|z|da)?sh\s+-[a-z]*c\s+([\s\S]+)$/.exec(c);
+  if (!m) return c;
+  const inner = m[1].trim(); const q = inner[0];
+  return (q === '"' || q === "'") && inner.length > 1 && inner.at(-1) === q ? inner.slice(1, -1).trim() : inner;
+}
+
+// The program a command starts, and for a few well-known programs its subcommand: the short words for a command.
+// Variables set in front of the program are not the program.
 export function programOf(command) {
-  let c = String(command ?? '').trim();
-  const wrapped = /^(?:\/usr\/bin\/|\/bin\/)?(?:ba|z|da)?sh\s+-l?c\s+(['"])([\s\S]*)\1$/.exec(c);
-  if (wrapped) c = wrapped[2].trim();
-  const [first, second] = c.split(/\s+/);
+  const words = unwrap(command).split(/\s+/);
+  while (words.length > 1 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
+  const [first, second] = words;
   const name = base(first);
   if (!WORD.test(name)) return '';
   return WITH_SUBCOMMAND.has(name) && SUB.test(second ?? '') ? `${name} ${second}` : name;
 }
 
-// Plain words for what a tool call does. Never the raw command.
+// A command line can hold a token, a header or a password, and what a bot does is shown on a page. What looks like
+// one is masked before the line leaves the runner. The rules mask too much sooner than too little:
+//   the password of a URL; what follows Bearer, Basic or Token; a private key; a JWT; the token shapes of GitHub,
+//   GitLab, Slack, AWS, Google, ClickUp and the model providers; the value of anything whose name says token,
+//   secret, password, key, auth, credential, cookie or signature (name=value, "name: value", --name value);
+//   the password of `-u name:password`; and any run of 32 or more letters and digits. Of a commit id the first
+//   seven letters stay.
+const MASK = '***';
+const NAME = '[A-Za-z0-9_.-]*(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|apikey|access[_-]?key|private[_-]?key|auth|credential|cookie|signature)[A-Za-z0-9_.-]*';
+const SHAPES = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?/g,
+  /\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{16,}|pk_[A-Za-z0-9_]{16,}|xox[abeprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,})/g,
+];
+export function redact(text) {
+  let s = String(text ?? '');
+  s = s.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@:'"]*:[^\s/@'"]*@/gi, `$1${MASK}@`);
+  s = s.replace(/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{6,}/g, `$1 ${MASK}`);
+  for (const shape of SHAPES) s = s.replace(shape, MASK);
+  s = s.replace(new RegExp(`(${NAME}=)("[^"]*"|'[^']*'|[^\\s"'&;|)]+)`, 'gi'), `$1${MASK}`);
+  s = s.replace(new RegExp(`(["']?${NAME}["']?\\s*:\\s+)("[^"]*"|'[^']*'|[^"'\\n,}]+)`, 'gi'), `$1${MASK}`);
+  s = s.replace(new RegExp(`(--?${NAME}\\s+)("[^"]*"|'[^']*'|[^\\s-]\\S*)`, 'gi'), `$1${MASK}`);
+  s = s.replace(/(\s(?:-u|--user)\s+["']?[^\s:'"]+:)[^\s'"]+/g, `$1${MASK}`);
+  return s.replace(/\b(?=[A-Za-z0-9+=]*[0-9])(?=[A-Za-z0-9+=]*[A-Za-z])[A-Za-z0-9+=]{32,}/g, (run) => (/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(run) ? `${run.slice(0, 7)}…` : MASK));
+}
+
+// The command a bot runs, for the office to show: its first line, masked, and not longer than a screen can use.
+// What a command writes into a file (a here-document) is not part of the line.
+export const COMMAND_MAX = 400;
+export function commandLine(command, max = COMMAND_MAX) {
+  const lines = unwrap(command).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return '';
+  const first = redact(lines[0]).replace(/\s+/g, ' ').trim(); const more = lines.length - 1;
+  return `${first.length > max ? `${first.slice(0, max - 1)}…` : first}${more ? ` … (+${more} ${more === 1 ? 'line' : 'lines'})` : ''}`;
+}
+// → { line } for a call that runs a command, {} for any other call.
+export const lineOf = (tool, input) => { if (tool !== 'Bash' && tool !== 'command') return {}; const line = commandLine(input?.command); return line ? { line } : {}; };
+
+// Plain words for what a tool call does. Never the raw command: that is `line`.
 export function summarize(tool, input = {}) {
   const i = input ?? {};
   if (tool === 'Bash') return clip(i.description, 80) || 'ran a command';

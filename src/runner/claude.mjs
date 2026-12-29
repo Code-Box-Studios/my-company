@@ -1,7 +1,7 @@
 // The Claude Code CLI as a bot: the arguments of a turn, the line that carries a message in, and the reading of
 // its stream. Field names are those of the recorded runs in test/fixtures (proofs P1 and P4).
 import { profile } from './profiles.mjs';
-import { summarize, programOf, text, json, codeOf } from './events.mjs';
+import { summarize, programOf, lineOf, text, json, codeOf } from './events.mjs';
 
 // opts = { kind, ctx, sessionId?, resume?, model?, effort?, usd? }. The prompt is not an argument: it goes in on
 // stdin as claudeInput(prompt). Several profile options take a list, and a prompt after one would join the list.
@@ -42,7 +42,7 @@ export function claudeParse(line) {
       if (c.type === 'text' && c.text) out.push({ kind: 'say', text: text(c.text) });
       else if (c.type === 'thinking') out.push({ kind: 'think', text: text(c.thinking) });
       else if (c.type === 'tool_use') {
-        out.push({ kind: 'act', tool: c.name, summary: summarize(c.name, c.input), id: c.id });
+        out.push({ kind: 'act', tool: c.name, summary: summarize(c.name, c.input), ...lineOf(c.name, c.input), id: c.id });
         const code = codeOf(c.name, c.input, c.id); if (code) out.push(code); // asked for: its result says whether it happened
       }
     }

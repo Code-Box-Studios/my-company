@@ -475,7 +475,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       }
       else if (e.kind === 'say') { feed.say = e.text; feed.thinking = false; feed.spoke = true; feed.events += 1; }
       else if (e.kind === 'think') { feed.thinking = true; if (e.text) feed.think = e.text; feed.spoke = true; feed.events += 1; }
-      else if (e.kind === 'act') { const act = { tool: e.tool, summary: e.summary, at: now() }; if (e.id != null) acting.set(e.id, act); feed.acts = [...feed.acts.slice(-19), act]; feed.thinking = false; feed.spoke = true; feed.events += 1; }
+      else if (e.kind === 'act') { const act = { tool: e.tool, summary: e.summary, ...(e.line ? { line: e.line } : {}), at: now() }; if (e.id != null) acting.set(e.id, act); feed.acts = [...feed.acts.slice(-19), act]; feed.thinking = false; feed.spoke = true; feed.events += 1; }
       else if (e.kind === 'refused') feed.refused = [...feed.refused.slice(-9), `${e.tool}: ${e.summary}`];
       else if (e.kind === 'note') { feed.notes = [...feed.notes.slice(-4), e.text]; if (e.model) feed.model = e.model; }
       emit({ type: 'turn', bot: b.id, ticket, attempt, event: e });

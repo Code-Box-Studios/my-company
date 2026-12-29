@@ -2,7 +2,7 @@
 // of Codex's own event schema (codex-rs/exec/src/exec_events.rs and the TypeScript SDK's items.ts): thread.started,
 // turn.completed, turn.failed, item.started, item.completed, error.
 import { profile } from './profiles.mjs';
-import { summarize, text, json } from './events.mjs';
+import { summarize, lineOf, text, json } from './events.mjs';
 
 // opts = { kind, ctx, sessionId?, resume?, model?, effort? }. The prompt is not an argument: the last argument is
 // "-", and the prompt goes in on stdin, which is then closed. A brief can be longer than one argument may be, and
@@ -19,7 +19,7 @@ function item(it, done) {
   if (!it || typeof it !== 'object') return [];
   if (it.type === 'command_execution') {
     // Shown when it starts, so the office says what the bot is doing now. A command Codex declined is a refusal.
-    if (!done) return [{ kind: 'act', tool: 'command', summary: summarize('command', it), id: it.id }];
+    if (!done) return [{ kind: 'act', tool: 'command', summary: summarize('command', it), ...lineOf('command', it), id: it.id }];
     const ended = { kind: 'result', id: it.id, ok: it.status === 'completed' && it.exit_code === 0 };
     return it.status === 'declined' ? [{ kind: 'refused', tool: 'command', summary: summarize('command', it), id: it.id }, ended] : [ended];
   }

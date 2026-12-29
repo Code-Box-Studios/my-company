@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { summarize, programOf, codeOf } from '../src/runner/events.mjs';
+import { summarize, programOf, codeOf, redact, commandLine, lineOf, COMMAND_MAX } from '../src/runner/events.mjs';
 import { claudeArgs, claudeParse, claudeInput } from '../src/runner/claude.mjs';
 import { codexArgs, codexParse } from '../src/runner/codex.mjs';
 
@@ -41,7 +41,8 @@ test('a Codex turn in the documented event schema gives a session, thought, acts
   assert.deepEqual(ev.map((e) => e.kind), ['session', 'think', 'act', 'result', 'act', 'refused', 'result', 'act', 'code', 'note', 'say', 'end']); assert.equal(ev[0].sessionId, '0199a213-81c0-7800-8aa1-bbab2a035a53');
   assert.deepEqual([ev[2].tool, ev[2].summary], ['command', 'ran git status']); assert.equal(ev[5].summary, 'ran curl'); assert.deepEqual([ev[7].tool, ev[7].summary], ['edit', 'review.json']);
   assert.deepEqual([ev[3].ok, ev[3].id === ev[2].id, ev[6].ok], [true, true, false]); assert.deepEqual(ev[8], { kind: 'code', id: ev[7].id, file: '/w/.superpowers/company/OE-1/review.json', change: 'add', applied: true });
-  assert.ok(!JSON.stringify(ev).includes('Authorization')); assert.deepEqual(ev.at(-1), { kind: 'end', ok: true, costUsd: null, error: null });
+  assert.equal(ev[4].line, 'curl -H "Authorization: ***" https://scratch.invalid'); assert.ok(!JSON.stringify(ev.filter((e) => e.kind === 'act' || e.kind === 'refused')).includes('made-up')); // the command shows, the header's value does not
+  assert.equal(ev[2].line, 'git status --short'); assert.equal('line' in ev[5], false); assert.deepEqual(ev.at(-1), { kind: 'end', ok: true, costUsd: null, error: null });
 });
 test('a Codex turn that failed ends not ok, and an error alone is not the end', () => {
   assert.deepEqual(codexParse('{"type":"turn.failed","error":{"message":"usage limit"}}'), [{ kind: 'end', ok: false, costUsd: null, error: 'usage limit' }]);
@@ -71,7 +72,7 @@ test('a summary is the model\'s own short description, a file name, or the progr
   assert.equal(summarize('edit', { changes: ['a', 'b', 'c', 'd', 'e'].map((n) => ({ path: `/w/${n}.ts` })) }), 'a.ts, b.ts, c.ts and 2 more');
 });
 test('the program of a command is its first word, with a subcommand only for a few known programs', () => {
-  assert.equal(programOf('git push origin HEAD'), 'git push'); assert.equal(programOf("/bin/bash -lc 'npm test -- --watch'"), 'npm test'); assert.equal(programOf('echo hunter2'), 'echo'); assert.equal(programOf('TOKEN=abc curl x'), '');
+  assert.equal(programOf('git push origin HEAD'), 'git push'); assert.equal(programOf("/bin/bash -lc 'npm test -- --watch'"), 'npm test'); assert.equal(programOf('echo hunter2'), 'echo'); assert.equal(programOf('TOKEN=abc curl x'), 'curl'); // the variable in front is passed over, and its value is never part of the words
   assert.equal(programOf('git Secret123'), 'git'); assert.equal(programOf('/usr/bin/curl -H "Authorization: x"'), 'curl'); assert.equal(programOf(''), ''); assert.equal(programOf(undefined), ''); assert.equal(programOf('cat /home/x/.ssh/id_rsa'), 'cat');
 });
 
@@ -102,4 +103,41 @@ test('a Codex command says whether it ended well', () => {
   const done = (o) => codexParse(JSON.stringify({ type: 'item.completed', item: { id: 'c1', type: 'command_execution', command: 'npm test', ...o } })); const result = (o) => done(o).find((e) => e.kind === 'result');
   assert.deepEqual(result({ status: 'completed', exit_code: 0 }), { kind: 'result', id: 'c1', ok: true }); assert.equal(result({ status: 'failed', exit_code: 1 }).ok, false); assert.equal(result({ status: 'completed', exit_code: 2 }).ok, false);
   assert.deepEqual(done({ status: 'declined' }).map((e) => [e.kind, e.ok ?? null]), [['refused', null], ['result', false]]);
+});
+
+test('a command is shown as it was run, without the shell around it, and only its first line', () => {
+  assert.equal(commandLine("/usr/bin/zsh -lc 'TMPDIR=/tmp/qa-x1 pnpm vitest run src/invite.test.tsx'"), 'TMPDIR=/tmp/qa-x1 pnpm vitest run src/invite.test.tsx');
+  assert.equal(commandLine('bash -c "npm test -- --watch"'), 'npm test -- --watch'); assert.equal(commandLine('zsh -lc pwd'), 'pwd'); assert.equal(commandLine('  ls   -la  '), 'ls -la');
+  assert.equal(commandLine('cat > .env <<EOF\nAPI_KEY=abc\nOTHER=1\nEOF'), 'cat > .env <<EOF … (+3 lines)'); // what a command writes into a file is not shown
+  assert.equal(commandLine('echo a\necho b'), 'echo a … (+1 line)');
+  assert.equal(commandLine(''), ''); assert.equal(commandLine(undefined), ''); assert.equal(commandLine('\n \n'), '');
+  const long = commandLine(`grep ${'word '.repeat(200)}`); assert.equal(long.length, COMMAND_MAX); assert.ok(long.endsWith('…'));
+  assert.equal(programOf("/usr/bin/zsh -lc 'TMPDIR=/tmp/qa-x1 pnpm vitest run'"), 'pnpm vitest'); assert.equal(programOf('A=1 B=2 git status'), 'git status'); assert.equal(programOf('TOKEN=hunter2'), ''); // a variable is not the program
+});
+
+test('what looks like a secret in a command is masked', () => {
+  const hidden = (command, ...secrets) => { const line = commandLine(command); for (const s of secrets) assert.ok(!line.includes(s), `${s} shows in: ${line}`); return line; };
+  assert.equal(hidden('curl -H "Authorization: Bearer abcdef123456" https://api.example.com/x?api_key=ZZZ9&page=2', 'abcdef123456', 'ZZZ9'), 'curl -H "Authorization: ***" https://api.example.com/x?api_key=***&page=2');
+  assert.equal(hidden('git clone https://jess:hunter2@github.com/acme/app.git', 'hunter2', 'jess'), 'git clone https://***@github.com/acme/app.git');
+  assert.equal(hidden('GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwx1234 gh pr list', 'ghp_'), 'GITHUB_TOKEN=*** gh pr list');
+  assert.equal(hidden('mysql --password hunter2 -u root db', 'hunter2'), 'mysql --password *** -u root db'); assert.equal(hidden('tool --api-key=k123 run', 'k123'), 'tool --api-key=*** run');
+  assert.equal(hidden('curl -u admin:hunter2 http://localhost:3000/health', 'hunter2'), 'curl -u admin:*** http://localhost:3000/health');
+  assert.equal(hidden('curl -H "Cookie: sid=abc; theme=dark" -H "X-Api-Key: k123" localhost:8080', 'sid=abc', 'theme', 'k123'), 'curl -H "Cookie: ***" -H "X-Api-Key: ***" localhost:8080');
+  assert.equal(hidden('export AWS_SECRET_ACCESS_KEY="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" && aws s3 ls', 'wJalr', 'EXAMPLEKEY'), 'export AWS_SECRET_ACCESS_KEY=*** && aws s3 ls');
+  hidden('echo dGhpcyBpcyBhIHNlY3JldCB2YWx1ZSBvZiBzb21lIGxlbmd0aDEy | base64 -d', 'dGhpcyBpcy'); hidden('use ghp_abcdefghijklmnopqrstuvwx1234 here', 'ghp_abcdefghijkl'); hidden('x sk-abcdefghijklmnop1234 y', 'sk-abcdefghij'); hidden('x pk_12345678_ABCDEFGHIJKLMNOP y', 'pk_1234'); hidden('x xoxb-1234567890-abcdefghij y', 'xoxb-1234');
+  hidden('curl -H "X: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc_def-ghi"', 'eyJhbGci', 'eyJzdWIi'); hidden('echo "-----BEGIN OPENSSH PRIVATE KEY----- b3BlbnNzaC1rZXk= -----END OPENSSH PRIVATE KEY-----" > k', 'b3Blbn');
+  hidden(`node -e "fetch(u, { headers: { password: 'x1y2' } })"`, 'x1y2');
+  assert.equal(redact('git show 5ad99152d53903b6e8488ec87f1aa17a354ee635 --stat'), 'git show 5ad9915… --stat'); // of a commit id the start stays
+  // what is not a secret stays readable
+  for (const plain of ['pnpm vitest run src/features/booking/invite.test.tsx', 'python .superpowers/company/BR-345/preview/capture.py --out preview/out/contact', 'cd /home/x/worktrees/BR-345-booking-invite-box-cut-off-and-video-call-end && pnpm tsc -b', 'git log --oneline -5', 'rg -n "useBooking" src --glob "*.tsx"', 'kill 4f1c2a9e-1b2c-4d3e-8f90-123456789abc']) assert.equal(commandLine(plain), plain);
+});
+
+test('a call that runs a command carries its line, and no other call does', () => {
+  assert.deepEqual(lineOf('Bash', { command: 'ls -la' }), { line: 'ls -la' }); assert.deepEqual(lineOf('command', { command: "/bin/bash -lc 'git status'" }), { line: 'git status' });
+  assert.deepEqual(lineOf('Read', { command: 'x', file_path: '/a' }), {}); assert.deepEqual(lineOf('Bash', {}), {}); assert.deepEqual(lineOf('command', null), {});
+  const [act] = claudeParse(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'TOKEN=hunter2 npm test', description: 'Run the tests' } }] } }));
+  assert.deepEqual(act, { kind: 'act', tool: 'Bash', summary: 'Run the tests', line: 'TOKEN=*** npm test', id: 't1' });
+  const [read] = claudeParse(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't2', name: 'Read', input: { file_path: '/w/a.ts' } }] } })); assert.equal('line' in read, false);
+  const [ran] = codexParse(JSON.stringify({ type: 'item.started', item: { id: 'c1', type: 'command_execution', command: "/usr/bin/zsh -lc 'pnpm tsc -b'", status: 'in_progress' } }));
+  assert.deepEqual(ran, { kind: 'act', tool: 'command', summary: 'ran pnpm tsc', line: 'pnpm tsc -b', id: 'c1' });
 });
