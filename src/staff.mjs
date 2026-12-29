@@ -30,6 +30,8 @@ export function freeTeam(state) {
 // it, and JB knows whose it is. A team has one ticket: while it keeps one it takes no other, also when that one is
 // finished and only waits for JB. So a ticket that keeps a team takes that team and no other, and a ticket that keeps
 // none takes a free team, the one that worked on it last when that is free (`lastTeam`), or waits for one.
+// Two tickets can keep one team only from before this rule. Each of them may still come back to it, one at a time: if one
+// that waits for JB stopped the other, neither could ever be finished by the bots that know it.
 // → { team } | { team: null, why }
 export function teamFor(state, ticket) {
   const all = Object.values(state.tickets ?? {}).filter((t) => t && t !== ticket && t.id !== ticket.id);

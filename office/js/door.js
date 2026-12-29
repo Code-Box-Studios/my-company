@@ -4,7 +4,7 @@
 // that folds: one is open at a time, or none, with the ways to answer first and below them what it is about, in parts
 // that fold too: the files, the papers the bots left, and what they last said. What JB folds stays folded.
 import { get, post } from './api.js';
-import { kindOf, titleOf, nameWithRole, displayName, answerWays, lastSaid, sidesOf } from './ceo-screen.js';
+import { kindOf, titleOf, nameWithRole, displayName, answerWays as waysOf, talkOf, lastSaid, sidesOf } from './ceo-screen.js';
 import { roleBadge } from './badge.js';
 import { drafts } from './drafts.js';
 import { md } from './md.js';
@@ -17,6 +17,7 @@ const ago = (ms) => { const m = Math.floor((Date.now() - ms) / 60000); return !(
 const CALM = 700; // ms in which the item that opened by itself takes no press: it was meant for the one before
 
 export function createDoor({ el, app }) {
+  const asks = () => Boolean(app.state?.features?.includes('ask-card')); const answerWays = (d) => waysOf(d, { asks: asks() });
   const made = new Map(); // id → { node, sig }
   const info = new Map(); // id → { state, papers, sides, err, sig }
   // What JB folded is kept in his browser: the whole panel, the card that is open, the parts of a card.
@@ -37,7 +38,7 @@ export function createDoor({ el, app }) {
   function drawRow(m, d, kind) {
     const t = d.ticket ? app.state.tickets?.[d.ticket] : null; const [code, two, mark, chip] = m.row.children; const [name, sub] = two.children; const on = d.id === cur;
     const need = d.ask?.need || d.question; const title = t?.title || need; put(code, t?.code ?? ''); code.hidden = !t?.code; put(name, title); put(sub, need); sub.hidden = on || title === need; if (m.row.title !== title) m.row.title = title;
-    const begun = !on && Boolean(m.node.querySelector('textarea')?.value.trim()); mark.hidden = !begun; put(mark, begun ? 'your draft' : '');
+    const begun = !on && [...m.node.querySelectorAll('textarea')].some((x) => x.value.trim()); const told = !on && (d.talk ?? []).at(-1)?.from !== 'JB' && (d.talk ?? []).length > 0; mark.hidden = !begun && !told; put(mark, begun ? 'your draft' : told ? 'answered you' : '');
     const cls = `kind ${kind}`; if (chip.className !== cls) chip.className = cls; put(chip, d.after?.text ? 'Asks again' : answerWays(d).word ?? KIND[kind]);
     if (m.row.getAttribute('aria-expanded') !== String(on)) m.row.setAttribute('aria-expanded', String(on)); m.wrap.classList.toggle('on', on);
   }
@@ -74,24 +75,45 @@ export function createDoor({ el, app }) {
     }
     if (ways.help) { const help = document.createElement('div'); help.className = 'help'; help.textContent = ways.help; node.append(help); }
     if (ways.box) {
-      const label = document.createElement('label'); label.className = 'sr'; label.htmlFor = `door-${d.id}`; label.textContent = 'Your answer';
+      const label = document.createElement('label'); label.className = 'sr'; label.htmlFor = `door-${d.id}`; label.textContent = ways.ask && !ways.ask.own && !ways.ask.second ? 'Your question or note' : 'Your answer';
       const box = document.createElement('textarea'); box.id = `door-${d.id}`; box.maxLength = 4000; box.enterKeyHint = 'send'; box.placeholder = ways.box.placeholder;
       const wrap = document.createElement('div'); wrap.className = 'reply'; wrap.append(label, box);
-      const taker = ways.options?.find((o) => o.words); const at = node.querySelector('.opt[data-words]'); if (at) at.after(wrap); else node.append(wrap); // under the way it belongs to
+      const taker = ways.options?.find((o) => o.words); if (ways.ask && !ways.ask.own) node.append(talkBox()); const at = node.querySelector('.opt[data-words]'); if (at) at.after(wrap); else node.append(wrap); // under the way it belongs to
       if (taker) {
         wrap.hidden = true; const send = document.createElement('button'); send.type = 'button'; send.className = 'pri'; send.textContent = taker.label; Object.assign(send.dataset, { choice: taker.choice, withText: '1', words: '1' });
         const no = document.createElement('button'); no.type = 'button'; no.textContent = 'Cancel'; no.dataset.unsay = '1'; const pair = document.createElement('div'); pair.className = 'btns'; pair.append(send, no); wrap.append(pair);
       }
     }
-    const btns = document.createElement('div'); btns.className = 'btns';
+    const btns = document.createElement('div'); btns.className = 'btns'; const send = (words, cls, title) => { const b = document.createElement('button'); b.type = 'button'; b.className = cls; b.textContent = words; b.dataset.ask = '1'; b.title = title; return b; };
+    if (ways.ask && !ways.ask.own && !ways.ask.second) btns.append(send('Send', 'pri', 'A bot of this ticket answers you here. Nothing is decided by it.'));
     for (const w of ways.buttons) {
       const b = document.createElement('button'); b.type = 'button'; b.textContent = w.label; if (w.pri) b.className = 'pri'; if (w.title) b.title = w.title;
       if (w.choice != null) b.dataset.choice = w.choice; if (w.send) b.dataset.send = '1'; if (w.seen) b.dataset.seen = '1'; if (w.withText) b.dataset.withText = '1'; if (w.enter) b.dataset.enter = '1';
       btns.append(b);
     }
+    if (ways.ask?.second) btns.append(send('Ask first', '', 'It goes to the bot as a question of yours, not as your answer. It answers you here.'));
     const err = document.createElement('div'); err.className = 'err'; err.setAttribute('role', 'alert');
-    if (btns.childElementCount) node.append(btns); node.append(err, info);
+    if (btns.childElementCount) node.append(btns);
+    if (ways.ask?.own) {
+      const row = document.createElement('div'); row.className = 'askrow'; const label = document.createElement('label'); label.className = 'sr'; label.htmlFor = `ask-${d.id}`; label.textContent = 'Ask about this';
+      const box = document.createElement('textarea'); box.id = `ask-${d.id}`; box.dataset.askbox = '1'; box.maxLength = 4000; box.enterKeyHint = 'send'; box.placeholder = ways.ask.placeholder; box.value = drafts().get(`ask:${d.id}`);
+      row.append(label, box, send('Send', '', 'A bot of this ticket answers you here. Nothing is decided by it.')); node.append(talkBox(), row);
+    }
+    node.append(err, info);
     return node;
+  }
+
+  const paper = (text) => { const e = document.createElement('div'); e.className = 'paper'; e.innerHTML = md(text); return e; };
+  // What JB asked about the card and what a bot answered. It is written in place, so a text he is typing stays.
+  function talkBox() { const box = document.createElement('div'); box.className = 'talk'; box.hidden = true; box.setAttribute('aria-live', 'polite'); return box; }
+  function drawTalk(node, d) {
+    const box = node.querySelector('.talk'); if (!box) return; const who = (id) => app.state.staff.find((b) => b.id === id); const t = talkOf(d, (id) => displayName(who(id) ?? { id }));
+    const sig = JSON.stringify([t, t.messages.map((m) => who(m.bot)?.nickname)]); if (box.dataset.sig === sig) return; box.dataset.sig = sig; box.hidden = !t.messages.length;
+    const line = (cls, ...kids) => { const e = document.createElement('div'); e.className = cls; e.append(...kids); return e; };
+    box.replaceChildren(...t.messages.map((m) => { const b = who(m.bot); const badge = b ? roleBadge(b) : null; const words = document.createElement('div'); words.className = 'words'; if (m.mine) words.textContent = m.text; else words.append(paper(m.text));
+      return line(m.mine ? 'm mine' : 'm', line('whom', m.mine ? 'You' : displayName(b ?? { id: m.bot }), ...(badge ? [badge] : []), ` ${clock(m.at)}`), words); }), ...(t.state ? [line(t.state.bad ? 'st bad' : 'st', t.state.word)] : []));
+    // A short answer is shown together with the box for his next words, a long one by itself.
+    const last = box.lastElementChild; if (!node.hidden && last && !t.messages.at(-1).mine) (last.offsetHeight < 200 ? node.querySelector('button[data-ask]') : last)?.scrollIntoView?.({ block: 'nearest' });
   }
 
   // The answer a second question follows, above the question. It is written in place every time the door is drawn and
@@ -143,7 +165,7 @@ export function createDoor({ el, app }) {
     const st = app.state; const ways = answerWays(d);
     const sig = JSON.stringify([rec.state, rec.papers, rec.sides, rec.err, ways.files, rec.sides.map((x) => st.staff.find((b) => b.id === x.bot)?.nickname)]);
     if (rec.sig === sig && rec.node === node) return; Object.assign(rec, { sig, node });
-    const paper = (text) => { const e = document.createElement('div'); e.className = 'paper'; e.innerHTML = md(text); return e; }; const none = (text) => { const p = document.createElement('p'); p.className = 'none'; p.textContent = text; return p; };
+    const none = (text) => { const p = document.createElement('p'); p.className = 'none'; p.textContent = text; return p; };
     const out = [];
     // A file on one line: the folder gives way first, its name stays.
     if (ways.files) {
@@ -185,7 +207,7 @@ export function createDoor({ el, app }) {
       if (!m || m.sig !== sig) { const node = build(d, kind); if (node.querySelector('textarea')) fill(node, drafts().ofCard(d)); if (m) m.node.replaceWith(node); m = { ...(m ?? cardOfItem(d.id)), node, sig, d }; if (!node.parentNode) m.wrap.append(node); made.set(d.id, m); }
       if (prev ? prev.wrap.nextSibling !== m.wrap : items.firstChild !== m.wrap) items.insertBefore(m.wrap, prev ? prev.wrap.nextSibling : items.firstChild);
       if (sending.has(d.id)) lock(m.node, true); if (m.node.hidden === (d.id === cur)) m.node.hidden = d.id !== cur;
-      put(m.node.querySelector('.ago'), d.raisedAt ? ago(d.raisedAt) : ''); prev = m; drawRow(m, d, kind); drawAfter(m.node, d); drawInfo(m.node, d);
+      put(m.node.querySelector('.ago'), d.raisedAt ? ago(d.raisedAt) : ''); prev = m; drawRow(m, d, kind); drawAfter(m.node, d); drawTalk(m.node, d); drawInfo(m.node, d);
     }
   }
 
@@ -195,7 +217,16 @@ export function createDoor({ el, app }) {
   const sending = new Set(); // ids of cards
   const lock = (node, on) => { for (const x of node.querySelectorAll('.btns button, .opts button')) x.disabled = on; }; // the ways to the bot, the ticket and the details stay open
   const cardOf = (node) => (app.state?.door ?? []).find((x) => x.id === node?.closest('.item')?.dataset.id);
-  el.addEventListener('input', (e) => { const d = e.target.matches('.item textarea') ? cardOf(e.target) : null; if (d) drafts().setCard(d, e.target.value); });
+  el.addEventListener('input', (e) => { const d = e.target.matches('.item textarea') ? cardOf(e.target) : null; if (d && e.target.dataset.askbox) drafts().set(`ask:${d.id}`, e.target.value); else if (d) drafts().setCard(d, e.target.value); });
+  // His question about a card. The card stays; what he wrote comes back into the box when it could not be sent.
+  const asking = new Set();
+  async function askNow(node) {
+    const d = cardOf(node); if (!d || asking.has(d.id) || sending.has(d.id)) return; const own = node.querySelector('[data-askbox]'); const box = own ?? node.querySelector('textarea'); const err = node.querySelector('.err'); const text = box?.value.trim(); if (!text) { err.textContent = 'Write your question first.'; box?.focus(); return; }
+    const keepIt = (words) => { box.value = words; if (own) drafts().set(`ask:${d.id}`, words); else drafts().setCard(d, words); };
+    asking.add(d.id); err.textContent = ''; const was = box.value; keepIt(''); let r; try { r = await post('/api/door/ask', { id: d.id, text }); } finally { asking.delete(d.id); }
+    if (!r.ok) { keepIt(box.value.trim() ? `${was}\n${box.value}` : was); err.textContent = `Not sent: ${r.why}`; return; }
+    await app.refresh(); box.focus();
+  }
   el.addEventListener('click', async (e) => {
     const pick = e.target.closest('[data-pick]'); if (pick) { cur = cur === pick.dataset.pick ? null : pick.dataset.pick; keep({ cur }); render(); if (cur) bring(cur); return; }
     if (e.target.closest('[data-fold]')) { keep({ shut: !mem.shut }); render(); return; }
@@ -206,6 +237,7 @@ export function createDoor({ el, app }) {
     const node = e.target.closest('.item'); const b = e.target.closest('button'); if (!node || !b) return;
     const err = node.querySelector('.err'); const body = { id: node.dataset.id }; if (Date.now() - turned < CALM) return;
     const typed = node.querySelector('textarea')?.value.trim() ?? '';
+    if (b.dataset.ask) return askNow(node);
     if (b.dataset.unsay) { const d = cardOf(node); node.querySelector('textarea').value = ''; if (d) drafts().setCard(d, ''); err.textContent = ''; reply(node, false); return; }
     if (b.dataset.words && node.querySelector('.reply')?.hidden) { reply(node); err.textContent = ''; node.querySelector('textarea').focus(); return; }
     if (b.dataset.words && !typed) { err.textContent = 'Write what has to change.'; node.querySelector('textarea')?.focus(); return; }
@@ -229,7 +261,7 @@ export function createDoor({ el, app }) {
     if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.isComposing || e.keyCode === 229 || !e.target.matches('.item textarea')) return;
     e.preventDefault(); if (e.repeat) return;
     // Where every button means something else, Enter picks none of them.
-    const row = e.target.closest('.item'); const send = row.querySelector('[data-send], [data-enter]');
+    const row = e.target.closest('.item'); if (e.target.dataset.askbox) { askNow(row); return; } const send = row.querySelector('[data-send], [data-enter]') ?? row.querySelector('[data-ask]');
     if (!send) { row.querySelector('.err').textContent = 'Press one of the buttons. Your note goes with it.'; return; }
     if (!send.disabled) send.click();
   });

@@ -56,15 +56,17 @@ export function changedFiles(dir, base) {
 }
 
 // Is a process (not this one) working in the folder? JB's own hand-run session counts.
-export function inUse(dir, procRoot = '/proc') {
-  const target = real(dir);
-  for (const pid of fs.readdirSync(procRoot).filter((n) => /^\d+$/.test(n))) {
-    if (Number(pid) === process.pid) continue;
-    let cwd; try { cwd = fs.readlinkSync(path.join(procRoot, pid, 'cwd')); } catch { continue; }
-    if (cwd === target || cwd.startsWith(target + path.sep)) return true;
-  }
-  return false;
+// The programs that run in a folder. A terminal that only stands there, a shell with no script and nothing started from
+// it, does no work in the folder and is none of them. → [{ pid, name }]
+export function usedBy(dir, procRoot = '/proc') {
+  const target = real(dir); const pids = fs.readdirSync(procRoot).filter((n) => /^\d+$/.test(n)); const read = (pid, name) => { try { return fs.readFileSync(path.join(procRoot, pid, name), 'utf8'); } catch { return ''; } };
+  const here = pids.filter((pid) => { if (Number(pid) === process.pid) return false; try { const cwd = fs.readlinkSync(path.join(procRoot, pid, 'cwd')); return cwd === target || cwd.startsWith(target + path.sep); } catch { return false; } });
+  if (!here.length) return [];
+  const parents = new Set(pids.map((pid) => { const s = read(pid, 'stat'); return s.slice(s.lastIndexOf(')') + 2).split(' ')[1]; }));
+  const idle = (pid) => { const [cmd = '', ...args] = read(pid, 'cmdline').split('\0').filter(Boolean); return /^-?(zsh|bash|fish|sh|dash)$/.test(path.basename(cmd)) && args.every((a) => /^-[il]+$|^--(login|interactive)$/.test(a)) && !parents.has(pid); };
+  return here.filter((pid) => !idle(pid)).map((pid) => ({ pid: Number(pid), name: read(pid, 'comm').trim() || 'a program' }));
 }
+export const inUse = (dir, procRoot) => usedBy(dir, procRoot).length > 0;
 
 // The key of an install: the dependency files as they are at the trusted commit, and the install command.
 export function depsKey(repo, trusted, depFiles, install, modules = []) {
@@ -117,12 +119,20 @@ function ensureIgnored(repo, worktree, patterns) {
   }
 }
 
+// What the company never puts into the stash, whatever git ignores or not: its own papers, the packages, and the settings
+// file (from). git is given the very names of the files to take, so nothing else can go along.
+const isLocal = (name, from) => name.split('/').includes('node_modules') || name === '.superpowers' || name.startsWith('.superpowers/') || (Boolean(from) && name === from);
+function uncommitted(worktree) {
+  const of = (args) => { const r = worktreeGit(worktree, args); if (!r.ok) throw new Error(`git could not list the changes in ${worktree}: ${tail(r.err, 3)}`); return r.out.split('\0').filter(Boolean); };
+  return [...new Set([...of(['diff', '--name-only', '--no-renames', '-z', 'HEAD']), ...of(['ls-files', '--others', '--exclude-standard', '-z'])])];
+}
+const loose = (worktree, from) => uncommitted(worktree).filter((n) => !isLocal(n, from));
+
 // Puts what nobody committed into git's stash, where `git stash pop` finds it. When a changed .gitignore goes back, files
-// it kept out of sight can show up, so it is done again until the folder is clean. hide() is asked before each time: his
-// settings file and his packages stay out of the stash, whichever .gitignore named them. → { ok } | { ok: false, why }
-function setAside(worktree, name, hide) {
-  for (let i = 1; i <= 3 && (hide(), !isClean(worktree)); i += 1) { const r = worktreeGit(worktree, ['stash', 'push', '--quiet', '--include-untracked', '-m', i === 1 ? name : `${name} (${i})`]); if (!r.ok) return { ok: false, why: tail(r.err, 3) || 'git stash failed' }; }
-  return isClean(worktree) ? { ok: true } : { ok: false, why: 'there are still changes after three times' };
+// it kept out of sight can show up, so it is done again until nothing is left. → { ok } | { ok: false, why }
+function setAside(worktree, name, from, hide) {
+  for (let i = 1; i <= 3 && (hide(), loose(worktree, from).length); i += 1) { const r = worktreeGit(worktree, ['--literal-pathspecs', 'stash', 'push', '--quiet', '--include-untracked', '-m', i === 1 ? name : `${name} (${i})`, '--pathspec-from-file=-', '--pathspec-file-nul'], { input: loose(worktree, from).map((n) => `${n}\0`).join('') }); if (!r.ok) return { ok: false, why: tail(r.err, 3) || 'git stash failed' }; }
+  return loose(worktree, from).length ? { ok: false, why: 'there are still changes after three times' } : { ok: true };
 }
 
 // The company's own folder in a worktree. Every part of the path must be a real folder.
@@ -255,8 +265,8 @@ export async function setupWorktree(repoCfg, { code, title, replace = false, asi
     branch = found.branch; worktree = found.worktree;
     if (real(worktree) === real(repo)) return fail(`the branch ${branch} is checked out in the main checkout`);
     trust(worktree, repo);
-    if (inUse(worktree, deps.procRoot)) return fail(`the worktree ${worktree} is in use`);
-    if (!isClean(worktree)) { dirty = changedFiles(worktree, 'HEAD'); if (!dirty.length) return fail(`git does not say what has changed in the worktree ${worktree}`); }
+    const used = usedBy(worktree, deps.procRoot); if (used.length) return fail(`the worktree ${worktree} is in use`, { used: { folder: worktree, by: used.slice(0, 8), count: used.length } });
+    if (!isClean(worktree)) { dirty = loose(worktree, from); if (!uncommitted(worktree).length) return fail(`git does not say what has changed in the worktree ${worktree}`); }
   } else {
     branch = found.branch; worktree = folderFor(branch);
     if (lst(worktree)) return fail(`the folder ${worktree} is already there`);
@@ -290,8 +300,12 @@ export async function setupWorktree(repoCfg, { code, title, replace = false, asi
   if (dirty.length) {
     const ask = { ...where, left: { folder: worktree, files: dirty.slice(0, 50), count: dirty.length, own: companyMade ? '' : has } };
     if (!aside) return fail(`the worktree ${worktree} has changes that are not committed`, ask);
-    const put = setAside(worktree, `set aside by the company before ${code}`, () => ensureIgnored(repo, worktree, local)); if (!put.ok) return fail(`the changes in ${worktree} could not be set aside: ${put.why}`, ask);
+    const put = setAside(worktree, `set aside by the company before ${code}`, from, () => ensureIgnored(repo, worktree, local)); if (!put.ok) return fail(`the changes in ${worktree} could not be set aside: ${put.why}`, ask);
   }
+  // A rule of the branch that shows git the settings file or the packages, or a settings file that is part of the
+  // repository: the company's copies would end up in a commit.
+  ensureIgnored(repo, worktree, local); const seen = found?.worktree && !isClean(worktree) ? uncommitted(worktree).filter((n) => isLocal(n, from)) : [];
+  if (seen.length) return fail(`git does not leave ${seen[0].split('/').includes('node_modules') ? 'node_modules' : seen[0]} out of its sight in ${worktree}: it is part of the repository, or a rule in a .gitignore brings it back. The company does not set it aside. Change that in the folder first`, where);
   if (!companyMade && (extraKeys.length || ownModules.length)) {
     if (!replace) return fail(`this worktree has ${has}`, { ...where, choices: ['Replace them with the company\'s copies', 'Leave this ticket to me'] });
     const keep = path.join(deps.stateDir, 'replaced', repoCfg.name, branch);

@@ -78,5 +78,6 @@ test('a ticket takes its own team, and a new one a team that has no ticket', () 
   for (const lastTeam of [undefined, 1, 2, 3]) assert.deepEqual(teamFor(st, { id: 'n', lastTeam }), { team: 3 }); // team 2 is idle and still has its finished ticket
   st.tickets.d = { id: 'd', code: 'OE-4', team: 3 }; const none = teamFor(st, { id: 'n' }); assert.equal(none.team, null); assert.match(none.why, /^no free team: .*\(OE-1, OE-2, OE-4\)$/);
   st.tickets.b.kept = null; assert.deepEqual(teamFor(st, { id: 'n' }), { team: 2 }); st.tickets.d.team = null; assert.deepEqual(teamFor(st, { id: 'n', lastTeam: 3 }), { team: 3 }); // the team it had last, when that is free
+  const two = { tickets: { a: { id: 'a', code: 'OE-1', team: null, kept: 1 }, b: { id: 'b', code: 'OE-2', team: null, kept: 1 } } }; assert.deepEqual([teamFor(two, two.tickets.a), teamFor(two, two.tickets.b)], [{ team: 1 }, { team: 1 }], 'two from before the rule do not lock each other out'); two.tickets.a.team = 1; assert.equal(teamFor(two, two.tickets.b).team, null, 'and still one at a time');
   assert.deepEqual(teamFor({ tickets: {} }, { id: 'n' }), { team: 1 }); assert.deepEqual(teamFor({}, { id: 'n', kept: 3 }), { team: 3 });
 });

@@ -57,8 +57,16 @@ function cardWays(d) {
   const lines = Array.isArray(a.lines) ? a.lines.filter((l) => typeof l === 'string' && l) : []; const files = Array.isArray(a.files) ? a.files.filter((f) => typeof f === 'string') : [];
   return { word: ASKS[a.type] ?? 'Answer', why: lines.length ? '' : a.why || '', ...(lines.length ? { lines } : {}), ...(files.length ? { files, filesTitle: d.kind === 'conflict' ? 'Files in conflict' : 'Changed files', filesCount: Math.max(files.length, Number(a.count) || 0) } : {}), options, help: '', box, buttons };
 }
-export function answerWays(d) {
-  if (d?.blocking && d.ask) return cardWays(d);
+// Where JB can ask about a card before he decides it (asks): in the box that is there, whose words go along with a button,
+// or in one of its own when that box belongs to one button only. Enter sends in the box a "Send" stands under.
+// → ways, with ask: { own: boolean, placeholder }
+function askable(ways) {
+  const taker = ways.options?.some((o) => o.words); const answers = ways.buttons.some((b) => b.send);
+  if (ways.box && !taker && !answers) return { ...ways, options: ways.options?.map(({ enter, ...o }) => o), box: { placeholder: 'Ask about this, or write a note for the button you press. Enter sends it as a question.' }, ask: { own: false } };
+  return { ...ways, ask: ways.box && !taker ? { own: false, second: true } : { own: true, placeholder: 'Ask about this. Enter sends.' } };
+}
+export function answerWays(d, { asks = false } = {}) {
+  if (d?.blocking && d.ask) return asks ? askable(cardWays(d)) : cardWays(d);
   const choices = Array.isArray(d?.choices) ? d.choices : []; const has = (c) => choices.includes(c);
   const drop = has('Drop it') ? [{ label: 'Drop the ticket', choice: 'Drop it', title: 'The bots stop working on this ticket. Its branch stays on disk.' }] : [];
   if (d?.kind === 'deadlock') return {
@@ -101,4 +109,12 @@ export function ceoScreen(door, names = {}) {
     .sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || (a.d.raisedAt ?? 0) - (b.d.raisedAt ?? 0));
   const lines = open.slice(0, 6).map(({ d, kind }) => ({ id: d.id, kind, who: names?.[d.bot] ? nameWithRole(d.bot, names[d.bot]) : titleOf(d.bot) || 'Dispatcher', ticket: d.ticket ?? null, word: d.blocking && d.ask ? ASKS[d.ask.type] ?? 'Answer' : null, text: oneLine(d.ask?.need || d.question, 90) }));
   return { lines, more: Math.max(0, open.length - 6) };
+}
+
+// What was said on a card, for the page: each message with who said it, and the line under JB's last one while nobody has
+// answered it. nameOf(botId) → the bot's name. → { messages: [{ mine, bot, text, at }], state: null | { word, bad } }
+export function talkOf(d, nameOf = displayName) {
+  const all = Array.isArray(d?.talk) ? d.talk.filter((m) => m && typeof m.text === 'string') : []; const last = all.filter((m) => m.from === 'JB').at(-1); const who = last?.by ? nameOf(last.by) : 'A bot';
+  const state = !last || last.state === 'answered' || !last.state ? null : last.state === 'asked' ? { word: `${who} is answering…`, bad: false } : last.state === 'failed' ? { word: `${String(last.why || 'It could not be answered').replace(/[.\s]+$/, '')}. Send it again to try once more.`, bad: true } : { word: last.why ? `Not answered yet: ${last.why}.` : 'It goes to a bot now…', bad: false };
+  return { messages: all.map((m) => ({ mine: m.from === 'JB', bot: m.from === 'JB' ? null : m.from, text: m.text, at: Number(m.at) || 0 })), state };
 }

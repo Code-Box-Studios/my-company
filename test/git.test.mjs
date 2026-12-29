@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { tempRepo, git } from './helpers/repo.mjs';
-import { branchName, findBranch, setupWorktree, commitAll, depsKey, depsDir, isClean, head, inUse, changedFiles, trust } from '../src/git.mjs';
+import { branchName, findBranch, setupWorktree, commitAll, depsKey, depsDir, isClean, head, inUse, usedBy, changedFiles, trust } from '../src/git.mjs';
 
+const write = (dir, files) => { for (const [n, v] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, n)), { recursive: true }); fs.writeFileSync(path.join(dir, n), v); } };
 const roots = [];
 test.after(() => { for (const r of roots) fs.rmSync(r, { recursive: true, force: true }); });
 
@@ -222,4 +223,25 @@ test('nothing is set aside while a program runs in the folder, and never his set
 test('a node_modules that is a link is never part of a commit', async () => {
   const w = world(bare); const r = await w.setup('OE-43', 'ln'); assert.equal(r.ok, true, r.why); fs.mkdirSync(path.join(r.worktree, 'packages/ui'), { recursive: true }); fs.symlinkSync('/etc', path.join(r.worktree, 'packages/ui/node_modules')); fs.writeFileSync(path.join(r.worktree, 'packages/ui/a.js'), 'a\n'); fs.writeFileSync(path.join(r.worktree, '.gitignore'), '!node_modules\n!**/node_modules\n');
   const m = path.join(r.worktree, '.superpowers/company/OE-43/m.txt'); fs.mkdirSync(path.dirname(m), { recursive: true }); fs.writeFileSync(m, 'feat: x\n'); assert.equal(commitAll(r.worktree, m).ok, true); assert.deepEqual(git(r.worktree, 'show', '--name-only', '--format=').split('\n').sort(), ['.gitignore', 'packages/ui/a.js']);
+});
+
+test('what is set aside never holds the settings file or the packages, whatever a .gitignore says', async () => {
+  const w = world(); const dir = path.join(w.root, 'mine'); git(w.repo, 'worktree', 'add', '-q', '-b', 'OE-3/a', dir); const names = () => { try { return git(dir, 'stash', 'show', '--include-untracked', '--name-only', 'stash@{0}').split('\n').sort(); } catch { return []; } };
+  write(dir, { '.gitignore': '!.env.local\n!node_modules\n', '.env.local': 'VITE_API=mine\nOTHER_KEY=fake-secret-3\n', 'node_modules/mine/x.js': 'x', 'packages/ui/node_modules/y.js': 'y', 'src/a.js': 'mine\n', 'new file ä.txt': 'n\n', '.env*': 'star\n' }); fs.rmSync(path.join(dir, 'README.md'));
+  const ask = await w.setup('OE-3', 'a'); assert.deepEqual([...ask.left.files].sort(), ['.env*', '.gitignore', 'README.md', 'new file ä.txt', 'src/a.js']); assert.match(ask.left.own, /its own node_modules/);
+  const r = await w.setup('OE-3', 'a', { aside: true, replace: true }); assert.equal(r.ok, true, r.why); assert.deepEqual(names(), git(dir, 'stash', 'show', '--include-untracked', '--name-only', 'stash@{0}').split('\n').sort()); assert.ok(!names().some((n) => /env\.local|node_modules/.test(n)), names().join()); assert.ok(names().includes('.env*'), names().join()); assert.equal(names().length, 5);
+  assert.equal(git(dir, 'stash', 'list').split('\n').length, 1); const kept = path.join(w.stateDir, 'replaced', 'scratch', 'OE-3/a'); assert.match(fs.readFileSync(path.join(kept, '.env.local'), 'utf8'), /fake-secret-3/); assert.ok(fs.existsSync(path.join(kept, 'node_modules/mine/x.js'))); assert.equal(fs.readFileSync(path.join(dir, '.env.local'), 'utf8').trim(), 'VITE_API=x');
+});
+test('a settings file that git holds, or a rule of the branch that shows it, is said and nothing is touched', async () => {
+  for (const [files, more] of [[{ '.env.local': 'VITE_API=old\n' }, { '.env.local': 'VITE_API=mine\n' }], [{ '.gitignore': '!.env.local\n' }, { '.env.local': 'VITE_API=mine\n' }]]) {
+    const w = world(); const dir = path.join(w.root, 'mine'); git(w.repo, 'worktree', 'add', '-q', '-b', 'OE-3/a', dir); write(dir, files); git(dir, 'add', '-A', '-f'); git(dir, 'commit', '-q', '-m', 'x'); write(dir, more);
+    for (const o of [{}, { aside: true, replace: true }]) { const r = await w.setup('OE-3', 'a', o); assert.equal(r.ok, false); assert.match(r.why, /git does not leave \.env\.local out of its sight/); assert.equal(r.left, undefined); } assert.equal(git(dir, 'stash', 'list'), ''); assert.equal(fs.readFileSync(path.join(dir, '.env.local'), 'utf8'), 'VITE_API=mine\n');
+  }
+});
+test('an idle terminal does not hold a folder; a program does, and is named', async () => {
+  const w = world(bare); const dir = path.join(w.root, 'mine'); git(w.repo, 'worktree', 'add', '-q', '-b', 'OE-3/a', dir); const proc = (all) => { const root = fs.mkdtempSync(path.join(w.root, 'proc-')); for (const [pid, [argv, parent = 1, cwd = dir]] of Object.entries(all)) { const d = path.join(root, pid); fs.mkdirSync(d); const name = path.basename(argv[0]); fs.writeFileSync(path.join(d, 'comm'), `${name}\n`); fs.writeFileSync(path.join(d, 'cmdline'), `${argv.join('\0')}\0`); fs.writeFileSync(path.join(d, 'stat'), `${pid} (${name}) S ${parent} 0 0`); fs.symlinkSync(cwd, path.join(d, 'cwd')); } return root; };
+  const of = (all) => usedBy(dir, proc(all)).map((u) => [u.pid, u.name]);
+  assert.deepEqual(of({ 10: [['/bin/zsh']], 11: [['-zsh']], 12: [['bash', '-il']], 13: [['fish', '--login']] }), []); assert.deepEqual(of({ 10: [['/bin/zsh']], 20: [['claude'], 10] }), [[10, 'zsh'], [20, 'claude']]); assert.deepEqual(of({ 10: [['zsh']], 20: [['vite'], 10, '/'] }), [[10, 'zsh']], 'what it started works elsewhere, and may use the folder');
+  assert.deepEqual(of({ 10: [['bash', 'build.sh']], 11: [['sh', '-c', 'read x']], 12: [['node', 'x.js'], 1, path.join(dir, 'src')] }), [[10, 'bash'], [11, 'sh'], [12, 'node']]); assert.deepEqual(of({ 10: [['node'], 1, `${dir}-2`] }), []);
+  w.deps.procRoot = proc({ 10: [['/bin/zsh']], 20: [['claude'], 10] }); const r = await w.setup('OE-3', 'a'); assert.match(r.why, /in use/); assert.deepEqual(r.used, { folder: dir, by: [{ pid: 10, name: 'zsh' }, { pid: 20, name: 'claude' }], count: 2 }); w.deps.procRoot = proc({ 10: [['/bin/zsh']] }); assert.equal((await w.setup('OE-3', 'a')).ok, true);
 });

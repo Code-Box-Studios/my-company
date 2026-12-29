@@ -93,6 +93,9 @@ const MEANS = {
   'taken-away': { 'Carry on with it': 'The bots go on from where they were stopped.' },
 };
 
+// The button that takes a ticket to another office.
+export const moveTo = (name) => `Move it to ${name}`;
+
 // kind, question: what the company raises at the door. who: the bot's name as JB knows it ("Kevin", "the Senior").
 // → { question, choices, ask }: ask = { type: 'approve' | 'choose' | 'answer', need, why, options: [{ label, means }],
 //   recommended, because, box: 'answer' | 'note' | null, v, of }. of: the plan ({ plan }) or the commit ({ work }) the
@@ -101,7 +104,9 @@ const MEANS = {
 //   box 'note': they go along with the button he presses.
 // left: { folder, files, count, own }, for a worktree with changes nobody committed. own: what else JB made there and the
 //   company would replace, in words, or ''.
-export function askFor({ kind, question, step = null, facts = null, turn = null, who = 'the bot', choices = null, left = null }) {
+// used: { folder, by: [{ pid, name }], count }, for a worktree in which programs of JB's run.
+// goes: { from, to, why, by: 'senior' | 'list' }, for a ticket whose office JB decides (kind 'move').
+export function askFor({ kind, question, step = null, facts = null, turn = null, who = 'the bot', choices = null, left = null, used = null, goes = null }) {
   const of = kind === 'deadlock' && step !== 'double-check' ? { plan: facts?.planSha ?? null } : step === 'double-check' && ['deadlock', 'pictures', 'question'].includes(kind) ? { work: facts?.head ?? null } : null;
   const card = (type, need, why, options, recommended, because, box) => ({ question: need, choices: options.length ? options.map((o) => o.label) : null, ask: { v: CARD, type, need, why, options, recommended, because, box, ...(of ? { of } : {}) } });
   const Who = who.charAt(0).toUpperCase() + who.slice(1);
@@ -141,6 +146,19 @@ export function askFor({ kind, question, step = null, facts = null, turn = null,
       [{ label: ASIDE, means: 'They go into git\'s stash, and the bots start. "git stash pop" in that folder brings them back.' }, { label: 'Try again', means: 'For when you have committed or removed them yourself: the company looks at the folder once more.' }, DROP],
       ASIDE, 'nothing is lost, and what is committed on the branch stays as it is.', 'note');
     return { ...made, ask: { ...made.ask, files: left.files, count: n, own: Boolean(left.own) } };
+  }
+  if (kind === 'setup' && used) {
+    const shells = /^(zsh|bash|fish|sh|dash)$/; const all = [...new Set(used.by.map((u) => u.name))]; const work = all.filter((n) => !shells.test(n)); const names = work.length ? work : all;
+    return card('choose', `${names.length === 1 ? `A program runs` : 'Programs run'} in its folder: ${names.join(', ')}. Close ${names.length === 1 ? 'it' : 'them'} and go on?`,
+      `You opened this folder yourself, in a terminal or an editor. The bots do not start while something else may change the same files. The folder is ${used.folder}.`,
+      [{ label: 'Try again', means: `Press this once ${names.length === 1 ? 'it is' : 'they are'} closed: the company looks at the folder once more. An empty terminal may stay open.` }, DROP], 'Try again', '', 'note');
+  }
+  if (kind === 'move' && goes) {
+    const listed = goes.by === 'list'; const made = card('choose', listed ? `ClickUp has this ticket on a list that ${goes.from} does not take. Move it to ${goes.to}?` : `${Who} says this belongs in ${goes.to}, not in ${goes.from}. Move it there?`,
+      listed ? 'The list of the ticket changed after it was given to the bots. Nothing was started in this office.' : text(goes.why, 700),
+      [{ label: moveTo(goes.to), means: 'The same bots begin there with your instructions and what they found out. What they made here stays on this PC.' }, ...(listed ? [] : [{ label: `Keep it in ${goes.from}`, means: `${Who} plans it here, with what you write below.` }]), DROP],
+      moveTo(goes.to), listed ? 'the bots of that office take tickets of this list.' : 'the Senior has read the code of both.', 'note');
+    return { ...made, ask: { ...made.ask, to: goes.to } };
   }
   // Everything else is a sentence of the company with fixed choices. What JB writes with it, every bot of the ticket reads.
   const options = (choices ?? []).map((label) => (label === DROP.label ? DROP : { label, means: MEANS[kind]?.[label] ?? '' }));

@@ -13,13 +13,14 @@ import { staffedRepos } from './offices.mjs';
 import { worktreeGit, repoGit, movedAt } from './gitrun.mjs';
 import { STEPS, nextMove, placeTicket, aboutOf } from './stages.mjs';
 import { inputsOf, snapshotOf, judgedOn, changedIn, lastVerdict } from './sessions.mjs';
-import { INSTRUCTIONS_MAX, brief, seatBrief, whileWorking } from './briefs.mjs';
+import { INSTRUCTIONS_MAX, brief, seatBrief, cardBrief, whileWorking } from './briefs.mjs';
 import { readFacts, ticketDir, FILES, clear, sha, readCapped, carryPapers } from './handoff.mjs';
-import { ASIDE, askFor, actOf, saidOf, upgraded, whyFailed, ACCEPT_WORK, CARD, KEEP_PLAN, TAKE_PICTURES } from './asks.mjs';
+import { ASIDE, moveTo, askFor, actOf, saidOf, upgraded, whyFailed, ACCEPT_WORK, CARD, KEEP_PLAN, TAKE_PICTURES } from './asks.mjs';
 import { wordsFor, answerFor } from './words.mjs';
 import { team, teamFor, settings, bot as staffBot, nameOf, writable } from './staff.mjs';
 import { setStatus, owned } from './status.mjs';
 import { raise, raiseIn, find } from './door.mjs';
+import { papersOf } from './papers.mjs';
 import { collect } from './memory.mjs';
 import { landed, landOf, unland } from './landing.mjs';
 import { createProof } from './proof.mjs';
@@ -92,8 +93,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
 
   // A blocking item at the CEO door, and the ticket waits behind it. The card says what JB is asked, why, what each
   // answer does and which one is recommended (src/asks.mjs).
-  async function toDoor(t, kind, question, { choices = null, bot = null, step = null, facts = null, turn = null, left = null } = {}) {
-    const card = askFor({ kind, question, choices, step, facts, turn, left, who: whoOf(bot) });
+  async function toDoor(t, kind, question, { choices = null, bot = null, step = null, facts = null, turn = null, left = null, used = null, goes = null } = {}) {
+    const card = askFor({ kind, question, choices, step, facts, turn, left, used, goes, who: whoOf(bot) });
     const id = await raise(store, { ticket: t.id, bot, kind, question: `${t.code}: ${card.question}`, choices: card.choices, ask: card.ask, blocking: true }, now());
     // A ticket that is on hold stays behind the hold's own item: answering this one must not let it go.
     await patch(t.id, (x) => { if (!x.waiting?.hold) x.waiting = { ...(x.waiting?.jb ? { jb: true } : {}), door: id }; x.pending = null; });
@@ -192,11 +193,11 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   const MOVING = 'it goes to another repository'; const movingNow = new Set();
   // Where a ticket may go from the repository it is in: the bots work there too, and take tickets of the ClickUp list it is
   // on, by the last reading of JB's list, else by what was read when he gave it to them.
-  const listOf = (t) => String(store.get().listener?.rows?.find((r) => r.id === t.id)?.listId ?? t.list ?? '');
+  const listOf = (t) => { const l = store.get().listener; const row = l?.rows?.find((r) => r.id === t.id); return String((row && !(t.listAt > (l.at ?? 0)) ? row.listId : t.list ?? row?.listId) ?? ''); };
   const others = (t) => { const list = listOf(t); return list ? staffedRepos(cfg).filter((r) => r.name !== t.repo && (r.clickupLists ?? []).map(String).includes(list)) : []; };
   // A Senior sends a ticket on once, so that two repositories never pass it to each other, and never out of the one JB
-  // chose himself. In both cases it asks JB, and goes by his answer.
-  const mayGo = (t) => ((t.moved || t.placed === 'JB') && !t.answer ? [] : others(t));
+  // chose himself. In both cases the company asks him with a card of its own (kind 'move'): only that button moves it.
+  const mayGo = (t) => (t.moved || t.placed === 'JB' ? [] : others(t));
   // Where a ticket begins when JB leaves that to the bots: where they had it, else where a branch of it is, else in the
   // first. Its Senior reads the code before anything is written, and takes it to the right one. repos: those of its list.
   function homeOf(id, code, repos) {
@@ -209,7 +210,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   const elsewhere = (t, { repo, by, why }) => ({
     id: t.id, code: t.code, title: t.title, repo, text: t.text, branch: null, worktree: null, base: null,
     stage: t.team == null ? 'queued' : 'setup', step: null, team: t.team ?? null, kept: t.kept ?? null, lastTeam: t.lastTeam ?? null, rounds: {}, asks: 0, failures: 0, returnTo: null, sessions: {}, attempts: {}, turn: null, waiting: null, pending: null,
-    returning: null, reworkNote: null, reworkBy: null, why: null, queuedAt: t.queuedAt ?? now(), startedAt: t.startedAt ?? null, costUsd: t.costUsd ?? 0, noPictures: t.noPictures ?? null, list: t.list ?? null, placed: t.placed ?? null, instructions: t.instructions ?? null, clickupStatus: t.clickupStatus ?? null, ...(t.team == null ? {} : { contextDue: 'setup' }),
+    returning: null, reworkNote: null, reworkBy: null, why: null, queuedAt: t.queuedAt ?? now(), startedAt: t.startedAt ?? null, costUsd: t.costUsd ?? 0, noPictures: t.noPictures ?? null, list: t.list ?? null, listAt: t.listAt ?? null, placed: t.placed ?? null, instructions: t.instructions ?? null, clickupStatus: t.clickupStatus ?? null, ...(t.team == null ? {} : { contextDue: 'setup' }),
     moved: { from: t.repo, by, why: why || null, at: now(), folder: t.worktree ?? null },
   });
   const unmovable = (t, name) => (!t?.code || !OPEN.includes(t.stage) ? 'the bots do not have that ticket' : t.moveTo ? `the ticket is on its way to ${t.moveTo.repo}` : t.repo === name ? `the ticket is in ${name} already` : !others(t).some((r) => r.name === name) ? `the bots do not take a ticket of this list to ${name}`
@@ -380,7 +381,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     if (onHold(t.id)) return { out: 'wait' };
     if (!made.ok) {
       if (gate.state.busy) return { out: await pend(t.id, 'setup', gate.state.busy) };
-      return { out: await toDoor(t, 'setup', `Setup failed: ${made.why}`, { choices: made.choices ?? ['Try again', 'Drop it'], left: made.left ?? null }) };
+      return { out: await toDoor(t, 'setup', `Setup failed: ${made.why}`, { choices: made.choices ?? ['Try again', 'Drop it'], left: made.left ?? null, used: made.used ?? null }) };
     }
     await patch(t.id, (x) => { x.worktree = made.worktree; x.branch = made.branch; x.base = made.base; x.replace = false; });
     return { made };
@@ -404,6 +405,12 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     if (!read.ok) return read.busy ? pend(t.id, 'setup', read.why) : toDoor(t, 'setup', `the ticket could not be read (${read.why}). Nothing was set up.`, { choices: ['Try again', 'Drop it'] });
     const mine = owned(read.ticket, who.me, cfg);
     if (!mine.ok) return toDoor(t, 'setup', `the ticket is ${mine.why}. Nothing was set up.`, { choices: ['Try again', 'Drop it'] });
+    // The list as ClickUp gives it now says whether this office takes the ticket: it can have moved since JB's list was read.
+    await patch(t.id, (x) => { x.list = String(read.ticket.listId); x.listAt = now(); });
+    if (!(repo.clickupLists ?? []).map(String).includes(String(read.ticket.listId))) {
+      const [to] = others(tk(t.id)); if (to) return toDoor(tk(t.id), 'move', '', { goes: { from: repo.name, to: to.name, by: 'list' } });
+      return toDoor(t, 'setup', `ClickUp has the ticket on a list that ${repo.name} does not take. Nothing was set up.`, { choices: ['Try again', 'Drop it'] });
+    }
     if (onHold(t.id)) return 'wait';
 
     // 2. The worktree, its settings file and its dependencies.
@@ -806,7 +813,9 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     };
 
     // The Senior found that the code is in another repository the company works in: the ticket goes there by itself.
-    const to = plans && receipt.ok && facts.result?.result === 'blocked' && mayGo(t).some((r) => r.name === facts.result.repository) && !unmovable(t, facts.result.repository) ? { id: crypto.randomUUID(), repo: facts.result.repository, by: t.turn.bot, why: facts.result.why } : null;
+    const far = plans && receipt.ok && facts.result?.result === 'blocked' && facts.result.repository && others(t).some((r) => r.name === facts.result.repository) && !unmovable(t, facts.result.repository) ? facts.result.repository : null;
+    if (far && !mayGo(t).length) { await settle((x, st) => { common(x, st); }); return toDoor(tk(t.id), 'move', '', { bot: t.turn.bot, step, goes: { from: t.repo, to: far, why: facts.result.why, by: 'senior' } }); }
+    const to = far ? { id: crypto.randomUUID(), repo: facts.result.repository, by: t.turn.bot, why: facts.result.why } : null;
     if (to) { await settle((x, st) => { common(x, st); if (!x.waiting?.hold && !x.waiting?.jb) x.moveTo = to; }); await finishMove(t.id, to.id); return 'again'; }
 
     if (move.escalate) {
@@ -891,9 +900,14 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       emit({ type: 'ticket', id: t.id });
       return 'again';
     }
+    if (item.kind === 'move' && item.ask?.to && choice === moveTo(item.ask.to)) { // unit() moves it next, unless a hold came in between
+      await patch(t.id, (x) => { x.waiting = past(x, item); x.pending = null; if (!x.waiting && !x.moveTo) x.moveTo = { id: crypto.randomUUID(), repo: item.ask.to, by: 'JB', why: item.ask.why || null }; });
+      record('decided', { ticket: t.id, choice }); emit({ type: 'ticket', id: t.id }); return 'again';
+    }
     const tip = tipOf(t);
     await patch(t.id, (x, st) => {
       x.waiting = past(x, item); x.pending = null;
+      if (item.kind === 'move') { x.answer = answerOf(said); return; } // it stays, and its Senior plans it here
       if (item.kind === 'question') { x.answer = answerOf(said, x.question ?? item.question); x.contextDue = item.id; } // JB may have added to the ticket: it is read again first
       else if (item.kind === 'failed') { x.failures = 0; if (words) x.answer = answerOf(words); }
       else if (item.kind === 'pictures') { x.failures = 0; x.askedPictures = true; if (choice === TAKE_PICTURES) x.noPictures = null; x.answer = answerOf(choice === TAKE_PICTURES ? said : words); } // the check runs again, with his words
@@ -984,7 +998,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     if (msgs().some(shut)) await store.update((st) => { for (const m of st.chat ?? []) if (shut(m)) m.state = 'failed'; });
     // Bots with no ticket answer from their seat.
     const seats = [...new Set(msgs().filter((m) => m.state === 'waiting' && m.ticket == null && m.to).map((m) => m.to))].filter((id) => !turns.has(id) && !holderOf(staffBot(id)));
-    await Promise.all([...Object.values(store.get().tickets).filter((t) => t.team != null).map((t) => kick(t.id)), ...seats.map((id) => seat(id))]);
+    await Promise.all([...Object.values(store.get().tickets).filter((t) => t.team != null).map((t) => kick(t.id)), ...seats.map((id) => seat(id)), ...asked().map((id) => talk(id))]);
   }
 
   // One ticket, now: a team for it when one is free, and its next piece of work.
@@ -1089,6 +1103,73 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     admitted(r.release);
     record('chat', { bot: botId, attempt: r.attempt, resume });
     return { ok: true, attempt: r.attempt };
+  }
+
+  // ---------- JB asks about a card ----------
+
+  // He writes about a card before he decides it. A bot of its ticket answers him on the card, in a short turn of its own in
+  // an empty folder: the card stays open, the ticket waits as before, and nothing in the ticket's folder is touched.
+  // item.talk = [{ id, from: 'JB' | bot id, text, at, state?: 'waiting' | 'asked' | 'answered' | 'failed', why? }]
+  const talks = new Map(); const TALKS = path.join(cfg.stateDir, 'talks');
+  const asked = () => (store.get().door ?? []).filter((d) => !d.answer && (d.talk ?? []).some((m) => m.state === 'waiting')).map((d) => d.id);
+  // The bot that raised the card, else the Senior of the ticket's team; whoever of them is not at work answers.
+  function talkerOf(item) {
+    const t = item.ticket ? tk(item.ticket) : null; const n = t?.team ?? t?.kept ?? t?.lastTeam ?? null;
+    const all = [staffBot(item.bot), ...(n == null ? [1, 2, 3].map((i) => team(i).senior) : Object.values(team(n)))].filter((b) => b && writable(b));
+    return all.find((b) => !turns.has(b.id)) ?? all[0];
+  }
+  // → { ok: true, how: 'started' | 'queued', why? } | { ok: false, why }
+  async function ask(id, text) {
+    let gone = true; let ticket = null; const m = { id: `say-${crypto.randomUUID()}`, from: 'JB', text: String(text).trim(), at: now(), state: 'waiting' };
+    await store.update((st) => { const d = (st.door ?? []).find((x) => x.id === id); if (!d || d.answer) return; gone = false; ticket = d.ticket; d.talk = [...(d.talk ?? []), m]; });
+    if (gone) return { ok: false, why: 'that is not waiting at the door' };
+    record('ask', { door: id, ticket }); emit({ type: 'door', id, ticket });
+    const r = await talk(id); return r.ok ? { ok: true, how: 'started' } : { ok: true, how: 'queued', why: r.why };
+  }
+  function talk(id) {
+    if (talks.has(id)) return talks.get(id);
+    const job = runTalk(id).catch((e) => { log(e); return { ok: false, why: String(e?.message ?? e) }; }).then(async (r) => {
+      // Why it is not answered yet stands on the card.
+      if (!r.ok) await store.update((st) => { for (const m of (st.door ?? []).find((x) => x.id === id)?.talk ?? []) if (m.state === 'waiting') m.why = r.why; }); return r;
+    }).finally(() => { talks.delete(id); });
+    talks.set(id, job); return job;
+  }
+  async function runTalk(id) {
+    const item = find(store.get(), id); const no = (why) => ({ ok: false, busy: true, why });
+    if (!ready) return no('the company is still starting'); if (!item || item.answer) return no('the card is answered');
+    if ((item.talk ?? []).some((m) => m.state === 'asked')) return no('your last question is answered first');
+    const b = talkerOf(item); const name = nameOf(store.get(), b.id) ?? b.title; if (turns.has(b.id)) return no(`${name} is working and answers after that`);
+    const t = item.ticket ? tk(item.ticket) : null; const dir = path.join(TALKS, id); const none = path.join(cfg.stateDir, 'seats', '.no-memory');
+    fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.mkdirSync(none, { recursive: true, mode: 0o700 }); repoGit(dir, ['init', '-q']);
+    const papers = []; const put = (file, words) => { if (words) { fs.writeFileSync(path.join(dir, file), words); papers.push(file); } };
+    try { put('papers.md', papersOf(t, item).map((p) => `# ${p.title}\n\n${p.text ?? p.points.map((x, i) => `${i + 1}. ${x}`).join('\n')}`).join('\n\n')); if (t?.worktree && t.base) put('ticket.diff', clip(worktreeGit(t.worktree, ['diff', '--no-ext-diff', '--no-textconv', `${t.base}..HEAD`]).out, 400_000)); } catch (e) { log(e); }
+    const s = settings(store.get(), cfg, b.id); const sessionId = b.engine === 'claude' ? crypto.randomUUID() : null; const away = () => fs.rmSync(dir, { recursive: true, force: true });
+    let admitted; const gate = new Promise((r) => { admitted = r; }); let mine = [];
+    // Inside a state update: what JB asked in this turn is answered, waits again, or could not be answered in two tries.
+    const end = (st, attempt, state, why = null) => { for (const m of (st.door ?? []).find((x) => x.id === id)?.talk ?? []) if (m.attempt === attempt) { delete m.attempt; delete m.why; if (state === 'failed') { m.tries = (m.tries ?? 0) + 1; m.state = m.tries >= 2 ? 'failed' : 'waiting'; if (why) m.why = why; } else m.state = state; } };
+    const r = await admission.start({ kind: 'chat', bot: b.id, worktree: dir, messages: [] }, async (attempt) => {
+      await store.update((st) => { const d = (st.door ?? []).find((x) => x.id === id); for (const m of d?.talk ?? []) if (m.state === 'waiting') Object.assign(m, { state: 'asked', attempt, by: b.id }); mine = structuredClone(d?.talk ?? []); });
+      const turn = runner.startTurn({
+        bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', cwd: dir, attempt, sessionId, resume: false, model: s.model, effort: 'low',
+        ctx: { worktree: dir, memoryDir: none, skillsDir: cfg.skillsDir, repoGit: path.join(dir, '.git'), tools: cfg.tools, home: os.homedir(), engineHome: path.join(cfg.stateDir, 'codex-home') },
+        prompt: cardBrief({ bot: b, nickname: nameOf(store.get(), b.id), card: item, talk: mine, papers, ticket: t?.code ? { code: t.code, title: t.title, text: clip(t.text, 20_000), instructions: t.instructions?.text ?? null, repo: t.repo } : null }),
+        minutes: Math.min(cfg.limits.minutes, 10), usd: cfg.limits.usd, logFile: path.join(cfg.stateDir, 'logs', 'talks', `${attempt}.jsonl`), step: 'chat', ticket: null,
+      });
+      wire(turn, {
+        b, attempt, step: 'chat', gate, dir, ticket: item.ticket, code: t?.code ?? null, askedModel: s.model ?? null, onSession: () => {},
+        onEnd: async (res) => {
+          const said = res.ok ? String(feeds.get(b.id)?.say ?? '').trim() : ''; const cut = res.error === 'busy';
+          await store.update((st) => {
+            delete st.attempts[attempt]; end(st, attempt, said ? 'answered' : cut ? 'waiting' : 'failed', said || cut ? null : `${name} could not answer${res.error ? ` (${res.error})` : ''}`);
+            const d = (st.door ?? []).find((x) => x.id === id); if (said && d) d.talk.push({ id: `say-${crypto.randomUUID()}`, from: b.id, text: clip(said, 4000), at: now() });
+          });
+          away(); record('ask-ended', { door: id, bot: b.id, attempt, ok: Boolean(said), error: res.error ?? null, costUsd: res.costUsd ?? null }); emit({ type: 'door', id, ticket: item.ticket });
+        },
+      });
+      return turn;
+    });
+    if (!r.ok) { admitted(() => {}); await store.update((st) => { for (const m of (st.door ?? []).find((x) => x.id === id)?.talk ?? []) if (m.state === 'asked') { m.state = 'waiting'; delete m.attempt; } }); away(); return { ok: false, busy: Boolean(r.busy), why: r.why }; }
+    admitted(r.release); emit({ type: 'door', id, ticket: item.ticket }); return { ok: true, attempt: r.attempt };
   }
 
   // JB's words into a turn that is running. Only Claude takes them (proof P3). → whether they went in.
@@ -1225,9 +1306,12 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         t.waiting = heldBy(st, t, t.waiting.hold, raiseIn(st, { ticket: id, bot: null, kind: t.waiting.hold, question: `${t.code ?? id}: Its bots were stopped just before the company restarted. Go on with it?`, choices: ['Carry on with it', 'Drop it'], blocking: true }, now()));
       }
     });
-    // A setup card from before such cards took JB's words: the setup runs again and asks anew, with all it has to show.
+    // What JB asked about a card and nobody answered before the stop is asked again.
+    fs.rmSync(TALKS, { recursive: true, force: true }); if ((store.get().door ?? []).some((d) => (d.talk ?? []).some((m) => m.state === 'asked'))) await store.update((st) => { for (const d of st.door) for (const m of d.talk ?? []) if (m.state === 'asked') { m.state = 'waiting'; delete m.attempt; } });
+    // A setup card from before such cards took JB's words, or one that did not say what runs in the folder: the setup runs
+    // again and asks anew, with all it has to show.
     await store.update((st) => {
-      for (const d of st.door ?? []) { const t = d.ticket ? st.tickets[d.ticket] : null; if (d.kind !== 'setup' || !d.blocking || d.answer || d.ask?.box || t?.stage !== 'setup' || t.waiting?.door !== d.id || t.waiting.hold || t.waiting.jb) continue; d.answer = { text: null, choice: null, at: now(), gone: 'the setup runs again' }; t.waiting = null; }
+      for (const d of st.door ?? []) { const t = d.ticket ? st.tickets[d.ticket] : null; if (d.kind !== 'setup' || !d.blocking || d.answer || (d.ask?.box && !/ is in use$/.test(d.question)) || t?.stage !== 'setup' || t.waiting?.door !== d.id || t.waiting.hold || t.waiting.jb) continue; d.answer = { text: null, choice: null, at: now(), gone: 'the setup runs again' }; t.waiting = null; }
     });
     // What waits at the door with no card, or with one of an older form, gets its card now, with its own words kept.
     for (const d of store.get().door ?? []) {
@@ -1257,7 +1341,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   }
 
   return {
-    tick, recover, ready: () => ready, queue, unqueue, move, homeOf, instruct, pause, hold, rework, replace, release,
+    tick, recover, ready: () => ready, queue, unqueue, move, homeOf, ask, instruct, pause, hold, rework, replace, release,
     // The proof of a finished ticket whose files are still there, for one that was built before proofs were kept.
     prove: (id) => { const t = tk(id); if (!t?.worktree || t.team != null || t.turn) return null; try { return proof.keepProof(t, factsOf(t)); } catch (e) { log(e); return null; } },
     // for chat (src/chat.mjs)

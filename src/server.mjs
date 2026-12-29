@@ -18,7 +18,8 @@ import { TASK_ID } from './clickup.mjs';
 import { resolveTarget } from './listener.mjs';
 import { open as openDoor, find as findDoor, answer as answerDoor } from './door.mjs';
 import { officesOf, officesOfTicket, addCompany, addRepoOffice, renameOffice, removeOffice, hideOffice } from './offices.mjs';
-import { FILES, readCapped, sha as fileSha, ticketDir } from './handoff.mjs';
+import { FILES } from './handoff.mjs';
+import { papersOf } from './papers.mjs';
 import { room } from './capacity.mjs';
 import { LANDING } from './asks.mjs';
 import * as realChat from './chat.mjs';
@@ -58,29 +59,6 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     for (const res of streams) { try { res.write(line); } catch { streams.delete(res); } }
   }
   dispatcher.on(announce);
-
-  // The papers of a door item, for JB to read in the office: what the two sides wrote when they could not agree,
-  // what a bot reported when its step failed. A bot wrote them, so they are data: read without following a link,
-  // never more than PAPER_MAX bytes of a file, and given as text.
-  const PAPER_MAX = 60_000;
-  function papersOf(t, item) {
-    if (!t?.worktree || !t.code) return [];
-    let dir; try { dir = ticketDir(t.worktree, t.code); } catch { return []; }
-    const read = (name) => readCapped(t.worktree, path.join(dir, name), PAPER_MAX);
-    const whole = (title, name) => { const r = read(name); return r && r.text.trim() ? [{ title, text: r.text, clipped: r.clipped }] : []; };
-    const parsed = (name) => { const r = read(name); if (!r || r.clipped) return null; try { const v = JSON.parse(r.text); return v && typeof v === 'object' ? v : null; } catch { return null; } };
-    const points = (title, name) => {
-      const list = (Array.isArray(parsed(name)?.points) ? parsed(name).points : [])
-        .map((p) => (typeof p === 'string' ? p : p && typeof p === 'object' ? Object.values(p).filter((x) => typeof x === 'string').join(' — ') : ''))
-        .map((p) => p.trim().slice(0, 2000)).filter(Boolean).slice(0, 30);
-      return list.length ? [{ title, points: list }] : [];
-    };
-    const of = item.ask?.of;
-    if (item.kind === 'deadlock' && t.step === 'review-plan') return [...points("The TA/QA's points", FILES.planVerdict), ...whole(of?.plan && fileSha(path.join(dir, FILES.plan)) !== of.plan ? 'The plan as it is now: it was changed after this was asked' : 'The plan', FILES.plan)];
-    if (item.kind === 'deadlock' && t.step === 'double-check') return points("The double check's points", FILES.check);
-    if (['failed', 'pictures', 'question'].includes(item.kind) && typeof t.step === 'string' && /^[a-z-]+$/.test(t.step)) { const said = parsed(`${t.step}.json`)?.summary; return typeof said === 'string' && said.trim() ? [{ title: 'What the bot reported', text: said.trim().slice(0, 4000), clipped: false }] : []; }
-    return [];
-  }
 
   const offices = () => officesOf(store.get(), cfg, home);
 
@@ -130,7 +108,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     return {
       // features: what this company can do that an older one could not. The page is served from the files as they
       // are now, so it can be newer than the company that runs, and it asks here before it offers something.
-      at: now(), ready: dispatcher.ready(), paused: Boolean(state.paused), pausedWhy: state.paused ? state.pausedWhy ?? null : null, features: ['instructions', 'hide-office', 'door-details', 'move', 'bots-decide', 'let-go'], hubstaff: tracked ?? null, pc, room: pc ? room(pc, cfg.floors) : { ok: false, why: ['the PC could not be read'] },
+      at: now(), ready: dispatcher.ready(), paused: Boolean(state.paused), pausedWhy: state.paused ? state.pausedWhy ?? null : null, features: ['instructions', 'hide-office', 'door-details', 'move', 'bots-decide', 'let-go', 'ask-card'], hubstaff: tracked ?? null, pc, room: pc ? room(pc, cfg.floors) : { ok: false, why: ['the PC could not be read'] },
       staff: staffOf(state), tickets: Object.fromEntries(Object.values(state.tickets ?? {}).filter((t) => t?.id && t.code).map((t) => [t.id, ticketView(t, all)])),
       door: openDoor(state), queue: (state.queue ?? []).filter((id) => state.tickets?.[id]), hand: sessions, offices: all,
       repos: (cfg.repos ?? []).map((r) => r.name), setup: setup(),
@@ -294,6 +272,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     '/api/door/answer': async (q, body) => {
       const item = typeof body.id === 'string' ? findDoor(store.get(), body.id) : null;
       if (!item || item.answer) refuse(400, 'that is not waiting at the door');
+      if (item.ask?.box === 'note' && body.choice == null) refuse(400, 'press one of the buttons, or send it as a question');
       if (LANDING.has(item.kind)) {
         const t = store.get().tickets?.[item.ticket]; const pressed = (item.ask?.options ?? []).find((o) => o?.label === body.choice);
         if (t?.land?.card !== item.id) { poke(); refuse(409, 'What this was about has changed. The company asks you again in a moment.'); }
@@ -309,6 +288,12 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
       }
       announce({ type: 'door', id: item.id, ticket: item.ticket ?? null }); poke();
       return { ok: true };
+    },
+    // JB asks about a card and decides nothing yet: a bot of its ticket answers on the card.
+    '/api/door/ask': async (q, body) => {
+      const item = typeof body.id === 'string' ? findDoor(store.get(), body.id) : null; if (!item || item.answer) refuse(400, 'that is not waiting at the door');
+      if (typeof body.text !== 'string' || !body.text.trim()) refuse(400, 'write your question first'); if (body.text.length > 4000) refuse(400, 'a question can be at most 4000 characters');
+      const r = await dispatcher.ask(item.id, body.text); if (!r.ok) refuse(409, r.why); return r;
     },
     '/api/pause': async (q, body) => { if (typeof body.paused !== 'boolean') refuse(400, 'paused is true or false'); if (body.why != null && (typeof body.why !== 'string' || body.why.length > 200)) refuse(400, 'why is a sentence of at most 200 characters'); await dispatcher.pause(body.paused, body.why ?? null); return { ok: true, paused: body.paused }; },
     '/api/offices': async (q, body) => {

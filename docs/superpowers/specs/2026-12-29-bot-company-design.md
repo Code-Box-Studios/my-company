@@ -357,12 +357,14 @@ A ticket goes to the CEO door when:
 - a turn fails or runs out of time twice;
 - a merge needed conflict resolution;
 - the PR conflicts with `main`;
-- an adopted worktree is not clean or is in use;
+- an adopted worktree is not clean, or a program runs in it (a terminal that only stands there does not count);
 - the Ticket listener cannot tell which branch an approved ticket belongs to;
 - a ticket a team holds is taken away in ClickUp (paused, moved to backlog, reassigned, closed);
 - a person left a review comment on the PR. No bot replies to a colleague;
 - the TA/QA judges a CodeRabbit finding not real. The reply goes on the thread with its evidence and the thread stays open for JB. A finding that was fixed is resolved after the fix is published and the PR checker has seen it on the pull request;
 - the preview page must be shared with QA, which only JB can do. This one does not block the ticket.
+
+JB can ask about every item before he decides it. What he writes with "Send" goes to a bot of the ticket: the one that raised the item, else the Senior of its team, or another bot of the team while that one works. It answers on the card in a short turn of its own, in an empty folder with the card, the ticket, the papers and the diff, and it changes nothing. The item stays open and the ticket waits as before. Only a button decides. What JB wrote there reaches the later turns of the ticket with his other words.
 
 Each item shows the ticket, the bot, and the question in one or two lines, with answer buttons for Dispatcher questions that have fixed choices and the message box for a bot's question. A desktop notification fires once per item. Nothing else interrupts JB.
 

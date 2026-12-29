@@ -33,6 +33,7 @@ async function office(o = {}) {
     queue: async (t) => { f.queued.push(t); return o.queueRefuses ? { ok: false, why: 'the bots already have this ticket' } : { ok: true }; },
     instruct: async (id, text) => { f.instructed.push([id, text]); return o.instructRefuses ? { ok: false, why: 'the bots do not have that ticket' } : { ok: true, instructions: text ? { text, at: 5 } : null, running: false }; },
     move: async (id, repo) => { (f.moved ??= []).push([id, repo]); return id === 'abc123xyz' ? { ok: true, repo } : { ok: false, why: 'the bots do not have that ticket' }; },
+    ask: async (id, text) => { (f.asked ??= []).push([id, text]); return { ok: true, how: 'started' }; },
     unqueue: async (id) => ({ ok: id === 'abc123xyz' }), pause: async (on) => { await store.update((st) => { st.paused = Boolean(on); }); },
     feedOf: (id) => f.feeds[id] ?? null, working: (id) => f.working[id] ?? null, turnOf: () => null, codexHome: path.join(stateDir, 'codex-home'),
   };
@@ -374,4 +375,11 @@ test('the Senior who holds a finished ticket comes to JB while its card is open'
 test('JB lets the bots of a finished ticket go', async () => {
   const f = await office(); const said = []; f.dispatcher.release = async (id, why) => { said.push([id, why]); return id === 't1' ? { ok: true } : { ok: false, why: 'no team keeps that ticket' }; };
   assert.equal((await f.post('/api/ticket/release?id=t1')).status, 200); const no = await f.post('/api/ticket/release?id=t2'); assert.equal(no.status, 409); assert.match(no.json().why, /no team keeps/); assert.deepEqual(said, [['t1', 'JB let its bots go'], ['t2', 'JB let its bots go']]);
+});
+
+test('JB asks about a card: only an open one, with words, and it stays open', async () => {
+  const f = await office(); await f.store.update((st) => { st.door = [{ id: 'door-1', ticket: null, bot: null, kind: 'failed', question: 'Q', choices: ['Try again'], ask: { v: 3, box: 'note', options: [] }, blocking: true, raisedAt: 1, answer: null }, { id: 'door-2', ticket: null, bot: null, kind: 'failed', question: 'Q', choices: ['Try again'], blocking: true, raisedAt: 1, answer: { choice: 'Try again', at: 2 } }]; });
+  for (const body of [{ id: 'door-1', text: '  ' }, { id: 'door-1' }, { id: 'door-1', text: 'x'.repeat(4001) }, { id: 'door-2', text: 'Why?' }, { id: 'door-9', text: 'Why?' }, { id: 7, text: 'Why?' }]) assert.equal((await f.post('/api/door/ask', body)).status, 400, JSON.stringify(body).slice(0, 60));
+  assert.equal(f.asked, undefined); assert.deepEqual((await f.post('/api/door/ask', { id: 'door-1', text: 'Why?' })).json(), { ok: true, how: 'started' }); assert.deepEqual(f.asked, [['door-1', 'Why?']]); assert.ok((await f.get('/api/state')).json().features.includes('ask-card'));
+  const r = await f.post('/api/door/answer', { id: 'door-1', text: 'Just words' }); assert.equal(r.status, 400); assert.match(r.json().why, /press one of the buttons/); assert.equal((await f.post('/api/door/answer', { id: 'door-1', choice: 'Try again', text: 'Just words' })).status, 200);
 });

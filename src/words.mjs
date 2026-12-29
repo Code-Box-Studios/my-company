@@ -30,7 +30,9 @@ export function wordsFor(state, ticketId, { had = [], attempt = null, planSha = 
   }));
   const chat = (state?.chat ?? []).filter((m) => m.ticket === ticketId && ['sent', 'acked'].includes(m.state) && !(attempt && m.attempt === attempt) && !(m.answers && known.has(m.answers)))
     .map((m) => ({ id: m.id, at: m.at ?? 0, from: 'chat', to: m.to ?? m.role ?? null, question: null, choice: null, carried: false, text: m.text, now: true }));
-  return [...door, ...chat].filter((w) => !seen.has(w.id)).sort((a, b) => a.at - b.at);
+  // What JB asked or said on a card before he decided it: a bot answered him there, and the bots of the ticket know it too.
+  const talk = (state?.door ?? []).filter((d) => d.ticket === ticketId).flatMap((d) => (d.talk ?? []).filter((m) => m.from === 'JB').map((m) => ({ id: m.id, at: m.at ?? 0, from: 'chat', to: null, question: null, choice: null, carried: false, text: m.text, now: stillAbout(d, d.ask?.of, { planSha, head }) })));
+  return [...door, ...chat, ...talk].filter((w) => !seen.has(w.id)).sort((a, b) => a.at - b.at);
 }
 
 // The answer a step goes on with, when it counts for what is there now. An answer saved before it named its item is

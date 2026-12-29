@@ -147,7 +147,13 @@ the `clickupLists` its tickets come from, and `about`, one line that says what i
   "Bots decide" is what it starts with: the ticket begins where a branch of it already is, else in the first repository
   of the config file. Its Senior looks for the code before anything is written and sends the ticket to the right
   repository itself, once. After that it asks you. `about` is what it reads to know where to look.
-- When you pick an office yourself, the ticket stays there. A Senior who finds that the code is elsewhere asks you first.
+- When you pick an office yourself, the ticket stays there. A Senior who finds that the code is elsewhere asks for a move:
+  you get a card with "Move it to …" and "Keep it in …", and only that button moves it. The same card comes when ClickUp
+  has the ticket on a list that the office does not take.
+- A folder in which a program of yours runs (an editor, `claude`, a dev server) is not used until you close it. The card
+  names the program. A terminal that only stands there does not count.
+- "Set them aside" puts what nobody committed into git's stash. Your settings file (`.env.local`), the `node_modules`
+  folders and the company's own papers never go into it, whatever a `.gitignore` says.
 - You can move a ticket at any time: open it and press "Move to …". The bot that works on it stops, and the same bots
   begin in the other repository with your instructions, your answers and the plan they had. The branch they made stays
   on this PC.
