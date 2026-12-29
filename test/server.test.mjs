@@ -38,7 +38,7 @@ async function office(o = {}) {
   f.memory = { forRepo: (name) => (name === 'oxygenrx-frontend' ? { list: () => [{ file: 'company-a.md', kind: 'finding', title: 'A' }], read: (file) => { if (!notes[file]) throw new Error('not a note of the memory folder'); return notes[file]; }, approve: async (id) => { f.approved.push(id); return { filed: true, file: 'company-rule.md' }; }, reject: async (id) => { f.rejected.push(id); } } : null) };
   f.limits = { get: () => ({ claude: { ok: false, why: 'no reading yet', setup: 'node /x --' }, codex: { ok: true, at: 5, plan: 'pro', windows: [{ name: '5-hour', used: 12, resetsAt: 9 }] } }), refresh: async () => (o.limitsBusy ? { ok: false, busy: true, why: 'only 3 GB of memory free' } : { ok: true }) };
   const chat = {
-    say: async (d, s, m) => { f.said.push(m); if (m.bot === 'pr-checker') throw new Error('pr-checker starts its work in phase 4'); return { id: 'msg-1', how: 'started' }; },
+    say: async (d, s, m) => { f.said.push(m); if (m.bot === 'pr-checker' && m.ticket) throw new Error('pr-checker does not work on tickets'); return { id: 'msg-1', how: 'started' }; },
     interrupt: async (d, s, bot) => ({ ok: bot === 'senior-1' }), takeOver: async (d, s, ticket, bot) => { if (ticket !== 'abc123xyz') throw new Error('no team is working on that ticket'); return { command: 'cd /w && claude --resume x', bot: bot ?? 'senior-1', session: 'x' }; },
     giveBack: async (d, s, ticket) => { if (ticket !== 'abc123xyz') throw new Error('JB has not taken that ticket over'); return { ok: true, step: 'review-code' }; },
   };
@@ -175,7 +175,7 @@ test('the config file can list a full model name', async () => {
 test('an empty or huge chat message is refused', async () => {
   const f = await office(); assert.equal((await f.post('/api/chat', { bot: 'senior-1', text: '' })).status, 400); assert.equal((await f.post('/api/chat', { bot: 'senior-1', text: 'x'.repeat(20001) })).status, 400); assert.equal((await f.post('/api/chat', { bot: 'senior-1' })).status, 400); assert.equal((await f.post('/api/chat', 'not json')).status, 400); assert.equal((await f.post('/api/chat', [1])).status, 400); assert.equal(f.said.length, 0);
   const ok = await f.post('/api/chat', { bot: 'senior-1', ticket: 'abc123xyz', text: 'hi', extra: 'ignored' }); assert.equal(ok.status, 200); assert.deepEqual(f.said, [{ bot: 'senior-1', ticket: 'abc123xyz', text: 'hi' }]); assert.deepEqual(ok.json(), { id: 'msg-1', how: 'started' });
-  const no = await f.post('/api/chat', { bot: 'pr-checker', text: 'hi' }); assert.equal(no.status, 400); assert.match(no.json().why, /phase 4/);
+  const no = await f.post('/api/chat', { bot: 'pr-checker', ticket: 'abc123xyz', text: 'hi' }); assert.equal(no.status, 400); assert.match(no.json().why, /does not work on tickets/);
 });
 test('interrupt, take over and give back answer what the company says', async () => {
   const f = await office(); assert.equal((await f.post('/api/interrupt?bot=senior-1')).status, 200); assert.equal((await f.post('/api/interrupt?bot=junior-1')).status, 409); assert.equal((await f.post('/api/interrupt?bot=<b>')).status, 400);

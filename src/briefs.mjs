@@ -80,9 +80,21 @@ ${(c.messages ?? []).map((m) => fence('jb-message', typeof m === 'string' ? m : 
 // The end of a brief's first line for a bot JB gave a name. A name that is not a valid nickname is left out.
 const called = (nickname) => (typeof nickname === 'string' && NICKNAME.test(nickname) ? ` JB calls you ${nickname}.` : '');
 
+// What a bot that is on no team keeps. It is never given a ticket; the work of its own starts in the phase named.
+const KEEPS = {
+  'dev-branch': 'You keep the development branch: when that work starts, you merge the branches of finished tickets into it',
+  'qa-branch': 'You keep the qa branch: when that work starts, you merge the tickets JB\'s tester approved into it',
+  'pr-checker': 'You check the pull requests: when that work starts, you read what the reviews and the checks say and pass it to a TA/QA',
+  listener: 'You listen to ClickUp: you read JB\'s tickets and tell the company what changed',
+};
 export function seatBrief({ bot, messages = [], nickname = null }) {
-  return `You are ${bot?.title ?? 'a bot'} in JB's company (${bot?.id ?? 'a seat'}). You hold no ticket right now, and JB wrote to you.${called(nickname)}
-Your folder is an empty seat folder: there is no project in it and you cannot reach one from here. Answer JB from what you know. If he asks for work on a ticket, tell him to put the ticket in the queue, or to write to you on that ticket.
+  const keeps = KEEPS[bot?.id];
+  const place = keeps
+    ? `${keeps}. You are never given a ticket.${bot?.phase > 1 ? ` That work of yours starts in phase ${bot.phase} of the company and has not started yet: say so if JB asks you to do it now.` : ''} JB wrote to you.`
+    : 'You hold no ticket right now, and JB wrote to you.';
+  const ask = keeps ? 'If he asks for work on a ticket, tell him to put the ticket in the queue: a team takes it.' : 'If he asks for work on a ticket, tell him to put the ticket in the queue, or to write to you on that ticket.';
+  return `You are ${bot?.title ?? 'a bot'} in JB's company (${bot?.id ?? 'a seat'}). ${place}${called(nickname)}
+Your folder is an empty seat folder: there is no project in it and you cannot reach one from here. Answer JB from what you know. ${ask}
 Do not push, merge or open a pull request, and do not touch ClickUp.
 A message may arrive a second time after a restart. If you already answered it, say so in one line.
 

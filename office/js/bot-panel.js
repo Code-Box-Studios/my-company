@@ -4,7 +4,7 @@
 import { get, post, q } from './api.js';
 import { esc } from './md.js';
 import { codeHtml } from './code.js';
-import { displayName } from './ceo-screen.js';
+import { displayName, dutyOf } from './ceo-screen.js';
 import { avatar } from './avatar.js';
 import { pickField } from './pick.js';
 
@@ -67,10 +67,10 @@ export function createBotPanel({ el, app }) {
     if (!id || !data?.bot) return;
     const b = data.bot; const t = data.ticket; const f = data.feed; const [word, cls] = STATUS[b.status] ?? [b.status, ''];
     const name = displayName(b); const nm = $('[data-name]'); if (nm.textContent !== name) { nm.textContent = name; nm.title = name; }
-    const role = [b.nickname ? b.title : null, b.engine === 'codex' ? 'Codex' : 'Claude', b.team ? `team ${b.team}` : null, f?.model ?? b.model ?? null, b.effort ? `${b.effort} effort` : null].filter(Boolean).join(' · ');
+    const role = [b.nickname ? b.title : null, dutyOf(b), b.engine === 'codex' ? 'Codex' : 'Claude', b.team ? `team ${b.team}` : null, f?.model ?? b.model ?? null, b.effort ? `${b.effort} effort` : null].filter(Boolean).join(' · ');
     const rl = $('[data-role]'); if (rl.textContent !== role) { rl.textContent = role; rl.title = role; }
     const live = b.status === 'working' && f;
-    const st = $('[data-status]'); st.textContent = b.phase > 1 ? `Starts in phase ${b.phase}` : word; st.className = `st ${b.phase > 1 ? 'idle' : cls}`;
+    const st = $('[data-status]'); st.textContent = word; st.className = `st ${cls}`;
     const doing = app.doingOf?.(id);
     $('[data-what]').textContent = b.status === 'working' ? (b.step ?? '') : b.status === 'door' ? 'it stands at your door' : doing ?? '';
     $('[data-for]').textContent = live && f.startedAt ? `for ${lasted(Date.now() - f.startedAt)}` : '';
@@ -78,7 +78,10 @@ export function createBotPanel({ el, app }) {
 
     // Live: one calm card while there is nothing to show, the three parts when there is
     const idle = $('[data-idle]'); const feed = $('[data-feed]'); idle.hidden = Boolean(f); feed.hidden = !f;
-    if (!f) { idle.innerHTML = `<b>${b.phase > 1 ? 'Not started yet' : b.status === 'working' ? 'Its turn is starting' : 'Nothing to show yet'}</b>${b.phase > 1 ? `This bot's work starts in phase ${b.phase} of the company.` : 'What it thinks, does and codes shows here as soon as it has a turn.'}`; }
+    // A bot on no team is a bot like the others: JB writes to it and sets its model. It is never given a ticket,
+    // and the work of its own starts in a later phase.
+    const later = b.phase > 1 ? `It is never given a ticket. Its own work, the ${esc((dutyOf(b) ?? 'job').replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()))}, starts in phase ${b.phase} of the company. You can write to it in Chat and set its model in Settings now.` : '';
+    if (!f) { idle.innerHTML = `<b>${b.status === 'working' ? 'Its turn is starting' : 'Nothing to show yet'}</b>${later || 'What it thinks, does and codes shows here as soon as it has a turn.'}`; }
     else {
       const think = $('[data-think]'); think.replaceChildren();
       const p = (text, cls2) => { const e = document.createElement('p'); if (cls2) e.className = cls2; e.textContent = text; think.append(e); return e; };

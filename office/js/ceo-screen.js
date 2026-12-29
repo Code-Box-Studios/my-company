@@ -3,6 +3,10 @@
 const TITLES = [[/^senior-|^dev-branch$|^qa-branch$/, 'Senior Software Engineer'], [/^junior-/, 'Junior Software Engineer'], [/^taqa-/, 'TA/QA'], [/^pr-checker$/, 'PR checker'], [/^listener$/, 'Ticket listener']];
 export const titleOf = (botId) => TITLES.find(([re]) => re.test(String(botId ?? '')))?.[1] ?? null;
 
+// What a bot that is on no team keeps, in two words: it sets the Development and the QA Claude apart from the seniors
+// of the teams, who carry the same title. null for a bot of a team.
+const DUTIES = { 'dev-branch': 'Development branch', 'qa-branch': 'QA branch', 'pr-checker': 'Pull requests', listener: 'ClickUp' };
+export const dutyOf = (bot) => DUTIES[bot?.id] ?? null;
 // The one name every list uses for a bot: its nickname, else its title.
 export const displayName = (bot) => bot?.nickname || bot?.title || titleOf(bot?.id) || 'Bot';
 

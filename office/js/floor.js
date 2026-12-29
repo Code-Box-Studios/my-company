@@ -7,7 +7,7 @@ import { OrbitControls } from '../vendor/three/OrbitControls.js';
 import { campus, standOf, CEO } from './campus.js';
 import { lookOf } from './looks.js';
 import { povPose } from './pov.js';
-import { shortName } from './ceo-screen.js';
+import { shortName, dutyOf } from './ceo-screen.js';
 import { Batch, floorTextures, canvasTexture, screenTexture, palette, clockHours, lights, desk, chair, stool, plant, shelf, sofa, poolTable, arcade, arcadeGlow, coffee, highTable, counter, lampPost, floorLamp, tree, whiteboardFrame, wall, hoopCourt, pickleCourt, bench, fountain, flowerBed, yogaMat, canteenTable, servery, vending, snackKiosk, parasolTable } from './dressing.js';
 import { makeFigure, figureMaterial, poseFigure } from './bodies.js';
 import { breakPlan } from './breaks.js';
@@ -375,8 +375,8 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
       else s = pickOf(co?.touch, team * 2 + (b.role === 'junior' ? 1 : 0));
       if (s) send(a, s);
       if (b.status === 'working' && s?.screen != null) lit.set(s.screen, a.look.colour);
-      const how = b.status === 'working' ? ['Working', b.step] : b.status === 'door' ? ['Waits for you'] : [b.status !== 'waiting' && b.phase > 1 ? `Starts in phase ${b.phase}` : 'On a break', doing(a)];
-      label(a, shortName(b), b.status === 'door' ? 'need' : b.status, t?.code ?? '', { head: b.nickname ? `${b.nickname} · ${b.title ?? ''}` : b.title ?? shortName(b), state: how.filter(Boolean).join(' · '), code: t?.code ?? '', note: t ? t.title ?? '' : '' });
+      const how = b.status === 'working' ? ['Working', b.step] : b.status === 'door' ? ['Waits for you'] : ['On a break', doing(a)];
+      label(a, shortName(b), b.status === 'door' ? 'need' : b.status, t?.code ?? '', { head: [b.nickname, b.title ?? shortName(b), dutyOf(b)].filter(Boolean).join(' · '), state: how.filter(Boolean).join(' · '), code: t?.code ?? '', note: t ? t.title ?? '' : '' });
     }
     // sessions JB runs by hand: visitors of their company
     const count = {};

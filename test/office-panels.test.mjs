@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { sidebarFor, officeRows, placeChoices, placeLabel } from '../office/js/sidebar.js';
 import { limitRows, limitsAfter } from '../office/js/limits.js';
 import { codeHtml } from '../office/js/code.js';
-import { ceoScreen, displayName, shortName } from '../office/js/ceo-screen.js';
+import { ceoScreen, displayName, shortName, dutyOf } from '../office/js/ceo-screen.js';
 
 // added in v7: test/office-panels.test.mjs
 test('the offices dialog lets JB rename every placed office and remove only what he added', () => {
@@ -78,4 +78,9 @@ test('the name over a head is short: the nickname, else the job and its number',
   assert.equal(shortName({ id: 'senior-2', title: 'Senior Software Engineer' }), 'Senior 2'); assert.equal(shortName({ id: 'junior-3' }), 'Junior 3'); assert.equal(shortName({ id: 'taqa-1', title: 'TA/QA' }), 'TA/QA 1');
   assert.equal(shortName({ id: 'dev-branch', title: 'Senior Software Engineer' }), 'Dev branch'); assert.equal(shortName({ id: 'qa-branch' }), 'QA branch'); assert.equal(shortName({ id: 'pr-checker' }), 'PR checker'); assert.equal(shortName({ id: 'listener' }), 'Listener');
   assert.equal(shortName({ id: 'senior-2', nickname: 'Mike' }), 'Mike'); assert.equal(shortName({ id: 'ceo', title: 'CEO JB' }), 'CEO JB'); assert.equal(shortName(null), 'Bot');
+});
+
+test('a bot that is on no team says what it keeps', () => {
+  assert.equal(dutyOf({ id: 'dev-branch' }), 'Development branch'); assert.equal(dutyOf({ id: 'qa-branch' }), 'QA branch'); assert.equal(dutyOf({ id: 'pr-checker' }), 'Pull requests'); assert.equal(dutyOf({ id: 'listener' }), 'ClickUp');
+  assert.equal(dutyOf({ id: 'senior-1' }), null); assert.equal(dutyOf(null), null);
 });

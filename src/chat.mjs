@@ -22,7 +22,8 @@ function target(state, { bot, ticket }) {
   if (bot) {
     b = staffBot(bot);
     if (!b) throw new Error(`there is no bot ${bot}`);
-    if (b.phase > 1) throw new Error(`${b.id} starts its work in phase ${b.phase}: it cannot be written to yet`);
+    // A reserved bot (the Development and the QA Claude, the PR checker) is written to like any other, at its seat.
+    // It is on no team, so no ticket reaches it: that is refused below.
   }
   if (ticket) {
     t = state.tickets?.[ticket];
