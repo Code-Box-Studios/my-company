@@ -228,9 +228,9 @@ The summary names the plan it is for (the hash of the plan file). The Dispatcher
 
 **Fewer stops while planning.** The Senior asks at the door during the Plan step only for what it cannot plan without. Everything that has a sensible answer it settles itself, plans with that choice, and lists it under "Left to decide", where JB can overrule it in the review.
 
-**An approval is for one plan.** When the plan changes after JB approved it and before any code exists (a chat with the Senior, JB's own hand), the approval no longer matches and the ticket waits for him again. Once code exists the plan approval is behind the ticket: the reviews of the code take over. A ticket that comes back from QA gets a new plan, and that plan waits for JB like the first.
+**An approval is for one plan.** It is kept with the hash of the plan file, as the TA/QA's verdict is. When the plan changes after JB approved it (a chat with the Senior, JB's own hand), the TA/QA reviews it again and it waits for JB again. A ticket that comes back from QA gets a new plan, and that plan waits for JB like the first. A ticket that was already past its plan when this rule arrived goes on without it.
 
-**The switch.** `planApproval`, on by default, for the company and for one repository. Off: a plan the TA/QA approved goes to the Junior as before.
+**The switch.** `planApproval` of a repository, on by default, beside `codexReview`. Off: a plan the TA/QA approved goes to the Junior as before.
 
 **What it is not.** It shows no pictures: nothing is built yet, so "What will look different" is words. Pictures come at the Double check. It is not the CEO review of the finished work, which stays where it is in the table.
 
