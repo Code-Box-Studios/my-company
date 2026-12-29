@@ -59,6 +59,10 @@ export function modelsOf(engine, cfg = {}, codexCache = null, ranAs = {}) {
   return pick().map((m) => { const runs = ranAs?.[`${engine}:${m.value}`]; return typeof runs === 'string' && runs !== m.value && MODEL_NAME.test(runs) ? { ...m, runs } : m; });
 }
 
+// Who JB can write to. A bot of a later phase is shut until its phase, except the two that keep a branch: the
+// Development and the QA Claude are bots like the others, with settings and chat, only never given a ticket.
+export const writable = (b) => Boolean(b) && (!(b.phase > 1) || b.role === 'branch');
+
 // What JB calls a bot. Letters, digits, spaces and . ' - only: the name is shown in the office and told to the bot,
 // so it can carry no markup and no line of its own.
 export const NICKNAME = /^[\p{L}\p{N} .'-]{1,24}$/u;

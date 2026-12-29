@@ -329,15 +329,15 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
   // What somebody on a break does. Until it has arrived it is on its way there.
   const doing = (a) => (!a?.spot?.doing ? null : a.spot.loop || a.route.length <= 1 ? a.spot.doing : `off to ${a.spot.where ?? 'a break'}`);
   // A name over a head: the bot's colour as a dot, its short name, and the code of its ticket when it has one. The
-  // chip never changes its shape. Under the pointer a card opens beside it: who this is, what it does, and its ticket
-  // or folder ({ head, state, code, note, mono }). The chip's width is reckoned from the text, so that no frame has
-  // to ask the page for it.
+  // chip never changes its shape, also when it has shrunk to its dot. Under the pointer a card opens beside it: the
+  // name, who this is, what it does, and its ticket or folder ({ role, state, code, note, mono }). The chip's width is
+  // reckoned from the text, so that no frame has to ask the page for it.
   function label(a, name, cls, code, card) {
     const text = JSON.stringify([name, cls, code, card]); if (text === a.text) return; a.text = text;
     a.tw = String(name).length * 6.2 + 26 + (code ? String(code).length * 5.8 + 8 : 0);
     a.el.className = `tag ${cls}${a.mini ? ' mini' : ''}${a.el.classList.contains('below') ? ' below' : ''}`;
     const part = (tag, c, words) => { const e = document.createElement(tag); if (c) e.className = c; if (words != null) e.textContent = words; return e; };
-    const tip = part('span', 'tip'); tip.append(part('b', '', card.head));
+    const tip = part('span', 'tip'); tip.append(part('b', '', name)); if (card.role) tip.append(part('span', 'ro', card.role));
     if (card.state) { const st = part('span', 'st'); st.append(part('i'), part('span', '', card.state)); tip.append(st); }
     if (card.note) { const on = part('span', `on${card.mono ? ' mono' : ''}`); if (card.code) on.append(part('code', '', card.code)); on.append(part('span', '', card.note)); tip.append(on); }
     a.el.replaceChildren(part('i'), part('span', 'nm', name), ...(code ? [part('span', 'tk', code)] : []), tip);
@@ -376,7 +376,7 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
       if (s) send(a, s);
       if (b.status === 'working' && s?.screen != null) lit.set(s.screen, a.look.colour);
       const how = b.status === 'working' ? ['Working', b.step] : b.status === 'door' ? ['Waits for you'] : ['On a break', doing(a)];
-      label(a, shortName(b), b.status === 'door' ? 'need' : b.status, t?.code ?? '', { head: [b.nickname, b.title ?? shortName(b), dutyOf(b)].filter(Boolean).join(' · '), state: how.filter(Boolean).join(' · '), code: t?.code ?? '', note: t ? t.title ?? '' : '' });
+      label(a, shortName(b), b.status === 'door' ? 'need' : b.status, t?.code ?? '', { role: [b.title, dutyOf(b)].filter(Boolean).join(' · '), state: how.filter(Boolean).join(' · '), code: t?.code ?? '', note: t ? t.title ?? '' : '' });
     }
     // sessions JB runs by hand: visitors of their company
     const count = {};
@@ -387,11 +387,11 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
       const rest = h.working ? null : [...co.game].reverse().find((x) => !used.has(x)) ?? co.spare[n % co.spare.length]; if (rest) used.add(rest);
       send(a, h.working ? (n <= 6 ? co.touch[12 - n] : co.spare[(n - 7) % co.spare.length]) : rest);
       const engine = h.kind === 'codex' ? 'Codex' : 'Claude';
-      label(a, `${engine} by hand`, `hand${h.working ? ' working' : ''}`, '', { head: `A ${engine} session you run yourself`, state: h.working ? 'Working' : 'Idle', note: String(h.cwd ?? '').split('/').filter(Boolean).at(-1) ?? '', mono: true });
+      label(a, `${engine} by hand`, `hand${h.working ? ' working' : ''}`, '', { role: 'A session you run yourself', state: h.working ? 'Working' : 'Idle', note: String(h.cwd ?? '').split('/').filter(Boolean).at(-1) ?? '', mono: true });
     }
     // JB, and CodeRabbit beside the PR checker
-    const ceo = actor('ceo', { id: 'ceo' }); send(ceo, spots.ceo.seat); const asks = (state.door ?? []).filter((d) => d.blocking).length; label(ceo, 'CEO JB', '', '', { head: 'You, at your desk', state: asks ? `${asks} wait${asks > 1 ? '' : 's'} for you` : 'Nobody waits for you' });
-    if (spots.co[home]?.rabbit) { const r = actor('coderabbit', { id: 'coderabbit' }); seen.add('coderabbit'); send(r, spots.co[home].rabbit); label(r, 'CodeRabbit', '', '', { head: 'CodeRabbit', state: 'Its PR reviews start in phase 4' }); }
+    const ceo = actor('ceo', { id: 'ceo' }); send(ceo, spots.ceo.seat); const asks = (state.door ?? []).filter((d) => d.blocking).length; label(ceo, 'CEO JB', '', '', { role: 'You, at your desk', state: asks ? `${asks} wait${asks > 1 ? '' : 's'} for you` : 'Nobody waits for you' });
+    if (spots.co[home]?.rabbit) { const r = actor('coderabbit', { id: 'coderabbit' }); seen.add('coderabbit'); send(r, spots.co[home].rabbit); label(r, 'CodeRabbit', '', '', { role: 'Reviews pull requests on GitHub', state: 'Starts in phase 4' }); }
     for (const id of [...actors.keys()]) if (!seen.has(id)) retire(id);
     // screens light up while their bot's turn runs
     const sm = world.screens; const c = new THREE.Color(); let changed = false;

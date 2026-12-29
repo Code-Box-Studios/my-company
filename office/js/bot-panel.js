@@ -80,7 +80,7 @@ export function createBotPanel({ el, app }) {
     const idle = $('[data-idle]'); const feed = $('[data-feed]'); idle.hidden = Boolean(f); feed.hidden = !f;
     // A bot on no team is a bot like the others: JB writes to it and sets its model. It is never given a ticket,
     // and the work of its own starts in a later phase.
-    const later = b.phase > 1 ? `It is never given a ticket. Its own work, the ${esc((dutyOf(b) ?? 'job').replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()))}, starts in phase ${b.phase} of the company. You can write to it in Chat and set its model in Settings now.` : '';
+    const later = b.phase > 1 ? `It is never given a ticket. Its own work, the ${esc((dutyOf(b) ?? 'job').replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()))}, starts in phase ${b.phase} of the company. ${b.chat === false ? `You can set its model in Settings now; it can be written to from phase ${b.phase}.` : 'You can write to it in Chat and set its model in Settings now.'}` : '';
     if (!f) { idle.innerHTML = `<b>${b.status === 'working' ? 'Its turn is starting' : 'Nothing to show yet'}</b>${later || 'What it thinks, does and codes shows here as soon as it has a turn.'}`; }
     else {
       const think = $('[data-think]'); think.replaceChildren();

@@ -6,7 +6,7 @@
 // `role` is who on a ticket's team it is for. `to` is the bot: for a message about a ticket no team holds it is
 // filled in when a team takes the ticket.
 import crypto from 'node:crypto';
-import { bot as staffBot, team } from './staff.mjs';
+import { bot as staffBot, team, writable } from './staff.mjs';
 import { STEPS } from './stages.mjs';
 import { find, answer as answerDoor } from './door.mjs';
 
@@ -22,8 +22,9 @@ function target(state, { bot, ticket }) {
   if (bot) {
     b = staffBot(bot);
     if (!b) throw new Error(`there is no bot ${bot}`);
-    // A reserved bot (the Development and the QA Claude, the PR checker) is written to like any other, at its seat.
-    // It is on no team, so no ticket reaches it: that is refused below.
+    // The Development and the QA Claude are written to like any other bot, at their seats. They are on no team, so
+    // no ticket reaches them: that is refused below. The PR checker stays shut until its phase.
+    if (!writable(b)) throw new Error(`${b.id} starts its work in phase ${b.phase}: it cannot be written to yet`);
   }
   if (ticket) {
     t = state.tickets?.[ticket];

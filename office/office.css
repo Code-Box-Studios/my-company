@@ -274,8 +274,8 @@ select option { background:#1a1d30; color:var(--ink); }
 .tag.hand { box-shadow:inset 0 0 0 1px rgba(255,255,255,.3), 0 1px 4px rgba(0,0,0,.28); }
 .tag:hover { z-index:5; color:#fff; background:#181b31; box-shadow:0 0 0 1.5px var(--c, var(--accent)), 0 4px 14px rgba(0,0,0,.4); }
 .tag.need:hover { background:var(--red); }
-.tag.mini:not(:hover) { justify-content:center; width:20px; padding:0; border-radius:50%; }
-.tag.mini:not(:hover) > :not(i) { display:none; }
+.tag.mini { justify-content:center; width:20px; padding:0; border-radius:50%; }
+.tag.mini > :not(i):not(.tip) { display:none; }
 .tag .tip { position:absolute; left:50%; bottom:calc(100% + 9px); transform:translate(calc(-50% + var(--dx, 0px)), 4px); display:grid; gap:4px; width:max-content; min-width:150px; max-width:270px; padding:10px 12px 11px; border:1px solid rgba(255,255,255,.16); border-radius:11px; background:#181b31; box-shadow:0 14px 34px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.3); text-align:left; white-space:normal; font-weight:500; line-height:1.3; pointer-events:none; opacity:0; visibility:hidden; transition:opacity .12s, transform .12s, visibility 0s .12s; }
 .tag:hover .tip { opacity:1; visibility:visible; transform:translate(calc(-50% + var(--dx, 0px)), 0); transition-delay:0s; }
 .tag.below .tip { bottom:auto; top:calc(100% + 9px); transform:translate(calc(-50% + var(--dx, 0px)), -4px); }
@@ -283,6 +283,8 @@ select option { background:#1a1d30; color:var(--ink); }
 .tag .tip::after { content:''; position:absolute; left:calc(50% - var(--dx, 0px)); top:100%; width:9px; height:9px; margin:-5px 0 0 -5px; transform:rotate(45deg); background:#181b31; border:solid rgba(255,255,255,.16); border-width:0 1px 1px 0; }
 .tag.below .tip::after { top:0; border-width:1px 0 0 1px; }
 .tip b { font-size:12px; font-weight:650; color:#fff; }
+.tip .ro { margin-top:-2px; font-size:11px; color:var(--dim); }
+.tip .st { margin-top:2px; }
 .tip .st { display:flex; align-items:center; gap:7px; font-size:11px; color:var(--dim); }
 .tip .st i { flex:none; width:6px; height:6px; border-radius:50%; background:#7d84a3; }
 .tag.working .tip .st i { background:var(--green); box-shadow:0 0 0 3px rgba(79,214,156,.18); }

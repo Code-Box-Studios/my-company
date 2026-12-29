@@ -12,7 +12,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { STAFF, bot as staffBot, settings, EFFORTS, modelsOf, MODEL_NAME, nameOf, setNickname, NICKNAME } from './staff.mjs';
+import { STAFF, bot as staffBot, settings, EFFORTS, modelsOf, MODEL_NAME, nameOf, setNickname, NICKNAME, writable } from './staff.mjs';
 import { TASK_ID } from './clickup.mjs';
 import { resolveTarget } from './listener.mjs';
 import { open as openDoor, find as findDoor, answer as answerDoor } from './door.mjs';
@@ -73,7 +73,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
       const s = settings(state, cfg, b.id); const t = held(b); const cur = dispatcher.working(b.id);
       const status = cur ? 'working' : !t ? 'idle' : (t.waiting?.door || t.waiting?.jb || t.waiting?.hold) ? 'door' : 'waiting';
       return {
-        id: b.id, title: b.title, role: b.role, engine: b.engine, team: b.team ?? null, phase: b.phase ?? 1, model: s.model, effort: s.effort, efforts: EFFORTS[b.engine] ?? [], models: modelsFor(b.engine, state), own: { model: state.bots?.[b.id]?.model ?? null, effort: state.bots?.[b.id]?.effort ?? null }, defaults: { model: cfg.staffDefaults?.[b.id]?.model ?? null, effort: cfg.staffDefaults?.[b.id]?.effort ?? null }, nickname: nameOf(state, b.id),
+        id: b.id, title: b.title, role: b.role, engine: b.engine, team: b.team ?? null, phase: b.phase ?? 1, chat: writable(b), model: s.model, effort: s.effort, efforts: EFFORTS[b.engine] ?? [], models: modelsFor(b.engine, state), own: { model: state.bots?.[b.id]?.model ?? null, effort: state.bots?.[b.id]?.effort ?? null }, defaults: { model: cfg.staffDefaults?.[b.id]?.model ?? null, effort: cfg.staffDefaults?.[b.id]?.effort ?? null }, nickname: nameOf(state, b.id),
         status, ticket: t?.code ?? null, ticketId: t?.id ?? null, step: cur?.step ?? (t && t.turn?.bot === b.id ? t.turn.step : null), since: cur ? (dispatcher.feedOf(b.id)?.startedAt ?? null) : null,
       };
     });

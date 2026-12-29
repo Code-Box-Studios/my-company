@@ -157,6 +157,10 @@ test('the bot says what is its own setting and what is the default', async () =>
   assert.deepEqual((await row('listener')).own, { model: 'sonnet', effort: 'low' }); assert.deepEqual((await row('listener')).defaults, { model: 'haiku', effort: null });
   assert.deepEqual((await row('senior-1')).defaults, { model: null, effort: null });
 });
+test('the staff list says who can be written to', async () => {
+  const f = await office(); const staff = (await f.get('/api/state')).json().staff;
+  assert.deepEqual(staff.filter((b) => !b.chat).map((b) => b.id), ['pr-checker']); assert.equal(staff.find((b) => b.id === 'dev-branch').chat, true);
+});
 test('the list of a bot says which model a choice ran as', async () => {
   const f = await office(); await f.store.update((s) => { s.ranAs = { 'claude:opus': 'claude-opus-5-6' }; });
   const list = (await f.get('/api/bot?id=senior-1')).json().bot.models; assert.equal(list.find((m) => m.value === 'opus').runs, 'claude-opus-5-6'); assert.equal(list.find((m) => m.value === 'haiku').runs, undefined);

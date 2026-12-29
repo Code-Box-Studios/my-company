@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openState } from '../src/state.mjs';
-import { STAFF, team, freeTeam, settings, EFFORTS, MODELS, modelsOf, bot, setNickname, nameOf, NICKNAME } from '../src/staff.mjs';
+import { STAFF, team, freeTeam, settings, EFFORTS, MODELS, modelsOf, writable, bot, setNickname, nameOf, NICKNAME } from '../src/staff.mjs';
 
 test('thirteen bots: nine Claude, four Codex', () => {
   assert.equal(STAFF.length, 13); assert.equal(STAFF.filter((b) => b.engine === 'claude').length, 9);
@@ -48,6 +48,10 @@ test('a choice says which model it really ran as, once a turn has shown it', () 
   assert.deepEqual(list.find((m) => m.value === 'opus'), { value: 'opus', label: 'Opus', runs: 'claude-opus-5-6' }); assert.equal(list.find((m) => m.value === 'sonnet').runs, undefined);
   assert.equal(modelsOf('claude', {}, null, { 'claude:opus': '--flag' }).find((m) => m.value === 'opus').runs, undefined, 'only a model name is shown');
   assert.equal(modelsOf('claude').find((m) => m.value === 'opus').runs, undefined);
+});
+test('who JB can write to: every bot of phase 1, and the two branch bots before their phase', () => {
+  assert.deepEqual(STAFF.filter((b) => !writable(b)).map((b) => b.id), ['pr-checker']);
+  assert.equal(writable(bot('dev-branch')), true); assert.equal(writable(bot('qa-branch')), true); assert.equal(writable(bot('listener')), true); assert.equal(writable(null), false);
 });
 test('each engine has its effort values', () => { assert.deepEqual(EFFORTS.claude, ['low', 'medium', 'high', 'xhigh', 'max']); assert.ok(EFFORTS.codex.length > 0); });
 

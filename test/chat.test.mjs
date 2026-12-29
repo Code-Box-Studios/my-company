@@ -33,10 +33,10 @@ test('a seat chat is recorded as an attempt with its messages, and the record go
   assert.deepEqual([a.kind, a.bot, a.ticket, a.messages.length], ['chat', 'junior-3', null, 1]); w.runner.finish(); await w.drain(); assert.deepEqual(w.store.get().attempts, {}); assert.equal(msg(w).state, 'acked');
 });
 test('a TA/QA at its seat runs as a TA/QA', async () => { const w = await world(); await say(w.d, w.store, { bot: 'taqa-2', text: 'hi' }); assert.equal(w.runner.calls.at(-1).kind, 'taqa'); assert.equal(w.runner.calls.at(-1).sessionId, null); });
-// The Development and the QA Claude, and the PR checker, are bots like the others: JB writes to them and sets their
-// model. They are on no team, so they are never given a ticket; the work of their branch starts in a later phase.
-test('a reserved bot can be written to at its seat, whatever its phase', async () => {
-  for (const [bot, kind] of [['dev-branch', 'worker'], ['qa-branch', 'worker'], ['pr-checker', 'taqa']]) {
+// The Development and the QA Claude are bots like the others: JB writes to them and sets their model. They are on
+// no team, so they are never given a ticket; the work of their branch starts in a later phase.
+test('the Development and the QA Claude can be written to at their seats, whatever their phase', async () => {
+  for (const [bot, kind] of [['dev-branch', 'worker'], ['qa-branch', 'worker']]) {
     const w = await world(); const r = await say(w.d, w.store, { bot, text: 'Are you there?' }); assert.equal(r.how, 'started', bot);
     const call = w.runner.calls.at(-1); assert.equal(call.bot.id, bot); assert.equal(call.kind, kind); assert.equal(call.step, 'chat'); assert.equal(call.ticket, null); assert.ok(call.prompt.includes('Are you there?'));
     assert.ok(call.cwd.endsWith(`/seats/${bot}`), 'it runs in its own empty seat folder, not in a project');
@@ -44,10 +44,11 @@ test('a reserved bot can be written to at its seat, whatever its phase', async (
 });
 test('a reserved bot still takes no ticket', async () => {
   const w = await world(); await w.d.queue(target('t1')); await w.drain();
-  for (const bot of ['dev-branch', 'qa-branch', 'pr-checker']) await assert.rejects(say(w.d, w.store, { bot, ticket: 't1', text: 'x' }), /does not work on tickets/);
+  for (const bot of ['dev-branch', 'qa-branch']) await assert.rejects(say(w.d, w.store, { bot, ticket: 't1', text: 'x' }), /does not work on tickets/);
+  await assert.rejects(say(w.d, w.store, { bot: 'pr-checker', ticket: 't1', text: 'x' }), /phase 4/);
 });
-test('chat to nobody is refused, and nothing is kept', async () => {
-  const w = await world();
+test('chat to nobody, or to the PR checker before its phase, is refused, and nothing is kept', async () => {
+  const w = await world(); await assert.rejects(say(w.d, w.store, { bot: 'pr-checker', text: 'x' }), /phase 4/);
   await assert.rejects(say(w.d, w.store, { bot: 'nobody', text: 'x' }), /no bot/); await assert.rejects(say(w.d, w.store, { text: 'x' }), /a bot or a ticket/); assert.deepEqual(w.store.get().chat ?? [], []); assert.equal(w.runner.calls.length, 0);
 });
 test('an empty or huge message is refused', async () => { const w = await world(); await assert.rejects(say(w.d, w.store, { bot: 'senior-1', text: '   ' }), /some text/); await assert.rejects(say(w.d, w.store, { bot: 'senior-1', text: 'x'.repeat(20001) }), /at most/); await assert.rejects(say(w.d, w.store, { bot: 'senior-1' }), /some text/); });
