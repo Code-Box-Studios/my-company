@@ -88,7 +88,7 @@ export function createAdmission({ store, readPc, floors, now = Date.now, ready =
       let attempts = [];
       await store.update((st) => {
         const t = st.tickets[ticketId] ?? (st.tickets[ticketId] = {});
-        t.waiting = { ...(t.waiting?.door ? { door: t.waiting.door } : {}), hold: reason };
+        t.waiting = { ...(t.waiting?.door ? { door: t.waiting.door } : {}), ...(t.waiting?.under ? { under: t.waiting.under } : {}), hold: reason };
         attempts = Object.entries(st.attempts).filter(([, a]) => a.ticket === ticketId).map(([id]) => id);
       });
       return attempts;

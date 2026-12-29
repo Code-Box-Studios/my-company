@@ -725,8 +725,14 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
 
   // ---------- JB's answers ----------
 
-  // What a ticket waits for once an item is settled: nothing, or still a hold or a take-over that is not that item's.
-  const past = (x, item) => (x.waiting?.hold && !(x.waiting.hold === item.kind && x.waiting.door === item.id) ? x.waiting : x.waiting?.jb ? { jb: true } : null);
+  // What a ticket waits for once an item is settled: nothing, or still a hold or a take-over that is not that item's, or
+  // the card it waited on before the hold (`under`): that one is still at the door, or JB has answered it meanwhile.
+  const past = (x, item) => {
+    if (x.waiting?.hold) return !(x.waiting.hold === item.kind && x.waiting.door === item.id) ? x.waiting : x.waiting.under ? { door: x.waiting.under } : null;
+    return x.waiting?.jb ? { jb: true } : null;
+  };
+  // The wait of a ticket on hold, inside a state update: the hold's own card, and the one the ticket waited on before.
+  const heldBy = (st, x, kind, id) => { const before = x.waiting?.under ?? x.waiting?.door ?? null; const card = before && (st.door ?? []).find((d) => d.id === before); return { hold: kind, door: id, ...(card && card.kind !== kind && !card.answer?.gone ? { under: before } : {}) }; };
 
   // Inside a state update: nothing of a dropped ticket waits for JB any more.
   const settled = (st, id) => { for (const d of st.door ?? []) if (d.ticket === id && d.blocking && !d.answer) d.answer = { text: null, choice: null, at: now(), gone: 'the ticket was dropped' }; };
@@ -1000,7 +1006,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     let id = null; // the card and the wait are written together, and neither for a ticket JB dropped meanwhile
     await patch(ticketId, (x, st) => {
       x.pending = null; if (x.stage === 'dropped') { x.waiting = null; return; }
-      id = raiseIn(st, { ticket: ticketId, bot: null, kind: kind ?? 'held', question: String(question ?? ''), choices, blocking: true }, now()); x.waiting = { hold: kind ?? 'held', door: id };
+      id = raiseIn(st, { ticket: ticketId, bot: null, kind: kind ?? 'held', question: String(question ?? ''), choices, blocking: true }, now()); x.waiting = heldBy(st, x, kind ?? 'held', id);
     });
     record('hold', { ticket: ticketId, kind, stopped: attempts.length });
     if (id) emit({ type: 'door', id, ticket: ticketId });
@@ -1088,7 +1094,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       for (const [id, t] of Object.entries(st.tickets)) {
         if (t.stage === 'dropped') { t.waiting = null; settled(st, id); continue; }
         if (!t.waiting?.hold || (st.door ?? []).find((d) => d.id === t.waiting.door)?.kind === t.waiting.hold) continue;
-        t.waiting = { hold: t.waiting.hold, door: raiseIn(st, { ticket: id, bot: null, kind: t.waiting.hold, question: `${t.code ?? id}: Its bots were stopped just before the company restarted. Go on with it?`, choices: ['Carry on with it', 'Drop it'], blocking: true }, now()) };
+        t.waiting = heldBy(st, t, t.waiting.hold, raiseIn(st, { ticket: id, bot: null, kind: t.waiting.hold, question: `${t.code ?? id}: Its bots were stopped just before the company restarted. Go on with it?`, choices: ['Carry on with it', 'Drop it'], blocking: true }, now()));
       }
     });
     // What waits at the door with no card, or with one of an older form, gets its card now, with its own words kept.
