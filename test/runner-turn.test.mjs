@@ -20,8 +20,9 @@ let n = 0; let logFile;
 const opts = (o = {}) => { n += 1; logFile = path.join(root, 'logs', `turn-${n}.jsonl`); return { bot: 'senior-1', kind: 'worker', ctx, cwd: ctx.worktree, prompt: 'the brief', attempt: `att-test-${process.pid}-${n}`, sessionId: '11111111-2222-3333-4444-555555555555', resume: false, minutes: 1, logFile, ...o }; };
 const deps = (d = {}) => ({ stateDir: dir('state'), graceMs: 300, ...d });
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const fakes = []; test.after(() => { for (const c of fakes) c.emit('close', 0); }); // a fake CLI ends too, or its turn's clock keeps this file running for a minute
 function recorder() { // a spawn that starts nothing and remembers what it was asked
-  const calls = []; const fn = (cmd, args, options) => { const c = new EventEmitter(); c.pid = 0; c.stdin = new PassThrough(); c.stdout = new PassThrough(); c.stderr = new PassThrough(); calls.push({ argv: [cmd, ...args], options, child: c }); return c; };
+  const calls = []; const fn = (cmd, args, options) => { const c = new EventEmitter(); c.pid = 0; c.stdin = new PassThrough(); c.stdout = new PassThrough(); c.stderr = new PassThrough(); fakes.push(c); calls.push({ argv: [cmd, ...args], options, child: c }); return c; };
   fn.calls = calls; return fn;
 }
 
@@ -54,6 +55,11 @@ test('a Codex turn gets its brief on stdin and takes no message', async () => {
   const r = recorder(); const t = startTurn(opts({ kind: 'taqa', prompt: 'review this' }), deps({ bin: 'codex', spawn: r })); assert.equal(t.send('hello'), false);
   const stdin = r.calls[0].child.stdin; let got = ''; for await (const d of stdin) got += d; // the loop ends because the input was closed
   assert.equal(got, 'review this');
+});
+test('a turn whose only line has no line end leaves no clock running', async () => {
+  const bin = path.join(root, 'one-line.sh'); fs.writeFileSync(bin, '#!/bin/sh\nprintf \'{"type":"result","subtype":"success","is_error":false}\'\n', { mode: 0o755 });
+  const clocks = () => process.getActiveResourcesInfo().filter((x) => x === 'Timeout').length; const before = clocks();
+  await startTurn({ ...opts(), minutes: 1 }, deps({ bin })).done; assert.equal(clocks(), before);
 });
 test('a turn that runs out of time is stopped', async () => { const r = await startTurn({ ...opts(), minutes: 0.005 }, deps({ bin: stub('claude-turn.jsonl', 0, 5000) })).done; assert.deepEqual([r.ok, r.error], [false, 'timeout']); });
 test('a non-zero exit is a failure', async () => { const r = await startTurn(opts(), deps({ bin: stub('claude-turn.jsonl', 2) })).done; assert.equal(r.ok, false); assert.equal(r.error, 'exit 2'); });

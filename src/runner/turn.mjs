@@ -127,8 +127,9 @@ export function startTurn(opts, deps = {}) {
   const finished = done.then(() => {});
   const finish = (code, spawnError) => {
     if (closed) return;
-    closed = true; clearTimeout(timer);
+    closed = true;
     if (buf.trim()) take(buf);
+    clearTimeout(timer); // last: a first line that is read only now has started it again
     if (log != null) { try { fs.closeSync(log); } catch { /* closed */ } }
     let error = null;
     if (spawnError) error = `could not start: ${spawnError.message ?? spawnError}`;
