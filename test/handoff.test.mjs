@@ -1,10 +1,11 @@
+import os from 'node:os';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { tempRepo, git } from './helpers/repo.mjs';
 import { setupWorktree } from '../src/git.mjs';
-import { FILES, ticketDir, readFacts, sha, clear, insideWorktree, globToRegex } from '../src/handoff.mjs';
+import { FILES, ticketDir, readFacts, sha, clear, insideWorktree, globToRegex, readCapped } from '../src/handoff.mjs';
 
 const roots = [];
 test.after(() => { for (const r of roots) fs.rmSync(r, { recursive: true, force: true }); });
@@ -117,4 +118,14 @@ test('sha is of a regular file only, and clear removes one file', async () => {
   const w = await world(); w.write('plan.md', 'p'); assert.match(sha(w.file('plan.md')), /^[0-9a-f]{64}$/); assert.equal(sha(w.file('nope')), null);
   fs.symlinkSync(w.file('plan.md'), w.file('link.md')); assert.equal(sha(w.file('link.md')), null);
   w.write('preview/out/contact/a.png', 'x'); clear(w.wt, CODE, 'plan'); clear(w.wt, CODE, 'pictures'); assert.ok(!fs.existsSync(w.file('plan.md'))); assert.ok(!fs.existsSync(w.file('preview/out/contact')));
+});
+
+test('a file a bot wrote is read to its limit and no further, and a link is not followed', () => {
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), 'capped-')); const big = path.join(wt, 'big.md'); const small = path.join(wt, 'small.md');
+  fs.writeFileSync(big, 'x'.repeat(1_000_000)); fs.writeFileSync(small, 'made-up words'); fs.writeFileSync(path.join(wt, 'empty.md'), ''); fs.symlinkSync('/etc/hostname', path.join(wt, 'link.md')); fs.mkdirSync(path.join(wt, 'dir.md'));
+  const cut = readCapped(wt, big, 5000); assert.equal(cut.clipped, true); assert.equal(cut.text.length, 5000);
+  assert.deepEqual(readCapped(wt, small, 5000), { text: 'made-up words', clipped: false }); assert.deepEqual(readCapped(wt, path.join(wt, 'empty.md'), 5000), { text: '', clipped: false });
+  assert.equal(readCapped(wt, path.join(wt, 'link.md'), 5000), null); assert.equal(readCapped(wt, path.join(wt, 'dir.md'), 5000), null); assert.equal(readCapped(wt, path.join(wt, 'none.md'), 5000), null);
+  assert.equal(readCapped(wt, '/etc/hostname', 5000), null); // outside the worktree
+  fs.rmSync(wt, { recursive: true, force: true });
 });

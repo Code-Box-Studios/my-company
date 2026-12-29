@@ -31,6 +31,42 @@ export function shortName(bot) {
 const ORDER = ['approve', 'ask', 'note'];
 // An item JB decides with a button is an approval, one he answers in words is a question, the rest are notes.
 export const kindOf = (item) => (!item.blocking ? 'note' : Array.isArray(item.choices) && item.choices.length ? 'approve' : 'ask');
+// How JB answers one item at his door. A fixed choice is a button; a bot's question gets a box. Two kinds take
+// both, because the company gives JB's words to the bot: a plan or a double check the bots could not agree on
+// (his decision goes to the Senior), and a step that failed (his words go along with the new try).
+// → { help, box: null | { placeholder }, buttons: [{ label, choice?, send?, seen?, pri?, enter?, withText?, title? }] }
+export function answerWays(d) {
+  const choices = Array.isArray(d?.choices) ? d.choices : []; const has = (c) => choices.includes(c);
+  const drop = has('Drop it') ? [{ label: 'Drop the ticket', choice: 'Drop it', title: 'The bots stop working on this ticket. Its branch stays on disk.' }] : [];
+  if (d?.kind === 'deadlock') return {
+    help: 'Your words go to the Senior, who changes the work to them. The TA/QA then checks it again.',
+    box: { placeholder: 'Say how to go on: who is right, or what must change. Enter sends, Shift+Enter makes a new line.' },
+    buttons: [{ label: 'Send my decision', send: true, pri: true }, ...(has('Try again') ? [{ label: 'Three more rounds', choice: 'Try again', withText: true, title: 'Without a decision of yours the Senior and the TA/QA go three more rounds on the same points.' }] : []), ...drop],
+  };
+  if (d?.kind === 'failed' && has('Try again')) return {
+    help: 'What you write goes to the bot with the new try.',
+    box: { placeholder: 'Optional: what the bot should do differently. Enter tries again.' },
+    buttons: [{ label: 'Try again', choice: 'Try again', withText: true, pri: true, enter: true }, ...drop],
+  };
+  if (choices.length) return { help: '', box: null, buttons: choices.map((c, i) => ({ label: c, choice: c, ...(i === 0 ? { pri: true } : {}) })) };
+  if (d?.blocking) return { help: '', box: { placeholder: 'Your answer. Enter sends, Shift+Enter makes a new line.' }, buttons: [{ label: 'Send answer', send: true, pri: true }] };
+  return { help: '', box: null, buttons: [{ label: 'OK, seen', seen: true }] };
+}
+// The newest words a bot said, from what /api/bot gives. → { text, at } | null
+export function lastSaid(data) {
+  const ev = Array.isArray(data?.events) ? data.events : [];
+  for (let i = ev.length - 1; i >= 0; i -= 1) if (ev[i]?.kind === 'say' && typeof ev[i].text === 'string' && ev[i].text.trim()) return { text: ev[i].text.trim(), at: Number(ev[i].at) || 0 };
+  const say = typeof data?.feed?.say === 'string' ? data.feed.say.trim() : '';
+  return say ? { text: say, at: Number(data.feed.endedAt ?? data.feed.startedAt) || 0 } : null;
+}
+// Whose last words say what an item is about: the bot that raised it, and for work the bots could not agree on
+// the Senior of that team too. → the bots of the staff, the asking one first.
+export function sidesOf(d, state) {
+  const staff = state?.staff ?? []; const out = []; const add = (b) => { if (b && !out.includes(b)) out.push(b); };
+  add(staff.find((b) => b.id === d?.bot));
+  if (d?.kind === 'deadlock') { const team = state?.tickets?.[d.ticket]?.team; if (team != null) add(staff.find((b) => b.team === team && /^senior-/.test(b.id))); }
+  return out;
+}
 const oneLine = (text, max) => { const t = String(text ?? '').replace(/\s+/g, ' ').trim(); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
 
 // door: the items of /api/state. names: { botId: nickname }.

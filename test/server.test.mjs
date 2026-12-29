@@ -332,3 +332,21 @@ test('JB hides an office through the office, the state marks it, and the bots\' 
   assert.equal((await f.post('/api/office/hidden?id=cbs', { hidden: false })).status, 200); assert.equal((await f.get('/api/state')).json().offices.companies.find((c) => c.id === 'cbs').hidden, false);
   assert.equal((await f.get('/api/office/hidden?id=cbs')).status, 405);
 });
+
+test('the papers of a door item are given as text, capped, and never through a link', async () => {
+  const f = await office(); const wt = path.join(f.home, 'wt/oxygenrx-frontend/OE-1'); const dir = path.join(wt, '.superpowers/company/OE-1'); fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'plan.md'), '# Made-up plan\n\n<script>alert(1)</script>\n'); fs.writeFileSync(path.join(dir, 'plan-verdict.json'), JSON.stringify({ verdict: 'CHANGES', planSha: 'x', attempt: 'a', points: ['First made-up point.', { file: 'a.ts', what: 'Second point.' }, 7, '  '] }));
+  await f.store.update((st) => {
+    st.tickets = { t1: { id: 't1', code: 'OE-1', title: 'A made-up ticket', repo: 'oxygenrx-frontend', worktree: wt, stage: 'steps', step: 'review-plan', team: 1 }, t2: { id: 't2', code: 'OE-2', title: 'Another', repo: 'oxygenrx-frontend', worktree: wt, stage: 'steps', step: 'implement', team: 2 } };
+    st.door = [{ id: 'door-dead', ticket: 't1', bot: 'taqa-1', kind: 'deadlock', question: 'OE-1: no agreement', choices: ['Try again', 'Drop it'], blocking: true, raisedAt: 1, answer: null }, { id: 'door-ask', ticket: 't1', bot: 'senior-1', kind: 'question', question: 'OE-1: which?', choices: null, blocking: true, raisedAt: 2, answer: null }, { id: 'door-fail', ticket: 't2', bot: 'junior-1', kind: 'failed', question: 'OE-2: failed twice', choices: ['Try again', 'Drop it'], blocking: true, raisedAt: 3, answer: null }];
+  });
+  assert.ok((await f.get('/api/state')).json().features.includes('door-details'));
+  const dead = (await f.get('/api/door/item?id=door-dead')).json(); assert.deepEqual(dead.ticket, { id: 't1', code: 'OE-1', title: 'A made-up ticket', step: 'review-plan' }); assert.equal(dead.kind, 'deadlock');
+  assert.deepEqual(dead.papers, [{ title: "The TA/QA's points", points: ['First made-up point.', 'a.ts — Second point.'] }, { title: 'The plan', text: '# Made-up plan\n\n<script>alert(1)</script>\n', clipped: false }]);
+  assert.deepEqual((await f.get('/api/door/item?id=door-ask')).json().papers, []); assert.deepEqual((await f.get('/api/door/item?id=door-fail')).json().papers, []);
+  const two = path.join(wt, '.superpowers/company/OE-2'); fs.mkdirSync(two, { recursive: true }); fs.writeFileSync(path.join(two, 'implement.json'), JSON.stringify({ result: 'failed', summary: ' The made-up build did not start. ' })); assert.deepEqual((await f.get('/api/door/item?id=door-fail')).json().papers, [{ title: 'What the bot reported', text: 'The made-up build did not start.', clipped: false }]);
+  // a plan that is too long comes cut, a plan that is a link does not come, a verdict that is not JSON gives no points
+  fs.writeFileSync(path.join(dir, 'plan.md'), 'y'.repeat(200_000)); fs.writeFileSync(path.join(dir, 'plan-verdict.json'), 'not json'); const long = (await f.get('/api/door/item?id=door-dead')).json().papers; assert.equal(long.length, 1); assert.equal(long[0].clipped, true); assert.equal(long[0].text.length, 60_000);
+  fs.rmSync(path.join(dir, 'plan.md')); fs.symlinkSync('/etc/hostname', path.join(dir, 'plan.md')); assert.deepEqual((await f.get('/api/door/item?id=door-dead')).json().papers, []);
+  assert.equal((await f.get('/api/door/item?id=door-nope')).status, 404); assert.equal((await f.get('/api/door/item')).status, 404);
+});

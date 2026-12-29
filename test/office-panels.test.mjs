@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { sidebarFor, officeRows, placeChoices, placeLabel, shownOffices, hiddenCount, hiddenWords } from '../office/js/sidebar.js';
 import { limitRows, limitsAfter } from '../office/js/limits.js';
 import { codeHtml } from '../office/js/code.js';
-import { ceoScreen, displayName, shortName, dutyOf, roleOf, nameWithRole, saysRole } from '../office/js/ceo-screen.js';
+import { ceoScreen, displayName, shortName, dutyOf, roleOf, nameWithRole, saysRole, answerWays, lastSaid, sidesOf } from '../office/js/ceo-screen.js';
 
 // added in v7: test/office-panels.test.mjs
 test('the offices dialog lets JB rename every placed office and remove only what he added', () => {
@@ -131,4 +131,28 @@ test('the badge is markup the office made: a nickname with markup in it stays te
   const { worksHtml } = await import('../office/js/tickets.js');
   const state = { queue: [], staff: [{ id: 'senior-1', role: 'senior', team: 1, nickname: '<i>X</i>', ticketId: 't1', status: 'working', step: 'plan' }], tickets: { t1: { id: 't1', code: 'DM-1', title: 'T', stage: 'steps', step: 'plan', team: 1, turn: { bot: 'senior-1', step: 'plan' } } } };
   const html = worksHtml(state, { at: 'campus' }, null); assert.match(html, /&lt;i&gt;X&lt;\/i&gt;<span class="rb senior">Senior<\/span> · plan/); assert.doesNotMatch(html, /<i>X<\/i>/);
+});
+
+test('work the bots could not agree on is answered in words, and a failed step takes words with its new try', () => {
+  const dead = answerWays({ kind: 'deadlock', blocking: true, choices: ['Try again', 'Drop it'] });
+  assert.match(dead.help, /go to the Senior/); assert.match(dead.box.placeholder, /Say how to go on/);
+  assert.deepEqual(dead.buttons.map((b) => [b.label, b.choice ?? null, Boolean(b.send), Boolean(b.pri)]), [['Send my decision', null, true, true], ['Three more rounds', 'Try again', false, false], ['Drop the ticket', 'Drop it', false, false]]);
+  assert.match(dead.buttons[1].title, /three more rounds on the same points/); assert.equal(dead.buttons[1].withText, true);
+  const failed = answerWays({ kind: 'failed', blocking: true, choices: ['Try again', 'Drop it'] });
+  assert.match(failed.box.placeholder, /^Optional/); assert.deepEqual(failed.buttons.map((b) => [b.label, b.choice, Boolean(b.withText), Boolean(b.enter)]), [['Try again', 'Try again', true, true], ['Drop the ticket', 'Drop it', false, false]]);
+  // a failed item that can only be dropped, and every other choice, stay buttons as the company named them
+  assert.deepEqual(answerWays({ kind: 'failed', blocking: true, choices: ['Drop it'] }), { help: '', box: null, buttons: [{ label: 'Drop it', choice: 'Drop it', pri: true }] });
+  assert.deepEqual(answerWays({ kind: 'status', blocking: true, choices: ['Try again', 'I moved it myself', 'Drop it'] }).buttons.map((b) => b.label), ['Try again', 'I moved it myself', 'Drop it']);
+  const ask = answerWays({ kind: 'question', blocking: true, choices: null }); assert.match(ask.box.placeholder, /^Your answer\. Enter sends/); assert.deepEqual(ask.buttons, [{ label: 'Send answer', send: true, pri: true }]);
+  assert.deepEqual(answerWays({ kind: 'note', blocking: false }), { help: '', box: null, buttons: [{ label: 'OK, seen', seen: true }] }); assert.deepEqual(answerWays(null).buttons, [{ label: 'OK, seen', seen: true }]);
+});
+
+test('the details of an item are the last words of the bots it concerns', () => {
+  assert.deepEqual(lastSaid({ events: [{ kind: 'say', text: 'first', at: 1 }, { kind: 'act', tool: 'Read', at: 2 }, { kind: 'say', text: ' the verdict ', at: 3 }, { kind: 'think', text: 'x', at: 4 }] }), { text: 'the verdict', at: 3 });
+  assert.deepEqual(lastSaid({ events: [], feed: { say: 'from the feed', endedAt: 9 } }), { text: 'from the feed', at: 9 }); assert.equal(lastSaid({ events: [{ kind: 'say', text: '  ' }], feed: { say: '' } }), null); assert.equal(lastSaid(null), null);
+  const state = { staff: [{ id: 'senior-1', team: 1 }, { id: 'junior-1', team: 1 }, { id: 'taqa-1', team: 1 }, { id: 'senior-2', team: 2 }], tickets: { t1: { team: 1 }, t2: { team: null } } };
+  assert.deepEqual(sidesOf({ kind: 'deadlock', bot: 'taqa-1', ticket: 't1' }, state).map((b) => b.id), ['taqa-1', 'senior-1']); // both sides of what was not agreed
+  assert.deepEqual(sidesOf({ kind: 'question', bot: 'senior-1', ticket: 't1' }, state).map((b) => b.id), ['senior-1']);
+  assert.deepEqual(sidesOf({ kind: 'deadlock', bot: 'senior-1', ticket: 't1' }, state).map((b) => b.id), ['senior-1']); assert.deepEqual(sidesOf({ kind: 'deadlock', bot: 'taqa-1', ticket: 't2' }, state).map((b) => b.id), ['taqa-1']);
+  assert.deepEqual(sidesOf({ kind: 'held', bot: null, ticket: 't1' }, state), []); assert.deepEqual(sidesOf(null, null), []);
 });

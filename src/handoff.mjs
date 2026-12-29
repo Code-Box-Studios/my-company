@@ -37,6 +37,19 @@ export function safeRead(worktree, file) {
   try { return fs.readFileSync(file, 'utf8'); } catch { return null; }
 }
 
+// A file a bot wrote, read without following a link and never more than `maxBytes` of it, whatever its size.
+// → { text, clipped } | null
+export function readCapped(worktree, file, maxBytes) {
+  if (!safeStat(worktree, file)) return null;
+  let fd = null;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const st = fs.fstatSync(fd); if (!st.isFile()) return null;
+    const buf = Buffer.alloc(Math.max(0, Math.min(st.size, maxBytes))); const n = buf.length ? fs.readSync(fd, buf, 0, buf.length, 0) : 0;
+    return { text: buf.subarray(0, n).toString('utf8'), clipped: st.size > maxBytes };
+  } catch { return null; } finally { if (fd != null) { try { fs.closeSync(fd); } catch { /* it was open: nothing more to do */ } } }
+}
+
 export function sha(file) {
   try { const st = fs.lstatSync(file); if (!st.isFile()) return null; return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'); } catch { return null; }
 }

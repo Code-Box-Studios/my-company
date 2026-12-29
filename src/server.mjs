@@ -17,7 +17,7 @@ import { TASK_ID } from './clickup.mjs';
 import { resolveTarget } from './listener.mjs';
 import { open as openDoor, find as findDoor, answer as answerDoor } from './door.mjs';
 import { officesOf, officesOfTicket, addCompany, addRepoOffice, renameOffice, removeOffice, hideOffice } from './offices.mjs';
-import { FILES } from './handoff.mjs';
+import { FILES, readCapped, ticketDir } from './handoff.mjs';
 import { room } from './capacity.mjs';
 import * as realChat from './chat.mjs';
 import { INSTRUCTIONS_MAX } from './briefs.mjs';
@@ -56,6 +56,28 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     for (const res of streams) { try { res.write(line); } catch { streams.delete(res); } }
   }
   dispatcher.on(announce);
+
+  // The papers of a door item, for JB to read in the office: what the two sides wrote when they could not agree,
+  // what a bot reported when its step failed. A bot wrote them, so they are data: read without following a link,
+  // never more than PAPER_MAX bytes of a file, and given as text.
+  const PAPER_MAX = 60_000;
+  function papersOf(t, item) {
+    if (!t?.worktree || !t.code) return [];
+    let dir; try { dir = ticketDir(t.worktree, t.code); } catch { return []; }
+    const read = (name) => readCapped(t.worktree, path.join(dir, name), PAPER_MAX);
+    const whole = (title, name) => { const r = read(name); return r && r.text.trim() ? [{ title, text: r.text, clipped: r.clipped }] : []; };
+    const parsed = (name) => { const r = read(name); if (!r || r.clipped) return null; try { const v = JSON.parse(r.text); return v && typeof v === 'object' ? v : null; } catch { return null; } };
+    const points = (title, name) => {
+      const list = (Array.isArray(parsed(name)?.points) ? parsed(name).points : [])
+        .map((p) => (typeof p === 'string' ? p : p && typeof p === 'object' ? Object.values(p).filter((x) => typeof x === 'string').join(' — ') : ''))
+        .map((p) => p.trim().slice(0, 2000)).filter(Boolean).slice(0, 30);
+      return list.length ? [{ title, points: list }] : [];
+    };
+    if (item.kind === 'deadlock' && t.step === 'review-plan') return [...points("The TA/QA's points", FILES.planVerdict), ...whole('The plan', FILES.plan)];
+    if (item.kind === 'deadlock' && t.step === 'double-check') return points("The double check's points", FILES.check);
+    if (item.kind === 'failed' && typeof t.step === 'string' && /^[a-z-]+$/.test(t.step)) { const said = parsed(`${t.step}.json`)?.summary; return typeof said === 'string' && said.trim() ? [{ title: 'What the bot reported', text: said.trim().slice(0, 4000), clipped: false }] : []; }
+    return [];
+  }
 
   const offices = () => officesOf(store.get(), cfg, home);
 
@@ -98,7 +120,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     return {
       // features: what this company can do that an older one could not. The page is served from the files as they
       // are now, so it can be newer than the company that runs, and it asks here before it offers something.
-      at: now(), ready: dispatcher.ready(), paused: Boolean(state.paused), features: ['instructions', 'hide-office'], hubstaff: tracked ?? null, pc, room: pc ? room(pc, cfg.floors) : { ok: false, why: ['the PC could not be read'] },
+      at: now(), ready: dispatcher.ready(), paused: Boolean(state.paused), features: ['instructions', 'hide-office', 'door-details'], hubstaff: tracked ?? null, pc, room: pc ? room(pc, cfg.floors) : { ok: false, why: ['the PC could not be read'] },
       staff: staffOf(state), tickets: Object.fromEntries(Object.values(state.tickets ?? {}).filter((t) => t?.id && t.code).map((t) => [t.id, ticketView(t, all)])),
       door: openDoor(state), queue: (state.queue ?? []).filter((id) => state.tickets?.[id]), hand: sessions, offices: all,
       repos: (cfg.repos ?? []).map((r) => r.name), setup: setup(),
@@ -151,6 +173,13 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     '/api/tickets': () => ticketsOf(),
     '/api/ticket': (q) => cached(idOf(q)),
     '/api/ticket/pictures': (q) => ({ pictures: pictures(idOf(q)) }),
+    // What JB reads to answer an item at his door: the papers the bots left for it. Nothing is changed by this.
+    '/api/door/item': (q) => {
+      const state = store.get(); const item = findDoor(state, String(q.get('id') ?? ''));
+      if (!item) refuse(404, 'that is not at the door');
+      const t = item.ticket ? state.tickets?.[item.ticket] ?? null : null;
+      return { id: item.id, kind: item.kind, ticket: t ? { id: t.id, code: t.code ?? null, title: t.title ?? null, step: t.step ?? null } : null, papers: papersOf(t, item) };
+    },
     '/api/bot': (q) => {
       const b = botOf(q); const state = store.get();
       const t = b.team == null ? null : Object.values(state.tickets ?? {}).find((x) => x.team === b.team) ?? null;

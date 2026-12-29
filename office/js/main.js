@@ -232,7 +232,7 @@ function renderWho() {
   panel.hide();
   if (id === 'ceo' || id === 'limits') {
     const n = (app.state?.door ?? []).length;
-    whoHead({ id: 'ceo' }, 'CEO JB', 'This is you. The screen on your desk lists what waits for you.', n ? [`${n} wait${n > 1 ? '' : 's'} for you`, 'need', 'answer in "Needs you" above'] : ['Nothing waits for you', '', '']);
+    whoHead({ id: 'ceo' }, 'CEO JB', 'This is you. The screen on your desk lists what waits for you.', n ? [`${n} wait${n > 1 ? '' : 's'} for you`, 'need', 'the details and your answer are in "Needs you" above'] : ['Nothing waits for you', '', '']);
     limitsPanel.render(); who.append(limitsPanel.el); return;
   }
   if (id?.startsWith('hand-')) {
@@ -249,7 +249,7 @@ who.addEventListener('click', (e) => { if (e.target.closest('[data-close]') && !
 function release({ toView = false } = {}) {
   pov = povState(pov, { type: toView ? 'view' : 'escape' }); floor?.setPov(null, { toView }); floor?.select(null);
   const followed = app.follow; app.follow = null;
-  app.selected = null; back.hidden = true; renderWho(); renderViews(); if (tab === 'staff') roster.render(); if (followed && tab === 'tickets') tickets.redraw();
+  app.selected = null; back.hidden = true; $('right')?.classList.remove('desk'); renderWho(); door?.render(); renderViews(); if (tab === 'staff') roster.render(); if (followed && tab === 'tickets') tickets.redraw();
   // The focus goes back to where it was. If that place lies in a drawer that is closed now, it goes to the drawer's button.
   const f = lastFocus; lastFocus = null; const shut = f?.isConnected ? f.closest('[inert]') : null;
   if (shut) focusOn($(`open-${shut.id}`)); else if (f?.isConnected) focusOn(f); else if (document.activeElement === document.body || document.activeElement === back) focusOn(pressedView());
@@ -261,7 +261,7 @@ function select(id, { following = false } = {}) {
   if (!id) return release();
   if (!following && app.follow) { app.follow = null; if (tab === 'tickets') tickets.redraw(); }
   if (id !== app.selected && !lastFocus) lastFocus = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
-  app.selected = id; renderWho(); if (tab === 'staff') roster.render();
+  app.selected = id; renderWho(); door?.render(); $('right')?.classList.toggle('desk', id === 'ceo'); if (tab === 'staff') roster.render();
   if (id === 'limits') { floor?.select(null); if (narrow()) drawer('right', true); return; }
   const stands = floor?.has(id);
   // On a narrow window a drawer would cover the view just taken, and "Back to the office" with it: both drawers
@@ -303,6 +303,23 @@ back.addEventListener('click', () => release());
 
 function openTicket(id) { if (narrow()) { drawer('left', false); drawer('right', false); } detail.open(id); }
 app.select = select; app.openTicket = openTicket; app.followTicket = followTicket;
+// JB's own desk: his eyes, his screen, and "Needs you" with everything open. On a narrow window the view stays as it
+// is, because taking a view shuts the drawer he answers in.
+app.toDesk = ({ following = false } = {}) => { if (!narrow() && app.selected !== 'ceo') select('ceo', { following }); };
+// A bot that newly needs JB brings him to his desk with that item open. What already waited when the page opened
+// brings him nowhere, and neither does anything while he writes or has a dialog open: then one line says who waits.
+let doorKnown = null;
+function needsYou(st) {
+  const waiting = (st.door ?? []).filter((d) => d && d.blocking && !d.answer);
+  if (!doorKnown) { doorKnown = new Set(waiting.map((d) => d.id)); return; }
+  const fresh = waiting.filter((d) => !doorKnown.has(d.id)); for (const d of waiting) doorKnown.add(d.id);
+  const d = fresh[0]; if (!d) return;
+  const b = st.staff?.find((x) => x.id === d.bot); const code = st.tickets?.[d.ticket]?.code; const who = `${b ? nameWithRole(b) : 'The company'} needs you${code ? ` on ${code}` : ''}.`;
+  const a = document.activeElement; const writing = Boolean(a && (/^(TEXTAREA|SELECT)$/.test(a.tagName) || (a.tagName === 'INPUT' && !/^(button|checkbox|radio|range)$/.test(a.type)) || a.isContentEditable));
+  if (writing || document.querySelector('dialog[open]') || narrow()) return said(`${who} It is in "Needs you".`);
+  door.open(d.id); app.toDesk({ following: Boolean(app.follow && app.follow.ticket === d.ticket) }); door.render();
+  said(`${who} You are at your desk: the details and your answer are top right.`);
+}
 app.doingOf = (id) => floor?.doingOf(id) ?? null;
 // What the panel read about a bot is also what is on that bot's own screen, for the view from its eyes.
 app.onBotData = (id, data) => floor?.setBotScreen(id, data ? botScreen(data) : null);
@@ -337,7 +354,7 @@ function apply(st) {
   if (floor) { floor.setState(st); floor.setCeoScreen(ceoScreen(st.door, names), codes); }
   followStep();
   if (app.selected?.startsWith('hand-') && !(st.hand ?? []).some((h) => `hand-${h.pid}` === app.selected)) release();
-  renderBrand(); renderViews(); door.render(); TABS[tab].render(); offices.render();
+  renderBrand(); renderViews(); door.render(); TABS[tab].render(); offices.render(); needsYou(st);
   if (!isBot(app.selected)) { const k = JSON.stringify([app.selected, (st.door ?? []).length, st.hand]); if (who.dataset.key !== k) { who.dataset.key = k; renderWho(); } } else delete who.dataset.key;
   if (app.ticketId) { const k = JSON.stringify([st.tickets?.[app.ticketId], st.queue, st.room]); if (k !== footKey) { footKey = k; detail.render(); } }
 }

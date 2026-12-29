@@ -1,7 +1,10 @@
-// "Needs you": what waits at JB's door. A fixed choice is a button; a bot's question gets a box to answer in.
-import { post } from './api.js';
-import { kindOf, titleOf, nameWithRole } from './ceo-screen.js';
+// "Needs you": what waits at JB's door, and where he answers it. A fixed choice is a button; a bot's question gets
+// a box to answer in; work the bots could not agree on, and a step that failed, get both. "Details" brings JB to his
+// own desk and opens what the item is about: the ticket, the papers the bots left, and what they last said.
+import { get, post } from './api.js';
+import { kindOf, titleOf, nameWithRole, displayName, answerWays, lastSaid, sidesOf } from './ceo-screen.js';
 import { roleBadge } from './badge.js';
+import { md } from './md.js';
 
 const KIND = { approve: 'Decide', ask: 'Question', note: 'Note' };
 const ORDER = ['approve', 'ask', 'note'];
@@ -9,6 +12,10 @@ const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
 
 export function createDoor({ el, app }) {
   const made = new Map(); // id → { node, sig }
+  // Details: opened by JB (`opened`), shut by him (`shut`), and open by themselves while he sits at his desk.
+  const opened = new Set(); const shut = new Set(); const info = new Map(); // id → { state, papers, sides, err, sig }
+  const atDesk = () => app.selected === 'ceo';
+  const shown = (d) => Boolean(d.blocking) && !shut.has(d.id) && (opened.has(d.id) || atDesk());
   el.innerHTML = '<h4>Needs you <span class="n" hidden></span></h4><p class="ok" data-calm>Nothing needs you. The bots are getting on with it.</p><div data-items></div>';
   const items = el.querySelector('[data-items]');
 
@@ -19,18 +26,27 @@ export function createDoor({ el, app }) {
     const chip = document.createElement('span'); chip.className = `kind ${kind}`; chip.textContent = KIND[kind]; chip.dataset.word = KIND[kind];
     const badge = bot ? roleBadge(bot) : null;
     from.append(chip, bot?.nickname || titleOf(d.bot) || 'Dispatcher', ...(badge ? [badge] : []), ...(t?.code ? [` · ${t.code}`] : []));
-    if (bot) { const see = document.createElement('button'); see.type = 'button'; see.dataset.bot = bot.id; see.textContent = 'Show'; see.style.cssText = 'margin-left:8px;padding:0 8px;font-size:10.5px'; see.setAttribute('aria-label', `Show ${nameWithRole(bot, bot.nickname || bot.title)}`); from.append(see); }
+    if (bot) { const see = document.createElement('button'); see.type = 'button'; see.dataset.bot = bot.id; see.textContent = 'Show'; see.style.cssText = 'margin-left:8px;padding:0 8px;font-size:10.5px'; see.title = 'See the office from its eyes'; see.setAttribute('aria-label', `Show ${nameWithRole(bot, bot.nickname || bot.title)}`); from.append(see); }
     const text = document.createElement('div'); text.className = 'q'; text.textContent = d.question;
     node.append(from, text);
-    const btns = document.createElement('div'); btns.className = 'btns';
-    if (Array.isArray(d.choices) && d.choices.length) {
-      d.choices.forEach((c, i) => { const b = document.createElement('button'); b.type = 'button'; b.dataset.choice = c; b.textContent = c; if (i === 0) b.className = 'pri'; btns.append(b); });
-    } else if (d.blocking) {
+    if (d.blocking) {
+      const more = document.createElement('button'); more.type = 'button'; more.dataset.details = '1'; more.textContent = 'Details'; more.style.cssText = 'margin-left:6px;padding:0 8px;font-size:10.5px'; more.setAttribute('aria-expanded', 'false'); more.setAttribute('aria-controls', `door-info-${d.id}`);
+      from.append(more);
+      const box = document.createElement('div'); box.className = 'info'; box.id = `door-info-${d.id}`; box.hidden = true; node.append(box);
+    }
+    const ways = answerWays(d);
+    if (ways.help) { const help = document.createElement('div'); help.className = 'help'; help.textContent = ways.help; node.append(help); }
+    if (ways.box) {
       const label = document.createElement('label'); label.className = 'sr'; label.htmlFor = `door-${d.id}`; label.textContent = 'Your answer';
-      const box = document.createElement('textarea'); box.id = `door-${d.id}`; box.maxLength = 4000; box.enterKeyHint = 'send'; box.placeholder = 'Your answer. Enter sends, Shift+Enter makes a new line.';
-      const send = document.createElement('button'); send.type = 'button'; send.className = 'pri'; send.dataset.send = '1'; send.textContent = 'Send answer';
-      node.append(label, box); btns.append(send);
-    } else { const ok = document.createElement('button'); ok.type = 'button'; ok.dataset.seen = '1'; ok.textContent = 'OK, seen'; btns.append(ok); }
+      const box = document.createElement('textarea'); box.id = `door-${d.id}`; box.maxLength = 4000; box.enterKeyHint = 'send'; box.placeholder = ways.box.placeholder;
+      node.append(label, box);
+    }
+    const btns = document.createElement('div'); btns.className = 'btns';
+    for (const w of ways.buttons) {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = w.label; if (w.pri) b.className = 'pri'; if (w.title) b.title = w.title;
+      if (w.choice != null) b.dataset.choice = w.choice; if (w.send) b.dataset.send = '1'; if (w.seen) b.dataset.seen = '1'; if (w.withText) b.dataset.withText = '1'; if (w.enter) b.dataset.enter = '1';
+      btns.append(b);
+    }
     const err = document.createElement('div'); err.className = 'err'; err.setAttribute('role', 'alert');
     node.append(btns, err);
     return node;
@@ -57,6 +73,51 @@ export function createDoor({ el, app }) {
     if (!box.classList.contains('open')) { const cut = said.scrollHeight > said.clientHeight + 1; if (more.hidden === cut) more.hidden = !cut; }
   }
 
+  // What an item is about, read when its details open: the papers the company keeps for it, and the last words of
+  // the bots it concerns. An answer that comes late for an item that was read again, or that is gone, is dropped.
+  async function load(d, rec) {
+    rec.state = 'reading';
+    const st = app.state; const sides = sidesOf(d, st);
+    const [papers, ...said] = await Promise.all([
+      st?.features?.includes('door-details') ? get(`/api/door/item?id=${encodeURIComponent(d.id)}`) : null,
+      ...sides.map((b) => get(`/api/bot?id=${encodeURIComponent(b.id)}`)),
+    ]);
+    if (info.get(d.id) !== rec) return;
+    rec.papers = papers?.ok && Array.isArray(papers.data?.papers) ? papers.data.papers : [];
+    rec.sides = sides.map((b, i) => ({ bot: b.id, said: said[i]?.ok ? lastSaid(said[i].data) : null })).filter((x) => x.said);
+    rec.err = papers && !papers.ok ? papers.why : ''; rec.state = 'read';
+    render();
+  }
+  // Drawn again only when what it shows changed, so a list JB scrolls and a text he selects stay as they are.
+  function drawInfo(node, d) {
+    const box = node.querySelector('.info'); const btn = node.querySelector('[data-details]'); if (!box || !btn) return;
+    const on = shown(d); if (box.hidden === on) box.hidden = !on;
+    btn.setAttribute('aria-expanded', String(on)); const word = on ? 'Hide details' : 'Details'; if (btn.textContent !== word) btn.textContent = word;
+    if (!on) return;
+    let rec = info.get(d.id); if (!rec) { rec = { state: 'new', papers: [], sides: [], err: '', sig: null }; info.set(d.id, rec); }
+    if (rec.state === 'new') load(d, rec);
+    const st = app.state; const t = d.ticket ? st.tickets?.[d.ticket] : null;
+    const sig = JSON.stringify([rec.state, rec.papers, rec.sides, rec.err, t?.code, t?.title, rec.sides.map((x) => st.staff.find((b) => b.id === x.bot)?.nickname)]);
+    if (rec.sig === sig) return; rec.sig = sig;
+    const head = (...parts) => { const h = document.createElement('h6'); h.append(...parts); return h; };
+    const paper = (text) => { const e = document.createElement('div'); e.className = 'paper'; e.innerHTML = md(text); return e; };
+    const out = [];
+    if (t?.code) { const tk = document.createElement('button'); tk.type = 'button'; tk.className = 'tk'; tk.dataset.ticket = d.ticket; tk.textContent = t.title ? `${t.code} · ${t.title}` : t.code; tk.title = 'Open the ticket'; out.push(tk); }
+    if (rec.state !== 'read') { const p = document.createElement('p'); p.className = 'none'; p.textContent = 'Reading what this is about…'; out.push(p); }
+    for (const x of rec.papers) {
+      if (Array.isArray(x.points)) { const ol = document.createElement('ol'); for (const point of x.points) { const li = document.createElement('li'); li.textContent = String(point); ol.append(li); } out.push(head(String(x.title ?? '')), ol); continue; }
+      const fold = document.createElement('details'); const sum = document.createElement('summary'); sum.textContent = String(x.title ?? ''); fold.append(sum, paper(String(x.text ?? '')));
+      if (x.clipped) { const p = document.createElement('p'); p.className = 'none'; p.textContent = 'The file is longer. This is its start.'; fold.append(p); }
+      out.push(fold);
+    }
+    for (const x of rec.sides) {
+      const b = st.staff.find((y) => y.id === x.bot); const badge = b ? roleBadge(b) : null;
+      out.push(head(displayName(b), ...(badge ? [badge] : []), ` last said${x.said.at ? ` at ${clock(x.said.at)}` : ''}`), paper(x.said.text));
+    }
+    if (rec.state === 'read' && !rec.papers.length && !rec.sides.length) { const p = document.createElement('p'); p.className = 'none'; p.textContent = rec.err ? `The papers could not be read: ${rec.err}` : 'The company kept no more than the question above.'; out.push(p); }
+    box.replaceChildren(...out);
+  }
+
   function render() {
     const st = app.state; if (!st) return;
     const open = (st.door ?? []).filter((d) => d && !d.answer).map((d) => ({ d, kind: kindOf(d) })).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || (a.d.raisedAt ?? 0) - (b.d.raisedAt ?? 0));
@@ -64,25 +125,36 @@ export function createDoor({ el, app }) {
     const n = el.querySelector('.n'); n.hidden = !open.length; n.textContent = String(open.length);
     el.querySelector('[data-calm]').hidden = open.length > 0; el.classList.toggle('calm', need === 0);
     const ids = new Set(open.map((x) => x.d.id));
-    for (const [id, m] of made) if (!ids.has(id)) { m.node.remove(); made.delete(id); }
+    for (const [id, m] of made) if (!ids.has(id)) { m.node.remove(); made.delete(id); info.delete(id); opened.delete(id); shut.delete(id); }
     let prev = null;
     for (const { d, kind } of open) {
       const bot = d.bot ? st.staff.find((b) => b.id === d.bot) : null;
-      const sig = JSON.stringify([d.question, d.choices, d.blocking, bot?.nickname, st.tickets?.[d.ticket]?.code]);
+      const sig = JSON.stringify([d.question, d.choices, d.blocking, d.kind, bot?.nickname, st.tickets?.[d.ticket]?.code]);
       let m = made.get(d.id);
       if (!m || m.sig !== sig) { const node = build(d, kind); const typed = m?.node.querySelector('textarea')?.value; if (typed) { const box = node.querySelector('textarea'); if (box) box.value = typed; } if (m) m.node.replaceWith(node); m = { node, sig }; made.set(d.id, m); }
       if (prev ? prev.nextSibling !== m.node : items.firstChild !== m.node) items.insertBefore(m.node, prev ? prev.nextSibling : items.firstChild);
-      prev = m.node; drawAfter(m.node, d);
+      prev = m.node; drawAfter(m.node, d); drawInfo(m.node, d);
     }
   }
 
   el.addEventListener('click', async (e) => {
     const see = e.target.closest('[data-bot]'); if (see) return app.select(see.dataset.bot);
+    const tk = e.target.closest('[data-ticket]'); if (tk) return app.openTicket?.(tk.dataset.ticket);
+    const det = e.target.closest('[data-details]');
+    if (det) {
+      // Opening the details brings JB to his own desk, where everything that waits for him is open, and puts the
+      // caret where he answers. Shutting them leaves him where he is.
+      const row = det.closest('.item'); const id = row.dataset.id; const d = (app.state?.door ?? []).find((x) => x.id === id); if (!d) return;
+      if (shown(d)) { shut.add(id); opened.delete(id); render(); return; }
+      shut.delete(id); opened.add(id); info.delete(id); app.toDesk?.(); render();
+      (row.isConnected ? row : made.get(id)?.node)?.querySelector('textarea')?.focus({ preventScroll: true });
+      return;
+    }
     const more = e.target.closest('[data-more]');
     if (more) { const box = more.closest('.after'); const on = !box.classList.contains('open'); box.classList.toggle('open', on); more.setAttribute('aria-expanded', String(on)); more.textContent = on ? 'Show less' : 'Show all'; return; }
     const node = e.target.closest('.item'); const b = e.target.closest('button'); if (!node || !b) return;
     const err = node.querySelector('.err'); const body = { id: node.dataset.id };
-    if (b.dataset.choice != null) body.choice = b.dataset.choice;
+    if (b.dataset.choice != null) { body.choice = b.dataset.choice; if (b.dataset.withText) { const words = node.querySelector('textarea')?.value.trim(); if (words) body.text = words; } } // his words go with the button
     else if (b.dataset.send) { body.text = node.querySelector('textarea').value.trim(); if (!body.text) { err.textContent = 'Write your answer first.'; return; } }
     else if (b.dataset.seen) body.text = 'seen';
     else return;
@@ -97,8 +169,9 @@ export function createDoor({ el, app }) {
   el.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.isComposing || e.keyCode === 229 || !e.target.matches('.item textarea')) return;
     e.preventDefault(); if (e.repeat) return;
-    const send = e.target.closest('.item').querySelector('[data-send]'); if (send && !send.disabled) send.click();
+    const send = e.target.closest('.item').querySelector('[data-send], [data-enter]'); if (send && !send.disabled) send.click();
   });
 
-  return { render };
+  // open(id): the details of that item are open from now on, also away from JB's desk.
+  return { render, open: (id) => { shut.delete(id); opened.add(id); } };
 }

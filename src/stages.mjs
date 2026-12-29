@@ -42,8 +42,8 @@ export function placeTicket(f, ticket, cfg) {
 }
 
 const DEADLOCK = {
-  plan: 'The Senior and the TA/QA did not agree on the plan in three rounds. Read plan.md and plan-verdict.json and say how to go on.',
-  check: 'The double check found issues three times. Read check-verdict.json and say how to go on.',
+  plan: 'The Senior and the TA/QA did not agree on the plan in three rounds. Say how to go on: your words go to the Senior.',
+  check: 'The double check found issues three times. Say how to go on: your words go to the Senior.',
 };
 
 // → { step, rounds, asks, returnTo } | { retry: true } | { finish: true } | { escalate: { kind, question } }
