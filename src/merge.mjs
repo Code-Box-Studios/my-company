@@ -81,7 +81,10 @@ export function createMerge({ stateDir, limitMs = 120_000, before = null, env: g
   const elsewhere = ({ fetch, push }, url) => (fetch.length !== 1 || fetch[0] !== url || push.some((u) => u !== url) ? 'the address of `origin` in the repository is not the one in the company\'s settings' : null);
 
   const atOf = (repo, url, who, objects) => ({ repo, url, who, objects, dir: path.join(stateDir, 'land', `${crypto.createHash('sha256').update(`${repo}\0${url}`).digest('hex').slice(0, 16)}.git`) });
-  async function make(at, objects) {
+  // One after the other for each of them: two that open it for the first time would take each other's files away.
+  const making = new Map();
+  function make(at, objects) { const p = (making.get(at.dir) ?? Promise.resolve()).then(() => made(at, objects)); making.set(at.dir, p.catch(() => {})); return p; }
+  async function made(at, objects) {
     fs.mkdirSync(path.dirname(at.dir), { recursive: true, mode: 0o700 });
     if (!fs.existsSync(path.join(at.dir, 'HEAD'))) {
       const fresh = `${at.dir}.${process.pid}.new`; rmNoFollow(fresh); rmNoFollow(at.dir);

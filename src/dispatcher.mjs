@@ -999,7 +999,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const shut = (m) => m.state === 'waiting' && m.ticket == null && m.to && !writable(staffBot(m.to));
     if (msgs().some(shut)) await store.update((st) => { for (const m of st.chat ?? []) if (shut(m)) m.state = 'failed'; });
     // Bots with no ticket answer from their seat.
-    const seats = [...new Set(msgs().filter((m) => m.state === 'waiting' && m.ticket == null && m.to).map((m) => m.to))].filter((id) => !turns.has(id) && !holderOf(staffBot(id)));
+    const seats = [...new Set(msgs().filter((m) => m.state === 'waiting' && m.ticket == null && m.to && !ofJob(store.get(), m)).map((m) => m.to))].filter((id) => !turns.has(id) && !holderOf(staffBot(id)));
     await Promise.all([...Object.values(store.get().tickets).filter((t) => t.team != null).map((t) => kick(t.id)), ...seats.map((id) => seat(id)), ...asked().map((id) => talk(id))]);
   }
 
@@ -1056,7 +1056,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     if (!ready) return { ok: false, busy: true, why: 'the Dispatcher is still starting' };
     if (b && !writable(b)) return { ok: false, why: `${b.id} starts its work in phase ${b.phase}: it cannot be written to yet` };
     if (!b || turns.has(botId) || holderOf(b)) return { ok: false, busy: true, why: `${botId} is not free at its seat` };
-    const messages = msgs().filter((m) => m.to === botId && m.ticket == null && m.state === 'waiting').sort((x, y) => x.at - y.at);
+    const messages = msgs().filter((m) => m.to === botId && m.ticket == null && m.state === 'waiting' && !ofJob(store.get(), m)).sort((x, y) => x.at - y.at);
     if (!messages.length) return { ok: false, why: 'no message waits' };
     const dir = path.join(cfg.stateDir, 'seats', botId); const none = path.join(cfg.stateDir, 'seats', '.no-memory');
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.mkdirSync(none, { recursive: true, mode: 0o700 });
@@ -1111,10 +1111,13 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   // Work the company itself gives to a bot: the conflicts of a merge, for the Development Claude. Nothing is made
   // ready before the slot is taken, so a pause, a hold or a busy PC costs nothing. `solve` names what it is for.
   const slots = new Map(); // attempt → { solve, stopped, over, end }
+  // JB wrote it into a merge that is still being solved: it is for that merge, and goes into its next turn. When the merge
+  // is solved or nobody's any more, the bot reads it at its seat.
+  const ofJob = (st, m) => Boolean(m.solve) && Object.values(st.tickets).some((t) => t.land?.state === 'solve' && t.land.solve?.id === m.solve);
 
   // mark(st, attempt): written in the very update that takes the slot.
   async function takeSlot(botId, { ticket = null, solve, mark = null }) {
-    const b = staffBot(botId); if (!b) return { ok: false, busy: false, why: `there is no bot ${botId}` };
+    const b = staffBot(botId); if (b?.role !== 'branch' || b.team != null || b.phase > 1) return { ok: false, busy: false, why: `${botId} takes no job` };
     const s = { solve, stopped: false }; s.over = new Promise((done) => { s.end = done; });
     const r = await admission.start({ kind: 'job', bot: botId, ticket, solve, mark }, async (attempt) => {
       slots.set(attempt, s); ends.add(s.over); s.over.finally(() => ends.delete(s.over));
@@ -1122,8 +1125,10 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       running.set(attempt, { stop: async () => { s.stopped = true; while (slots.has(attempt)) { await stopAttempt(attempt); await Promise.race([s.over, new Promise((next) => { setTimeout(next, 200); })]); } }, ticket, bot: botId });
       return attempt;
     });
-    return r.ok ? { ok: true, b, s, attempt: r.attempt, release: r.release } : { ok: false, busy: Boolean(r.busy), why: r.why };
+    if (!r.ok) return { ok: false, busy: Boolean(r.busy), why: r.why }; const o = { ok: true, b, s, attempt: r.attempt, release: r.release };
+    if (s.stopped) { await dropSlot(o); return CUT; } return o;
   }
+  const CUT = { ok: false, busy: true, why: 'it was stopped' };
   const leaveSlot = (attempt, s) => { running.delete(attempt); slots.delete(attempt); s.end(); again(); };
   async function dropSlot({ attempt, s, release }) { release(); try { await store.update((st) => { delete st.attempts[attempt]; }); } finally { leaveSlot(attempt, s); } }
 
@@ -1140,10 +1145,11 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   async function job(botId, { ticket = null, code = null, solve, step, prepare, prompt, session = null, onSession = () => {}, mark = null }) {
     const o = await takeSlot(botId, { ticket, solve, mark }); if (!o.ok) return o; const { b, s, attempt, release } = o;
     let made; try { made = await prepare(attempt); } catch (e) { made = { ok: false, why: String(e?.message ?? e) }; }
-    if (s.stopped || !made?.ok) { await dropSlot(o); return { ok: false, busy: s.stopped, why: s.stopped ? 'it was stopped' : made?.why ?? 'its folder could not be made', made }; }
+    if (s.stopped || !made?.ok) { await dropSlot(o); return s.stopped ? CUT : { ok: false, busy: false, why: made?.why ?? 'its folder could not be made', made }; }
     const { dir } = made; const own = settings(store.get(), cfg, botId); const repo = ticket ? repoOf(tk(ticket)) : null; const resume = Boolean(session?.live && session.id); let ids = []; let turn;
     try {
-      await store.update((st) => { const wait = (st.chat ?? []).filter((m) => m.to === botId && m.ticket == null && m.state === 'waiting').sort((x, y) => x.at - y.at); ids = wait.map((m) => m.id); take(st, ids, attempt, {}); if (st.attempts[attempt]) st.attempts[attempt].messages = ids; });
+      await store.update((st) => { const wait = (st.chat ?? []).filter((m) => m.to === botId && m.ticket == null && m.state === 'waiting' && (m.solve === solve || !ofJob(st, m))).sort((x, y) => x.at - y.at); ids = wait.map((m) => m.id); take(st, ids, attempt, { solve }); if (st.attempts[attempt]) st.attempts[attempt].messages = ids; });
+      if (s.stopped) { await store.update((st) => { unsend(st, attempt, false); }); await dropSlot(o); return CUT; }
       turn = runner.startTurn({
         bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', cwd: dir, attempt, sessionId: resume ? session.id : b.engine === 'claude' ? crypto.randomUUID() : null, resume, model: own.model, effort: own.effort,
         ctx: { worktree: dir, memoryDir: (repo && memory?.dir(repo)) ?? path.join(cfg.stateDir, 'no-memory'), skillsDir: cfg.skillsDir, repoGit: path.join(dir, '.git'), tools: cfg.tools, home: os.homedir(), engineHome: path.join(cfg.stateDir, 'codex-home') },
@@ -1256,7 +1262,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     await store.update((st) => {
       const a = st.attempts[cur.attempt]; const x = (st.chat ?? []).find((y) => y.id === id);
       if (!a || !x) return; // the turn has ended meanwhile: the message waits and is delivered again
-      Object.assign(x, { state: 'sent', attempt: cur.attempt, ...(cur.ticket && !cur.solve ? { ticket: cur.ticket } : {}) }); // a bot with a job is on no team: what is said to it stays its own
+      Object.assign(x, { state: 'sent', attempt: cur.attempt, ...(cur.solve ? { solve: cur.solve } : cur.ticket ? { ticket: cur.ticket } : {}) }); // a bot with a job is on no team: a ticket on the message would leave it with nobody
       a.messages = [...(a.messages ?? []), id];
     });
     return msgs().find((x) => x.id === id)?.state === 'sent';

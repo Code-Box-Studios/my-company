@@ -42,6 +42,10 @@ test('opening the company\'s own repository again touches nothing in it, because
   await w.place(); assert.equal((await w.m.reach({ repo: w.at.repo, url: w.remote })).ok, true); assert.deepEqual(now(), was);
   for (const f of files) { const text = fs.readFileSync(f, 'utf8'); fs.writeFileSync(f, 'x'); const { ino } = fs.statSync(f); await w.place(); assert.equal(fs.readFileSync(f, 'utf8'), text); assert.notEqual(fs.statSync(f).ino, ino, 'a new file in its place, never a half written one'); } assert.deepEqual(all(), list);
 });
+test('many open it at once for the first time: it is made once, and all of them get it', async (t) => {
+  const w = await world(t); fs.rmSync(path.dirname(w.at.dir), { recursive: true }); const all = await Promise.all([...Array.from({ length: 10 }, () => w.place()), ...Array.from({ length: 5 }, () => w.m.reach({ repo: w.at.repo, url: w.remote }))]); assert.ok(all.every((r) => r.ok), JSON.stringify(all.filter((r) => !r.ok)));
+  assert.deepEqual(fs.readdirSync(path.dirname(w.at.dir)), [path.basename(w.at.dir)]); assert.equal((await w.m.git(w.at, ['cat-file', '-t', w.work])).out.trim(), 'commit');
+});
 test('a conflict names its files and makes no commit', async (t) => {
   const odd = 'a "b"\nc é.txt'; const w = await world(t, { more: { [odd]: 'x\n' } }); git(w.repo, 'switch', '-q', BRANCH); const work = commit(w.repo, odd, 'mine\n'); git(w.repo, 'switch', '-q', 'main');
   const dev = other(w, odd, 'theirs\n', 'development'); await w.m.fetchTips(w.at, BRANCH); const p = await w.m.preview(w.at, { development: dev, tip: work }); assert.deepEqual([p.clean, p.conflicts], [false, [odd]]);

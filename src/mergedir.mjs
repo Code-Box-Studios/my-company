@@ -73,10 +73,15 @@ export function createMergeDir({ cfg, merge, sandboxed = realSandboxed, env: giv
     for (const args of [['read-tree', tree], ['checkout-index', '--all', '--quiet']]) { const r = await inDir(at, dir, attrs, index, args); if (!r.ok) return `the files of the merge could not be laid out: ${tail(r.err, 4)}`; }
     return null;
   });
+  // The settings file as a bot may see it. → { from, text } | {} without one | { bad: why }
+  function settingsFor(repoCfg) {
+    const from = settingsOf(repoCfg); if (!from) return {}; const source = path.join(repoCfg.path, from); if (!lst(source)?.isFile()) return { bad: `${from} is missing in ${repoCfg.path}` };
+    return { from, text: safeSettings(fs.readFileSync(source, 'utf8'), repoCfg.setup.env.keep) };
+  }
   // What is no part of the merge and still needed to work in it: the packages of `development`, and the safe settings.
   async function furnish(at, { dir, development, repoCfg, attempt }) {
-    const { env, install } = repoCfg.setup; const from = settingsOf(repoCfg); const settings = from ? path.join(dir, from) : null;
-    if (settings && !lst(settings)) { const source = path.join(repoCfg.path, from); if (!lst(source)?.isFile()) return `${from} is missing in ${repoCfg.path}`; fs.mkdirSync(path.dirname(settings), { recursive: true }); fs.writeFileSync(settings, safeSettings(fs.readFileSync(source, 'utf8'), env.keep), { mode: 0o600, flag: 'wx' }); }
+    const { install } = repoCfg.setup; const own = settingsFor(repoCfg); if (own.bad) return own.bad;
+    if (own.from) { const settings = path.join(dir, own.from); fs.mkdirSync(path.dirname(settings), { recursive: true }); fs.writeFileSync(settings, own.text, { mode: 0o600, flag: 'wx' }); }
     if (!install.length) return null;
     const r = await installed({ repoCfg, repo: repoCfg.path, git: at.dir, base: development, deps: { stateDir, tools, sandboxed, env: given, attempt } }, async (cache) => {
       for (const [rel, entries] of cache.folders) { const bad = await copyModules({ cache: cache.dir, rel, entries, worktree: dir, staging: path.join(path.dirname(dir), 'node_modules.staging') }); if (bad) return bad; }
@@ -99,7 +104,10 @@ export function createMergeDir({ cfg, merge, sandboxed = realSandboxed, env: giv
   // The bot's folder. One that was laid for the same two commits is used again, with what the bot did in it.
   // → { ok, dir } | { ok: false, why, clean?, retry? }. clean: there is nothing to solve.
   async function lay(at, { solve, code, development, tip, repoCfg, attempt }) {
-    const top = home(solve); const dir = path.join(top, 'work'); const file = path.join(top, 'laid.json'); const want = JSON.stringify({ code, development, tip });
+    const top = home(solve); const dir = path.join(top, 'work'); const file = path.join(top, 'laid.json'); const own = settingsFor(repoCfg); if (own.bad) return no(own.bad, { retry: true });
+    // The settings belong to it: a key JB does not allow any more must not stay in a folder that is used again. They are not
+    // written over in there, because the bot may have put a link in their place.
+    const want = JSON.stringify({ code, development, tip, settings: own.text == null ? null : crypto.createHash('sha256').update(`${own.from}\0${own.text}`).digest('hex') });
     let laid = null; try { laid = fs.readFileSync(file, 'utf8'); } catch { /* none, or one that was cut */ }
     if (laid === want && lst(top)?.isDirectory() && lst(dir)?.isDirectory()) return { ok: true, dir };
     rmNoFollow(top); const p = await merge.preview(at, { development, tip }); if (!p.ok) return no(p.why, { retry: true }); if (p.clean) return no('it merges without conflicts', { clean: true }); const seen = await open(at, p.tree, repoCfg); if (seen) return no(seen);
