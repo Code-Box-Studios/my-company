@@ -61,13 +61,16 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     if (id) { record('land-asked', { ticket: t.id, kind: card.kind, door: id }); emit({ type: 'door', id, ticket: t.id }); }
     return 'wait';
   }
-  const held = (t, why) => ask(t, landCard('merge-held', { why, of: { gen: t.land.gen, work: t.land.tip } }));
+  const held = (t, why, more = {}) => ask(t, landCard('merge-held', { why, of: { gen: t.land.gen, work: t.land.tip, ...more } }));
 
-  // The commit is in development. Is there more of the ticket that is not? → 'here', in its folder | 'there', on its
-  // branch at the address | null
+  // The newest merge into development that the address confirmed to the company.
+  const sentOf = (l, tip = null) => [...(l?.written ?? [])].reverse().find((e) => e.name === TARGET && (tip == null || e.work === tip)) ?? null;
+  // The commit is in development. Is something of the ticket left? → 'here', a newer commit in its folder | 'there',
+  // one on its branch at the address | 'gone', the branch the company sent is not there any more | null
   async function more(t, at, f, tip) {
     const head = t.worktree && fs.existsSync(t.worktree) ? git.head(t.worktree) : null; if (head && head !== tip && !(await inside(at, f.development, head))) return 'here';
-    return f.remote && f.remote !== tip && !(await inside(at, f.development, f.remote)) ? 'there' : null;
+    if (!f.remote) return sentOf(t.land, tip) ? 'gone' : null; // JB may merge a branch that was never sent, or take it away after
+    return f.remote !== tip && !(await inside(at, f.development, f.remote)) ? 'there' : null;
   }
   // The one update that ends a ticket: it is in development, its bots are free, and the record says how it got there.
   // rest: what more() found. Then the merge is on record and the ticket goes on: JB is asked about the rest.
@@ -75,12 +78,12 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     let merged = null; let known = false;
     await patch(t.id, t.land.gen, (x, st, l) => {
       if (x.stage !== 'built' || x.team != null) return; known = x.merged?.tip === tip;
-      const w = [...(l.written ?? [])].reverse().find((e) => e.name === TARGET && e.work === tip) ?? null; merged = { tip, commit: w?.sha ?? null, by: w ? 'company' : 'hand', at: now() };
+      const w = sentOf(l, tip); merged = { tip, commit: w?.sha ?? null, by: w ? 'company' : 'hand', at: now() };
       if (known) merged = x.merged; x.merged = merged; if (rest) { if (rest === 'here') { away(st, x, 'there is a newer commit', now()); x.land = blank(l); } return; }
       away(st, x, 'it is in development', now()); x.land = { ...blank(null), state: 'done', tip }; x.kept = null; x.releasedAt = now();
     });
     if (merged && !known) record('merged', { ticket: t.id, ...merged }); if (!merged) return 'wait'; if (rest === 'here') return 'again';
-    if (rest) return held(t, `It is in development, but its branch ${t.branch} on GitHub has commits that development does not have.`);
+    if (rest) return held(t, rest === 'gone' ? `Its branch ${t.branch} is not on GitHub any more, and the pull request needs it. Put it back, or finish the ticket without it.` : `Its branch ${t.branch} on GitHub has commits that development does not have.`, { work: tip, rest });
     proof.keep(t.id, 1); poke(); return 'wait';
   }
 
@@ -108,6 +111,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
   async function answered(t, card) {
     const act = card.answer.gone ? null : actOf(card); const gen = t.land.gen; const of = card.ask?.of;
     if (act === 'merge' && of?.gen === gen && of.work === t.land.tip) { await patch(t.id, gen, (x, st, l) => { l.state = 'go'; l.approved = approvedOf(of); l.why = null; l.nextAt = null; l.tries = 0; }); record('land-approved', { ticket: t.id, work: of.work }); return 'again'; }
+    if (act === 'finish' && of?.gen === gen && of.rest && (!fs.existsSync(t.worktree ?? '') || git.head(t.worktree) === of.work)) return done(t, of.work);
     if (act === 'mine') { await patch(t.id, gen, (x, st, l) => { Object.assign(l, { state: 'mine', card: null, approved: null, readAt: readAt() }); }); return 'wait'; }
     if (act === 'back' && card.answer.text) { const r = await dispatcher.rework(t.id, card.answer.text, { by: 'JB' }); if (r.ok) return 'wait'; }
     return anew(t);
@@ -120,7 +124,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     const p = await merge.place(repo.path, repo.land); if (!p.ok) return plain ? seen() : anew(t);
     if (l.approved && (l.approved.repo !== p.at.repo || l.approved.url !== p.at.url || l.approved.branch !== t.branch)) return seen(); // approved for another place: this one says nothing about it
     const f = await merge.fetchTips(p.at, t.branch); if (!f.ok) return seen(); const tip = l.state === 'mine' ? git.head(t.worktree) ?? l.tip : l.tip;
-    if (tip && await inside(p.at, f.development, tip)) { const rest = l.state === 'mine' ? null : await more(t, p.at, f, tip); return rest === 'there' && card?.kind === 'merge-held' && !card.answer ? seen() : done(t, tip, rest); } // he takes care of it himself, or has been told already
+    if (tip && await inside(p.at, f.development, tip)) { const rest = l.state === 'mine' ? null : await more(t, p.at, f, tip); return rest && rest === card?.ask?.of?.rest && !card.answer ? seen() : done(t, tip, rest); } // he takes care of it himself, or has been told already
     if (plain || f.development === l.seen) return seen();
     if ((await view(p.at, t, f, l.tip)).print !== l.print) return anew(t);
     await patch(t.id, l.gen, (x, st, y) => { y.seen = f.development; }); return seen(); // it moved, and what JB was told still holds
@@ -161,16 +165,18 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
   }
 
   // The repository has no `land` in the settings any more: nothing is asked and nothing is sent. A merge that got
-  // through still ends its ticket.
-  async function withdrawn(t, tip = null) {
-    if (tip && t.stage === 'built' && t.team == null && (!fs.existsSync(t.worktree ?? '') || git.head(t.worktree) === tip)) return done(t, tip);
-    await patch(t.id, t.land.gen, (x, st) => { away(st, x, 'the company does not merge for this repository any more', now()); x.land = null; }); poke(); return 'wait';
+  // through still ends its ticket, or is on record when there is newer work.
+  async function withdrawn(t) {
+    const w = sentOf(t.land); if (w && t.stage === 'built' && t.team == null && (!fs.existsSync(t.worktree ?? '') || git.head(t.worktree) === w.work)) return done(t, w.work);
+    let merged = null;
+    await patch(t.id, t.land.gen, (x, st) => { away(st, x, 'the company does not merge for this repository any more', now()); if (w && x.merged?.tip !== w.work) x.merged = merged = { tip: w.work, commit: w.sha, by: 'company', at: now() }; x.land = null; });
+    if (merged) record('merged', { ticket: t.id, ...merged }); poke(); return 'wait';
   }
 
   async function settle(t) {
     const w = t.land.writing; const p = await merge.reach({ repo: w.repo, url: w.url }); if (!p.ok) return later(t, p.why);
     const r = await merge.settle(p.at, w); if (r.outcome === 'unknown') return later(t, `It is not known yet whether GitHub took it: ${r.why}`);
-    await end(t.id, w, r.outcome); if (!landOf(cfg, t)) return withdrawn(tk(t.id), r.outcome === 'written' && w.name === TARGET ? w.work : null);
+    await end(t.id, w, r.outcome); if (!landOf(cfg, t)) return withdrawn(tk(t.id));
     await patch(t.id, t.land.gen, (x, st, l) => { l.why = null; l.nextAt = null; l.tries = 0; }); poke();
     return 'again';
   }

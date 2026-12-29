@@ -6,7 +6,7 @@ import { plays, cleanupWorlds } from './helpers/world.mjs';
 import { rig, id, MERGE, BACK, MINE } from './helpers/landing-rig.mjs';
 import { git } from './helpers/repo.mjs';
 import { whyNot } from '../src/landing.mjs';
-import { answer } from '../src/door.mjs';
+import { answer, open } from '../src/door.mjs';
 import { wordsFor } from '../src/words.mjs';
 
 test.after(cleanupWorlds);
@@ -110,34 +110,6 @@ test('the server refuses, and development keeps moving', async () => {
 test('two finished tickets: two merges, one after the other', async () => { const w = await rig(); await w.build('t1'); await w.build('t2'); for (const c of w.cards()) await w.say(MERGE, null, c); await w.rest(); assert.deepEqual([w.t('t1').land.state, w.t('t2').land.state, w.merges()], ['done', 'done', 2]); });
 test('a ticket that was finished before the company could merge is asked about, a released one is not', async () => {
   const w = await rig(); await w.build('t1'); await w.build('t2'); await w.store.update((st) => { for (const k of ['t1', 't2']) { st.tickets[k].land = null; for (const d of st.door) if (d.ticket === k) d.answer = { gone: 'x', at: 1 }; } st.tickets.t2.kept = null; }); await w.again(plays()); await w.rest(); assert.equal(w.card().ticket, 't1'); assert.equal(w.t('t2').land, null);
-});
-test('a commit of another branch holds the ticket, also when the address has it, and a branch that goes away hides nothing', async () => {
-  const foreign = (w) => { w.theirs('foreign.txt', 'x\n'); git(w.dev, 'switch', '-q', '-C', 'other', 'origin/main'); fs.writeFileSync(path.join(w.dev, 'theirs.txt'), 'x\n'); git(w.dev, 'add', '-A'); git(w.dev, ...id, 'commit', '-q', '-m', 'of somebody else'); git(w.dev, 'push', '-q', 'origin', 'other:temp'); const t = w.t(); git(w.r.repo, 'fetch', '-q', 'origin', 'temp'); git(t.worktree, 'merge', '-q', '--no-edit', git(w.r.repo, 'rev-parse', 'FETCH_HEAD')); };
-  const w = await rig(); await w.build(); foreign(w); await w.listed(); await w.rest(); const c = w.card(); assert.ok(!c.choices.includes(MERGE)); assert.match(c.ask.lines.join(' '), /came in from elsewhere: "of somebody else"/); assert.equal(w.merges(), 0);
-});
-test('a card that did not name a commit sends nothing: JB is asked again', async () => {
-  const w = await rig(); const t = await w.build(); const c = w.card(); await w.store.update((st) => { st.door.find((d) => d.id === c.id).ask.of.commits = []; }); await w.press(MERGE); assert.deepEqual([w.merges(), w.ref(t.branch), w.t().land.state], [0, null, 'ask']); assert.notEqual(w.card().id, c.id); assert.deepEqual(w.card().ask.of.commits, [w.tip()]);
-});
-test('a newer commit between the two writes: the old one does not close the ticket', async () => {
-  const w = await rig(); const t = await w.build(); const old = w.tip(); w.between(() => { fs.writeFileSync(path.join(t.worktree, 'late.txt'), 'x\n'); git(t.worktree, 'add', 'late.txt'); git(t.worktree, 'commit', '-q', '-m', 'late'); }); await w.press(MERGE);
-  assert.deepEqual([w.ref(t.branch), w.merges(), w.t().kept], [old, 0, 1]); assert.equal(w.card().ask.of.work, w.tip()); await w.press(MERGE); assert.deepEqual([w.t().land.state, w.merges(), w.ref(t.branch)], ['done', 1, w.tip()]);
-  // The branch at the address went on: development does not get the older commit either.
-  const v = await rig(); const u = await v.build(); v.between(() => { v.theirs('late.txt', 'x\n', u.branch); }); await v.press(MERGE); assert.deepEqual([v.merges(), v.t().kept, v.card().kind], [0, 1, 'merge-held']); assert.match(v.card().ask.why, /has commits that this version does not have/);
-});
-test('a newer commit in the moment the merge is sent: the merge is on record, and the rest is asked about', async () => {
-  const late = (w, t) => { fs.writeFileSync(path.join(t.worktree, 'late.txt'), 'x\n'); git(t.worktree, 'add', 'late.txt'); git(t.worktree, 'commit', '-q', '-m', 'late'); }; const second = (w, fn) => { let n = 0; w.hook.fn = (a) => { if (a[0] === 'push') { n += 1; if (n === 2) { w.hook.fn = null; fn(); } } return null; }; };
-  const w = await rig(); const t = await w.build(); const old = w.tip(); second(w, () => late(w, t)); await w.press(MERGE); assert.equal(w.merges(), 1); assert.deepEqual([w.t().merged.tip, w.t().merged.by, w.t().kept, w.card().ask.of.work], [old, 'company', 1, w.tip()]); assert.equal(w.t().releasedAt ?? null, null);
-  await w.press(MERGE); assert.deepEqual([w.t().land.state, w.merges(), w.t().merged.tip, w.t().kept], ['done', 2, w.tip(), null]);
-});
-test('merged by hand while the branch at the address has more: it says so once, and JB ends it', async () => {
-  const w = await rig(); const t = await w.build(); w.byHand(); git(w.r.repo, 'push', '-q', 'origin', `${w.tip()}:refs/heads/${t.branch}`); w.theirs('more.txt', 'x\n', t.branch); await w.listed(); await w.rest(); const c = w.card(); assert.equal(c.kind, 'merge-held'); assert.match(c.ask.why, /development does not have/); assert.equal(w.t().kept, 1); assert.equal(w.t().merged.by, 'hand');
-  await w.listed(); await w.rest(); assert.equal(w.card().id, c.id, 'no new card for the same thing'); await w.press(MINE); await w.listed(); await w.rest(); assert.deepEqual([w.t().land.state, w.t().kept], ['done', null]);
-});
-test('`land` is taken out of the settings: what is on its way is still settled, a card that nobody would read is taken away', async () => {
-  const unheard = (w) => { let n = 0; w.hook.fn = (a) => { if (a[0] === 'push') n += 1; return n >= 2 && a[0] === 'ls-remote' ? { ok: false, code: 128, out: '', err: 'fatal: gone' } : null; }; };
-  const w = await rig(); await w.build(); unheard(w); await w.press(MERGE); assert.ok(w.t().land.writing); w.cfg.repos[0].land = null; await w.again(plays()); w.hook.fn = null; w.later(20); await w.rest(); assert.deepEqual([w.t().land.state, w.t().kept, w.t().merged.commit, w.merges()], ['done', null, w.ref('development'), 1]);
-  const v = await rig(); await v.build(); unheard(v); await v.press(MERGE); await v.d.rework('t1', 'QA says no'); v.cfg.repos[0].land = null; await v.again(plays()); v.hook.fn = null; v.later(20); await v.rest(); assert.deepEqual([v.t().stage, v.t().land ?? null], ['built', null]); assert.deepEqual(v.cards(), []);
-  const u = await rig(); await u.build(); const c = u.card(); u.cfg.repos[0].land = null; await u.again(plays()); await u.rest(); assert.deepEqual([u.cards().length, u.t().land ?? null, u.t().stage, u.t().kept], [0, null, 'built', 1]); await assert.rejects(() => answer(u.store, c.id, { choice: MERGE })); assert.equal(u.merges(), 0);
 });
 test('rework and a queue wait while something may be on its way', async () => {
   const w = await rig(); await w.build(); await w.say(MERGE); let n = 0; w.hook.fn = (a) => { if (a[0] === 'push') n += 1; return n === 2 && a[0] === 'ls-remote' ? { ok: false, code: 128, out: '', err: 'fatal: gone' } : null; }; await w.rest(); assert.ok(w.t().land.writing); await w.d.rework('t1', 'QA says no'); await w.rest(); assert.deepEqual([w.t().stage, w.t().team], ['queued', null]); assert.ok(w.t().land.writing);

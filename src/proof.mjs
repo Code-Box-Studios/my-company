@@ -27,7 +27,7 @@ export function createProof({ stateDir, now = Date.now }) {
     const from = ticketDir(t.worktree, t.code); const read = (name, max = 400_000) => readCapped(t.worktree, path.join(from, name), max);
     const cv = object(read(FILES.check)); const about = cv?.head === work; const recorded = t.attempts?.check ?? null;
     const check = about && cv.verdict === 'clean' && recorded && cv.attempt === recorded ? 'clean' : t.taken?.work === work ? 'accepted' : 'missing';
-    if (there && check === 'missing') return there; const said = about && check !== 'missing'; // what the TA/QA wrote is about the commit it checked, and about no other
+    if (there && check === 'missing') return there; const said = about && check !== 'missing' && Boolean(recorded) && cv.attempt === recorded; // what the TA/QA wrote is about the commit it checked, in the turn the company took
     fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 }); for (const n of fs.readdirSync(path.dirname(dir))) if (n.endsWith('.new')) rmNoFollow(path.join(path.dirname(dir), n)); // what a stop left half done
     const fresh = `${dir}.${crypto.randomUUID()}.new`; fs.mkdirSync(path.join(fresh, 'pictures'), { recursive: true, mode: 0o700 });
     const names = []; let size = 0; const shots = path.join(from, FILES.pictures); let list = []; if (insideWorktree(t.worktree, shots)) try { list = fs.readdirSync(shots).filter((n) => PICTURE.test(n)).sort(); } catch { /* it took none */ }
@@ -38,7 +38,8 @@ export function createProof({ stateDir, now = Date.now }) {
         fs.writeFileSync(path.join(fresh, 'pictures', n), fs.readFileSync(fd), { mode: 0o600 }); names.push(n); size += st.size;
       } catch { /* a link, or gone */ } finally { if (fd != null) fs.closeSync(fd); }
     }
-    const proof = { work, attempt: check === 'clean' ? recorded : null, check, points: said ? pointsOf(cv.points) : [], summary: said ? words(object(read('double-check.json'))?.summary, 4000) : '', pictures: names.length ? 'taken' : facts.visible ? 'waived' : 'not needed', why: said ? words(cv.noPictures, 500) : '', names, at: now() };
+    const proof = { work, attempt: check === 'clean' ? recorded : null, check, points: said ? pointsOf(cv.points) : [], summary: said && t.checked?.attempt === recorded ? words(t.checked.summary, 4000) : '', // not from its file: a later turn that stopped writes that anew
+      pictures: names.length ? 'taken' : facts.visible ? 'waived' : 'not needed', why: said ? words(cv.noPictures, 500) : '', names, at: now() };
     fs.writeFileSync(path.join(fresh, 'proof.json'), JSON.stringify(proof), { mode: 0o600 }); if (there) rmNoFollow(dir); fs.renameSync(fresh, dir); keep(t.id, KEEP);
     return proof;
   }

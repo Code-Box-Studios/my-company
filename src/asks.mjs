@@ -13,16 +13,17 @@ export const FIX_WORK = 'Fix what it found';
 export const MERGE = 'Merge into development';
 export const SEND_BACK = 'Send it back';
 export const MERGE_MINE = 'I merge it myself';
+export const FINISH = 'Finish the ticket';
 // The cards of a finished ticket (src/landing.mjs). What JB answers on them is for the company, not for a bot's brief.
 export const LANDING = new Set(['review', 'conflict', 'merge-held']);
 
 // What the company does by itself when JB picks one of its own options. The option carries it as `act`; an option a
 // bot wrote never does, so what a bot calls its option decides nothing.
-const ACT = { [SKIP_PICTURES]: 'skip-pictures', [KEEP_PLAN]: 'keep-plan', [ACCEPT_WORK]: 'accept-work', [MERGE]: 'merge', [SEND_BACK]: 'back', [MERGE_MINE]: 'mine' };
+const ACT = { [SKIP_PICTURES]: 'skip-pictures', [KEEP_PLAN]: 'keep-plan', [ACCEPT_WORK]: 'accept-work', [MERGE]: 'merge', [SEND_BACK]: 'back', [MERGE_MINE]: 'mine', [FINISH]: 'finish' };
 const own = (label, means) => ({ label, means, ...(ACT[label] ? { act: ACT[label] } : {}) });
 const ACCEPTED = 'No further check runs. The ticket moves to dev review with the work as it is now.';
 // The names the company's options have. A bot's option with such a name is shown as the bot's.
-const OURS = new Set([SKIP_PICTURES, TAKE_PICTURES, FOLLOW_CHECK, KEEP_PLAN, ACCEPT_WORK, FIX_WORK, MERGE, SEND_BACK, MERGE_MINE, 'Drop it', 'Drop the ticket', 'Try again'].map((x) => x.toLowerCase()));
+const OURS = new Set([SKIP_PICTURES, TAKE_PICTURES, FOLLOW_CHECK, KEEP_PLAN, ACCEPT_WORK, FIX_WORK, MERGE, SEND_BACK, MERGE_MINE, FINISH, 'Drop it', 'Drop the ticket', 'Try again'].map((x) => x.toLowerCase()));
 // The card's form. An open item with an older one gets a new card when the company starts.
 export const CARD = 3;
 // What JB's answer to an item does by itself. Only a bot's question can hold options that are not the company's.
@@ -142,6 +143,7 @@ export function landCard(kind, { of = null, problems = [], conflicts = [], gain 
   const back = { ...own(SEND_BACK, 'Write below what has to change. The same bots change it, check it again, and then ask you again.'), words: true };
   const mine = own(MERGE_MINE, 'The company leaves it alone. Once your merge is on GitHub, the company sees it by itself and the bots are free.');
   const card = (type, question, lines, options, recommended, because, more = {}) => ({ kind, question, choices: options.map((o) => o.label), ask: { v: CARD, type, need: question, why: lines.join(' '), lines, options, recommended, because, box: 'note', of, ...more } });
+  if (kind === 'merge-held' && of?.rest) return card('choose', 'It is in development, but something is left. What happens with it?', [why], [{ label: 'Try again', means: 'The company looks at it once more.' }, own(FINISH, 'The ticket is done as it is, and the bots are free of it.')], null, '', { box: null });
   if (kind === 'merge-held') return card('choose', 'This cannot be merged yet.', [why], [{ label: 'Try again', means: 'The company looks at it once more.' }, mine], 'Try again', '', { box: null });
   const checked = proof?.check === 'clean' ? 'The check found nothing open.' : proof?.check === 'accepted' ? `You took it with ${some(proof.points?.length ?? 0, 'open point')}.` : 'There is no proof of a check for this version.';
   if (kind === 'conflict') return card('choose', `This conflicts with development in ${some(conflicts.length, 'file')}. Who merges it?`, [...problems, checked, 'Both sides changed the same places. Nothing was sent.'], [mine, back], MERGE_MINE, 'the company does not solve conflicts yet, and somebody has to decide what both sides meant.', { files: conflicts.slice(0, 50) });

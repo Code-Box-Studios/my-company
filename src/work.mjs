@@ -9,8 +9,10 @@ const called = (list, name) => list.includes(path.posix.basename(name)) && !/(^|
 const PLAIN = ['--no-ext-diff', '--no-textconv', '--no-color'];
 const DIFF_MAX = 60 * 1024; const LOOK_MAX = 300;
 const count = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
-// A file that has no business outside this PC.
-export const isPrivate = (name) => { const b = path.posix.basename(name); return (/^\.env/i.test(b) && b !== '.env.example') || b === '.npmrc' || /\.(pem|key)$/i.test(b) || /^id_[^.]*(\.(pub|bak|old|orig))?$/i.test(b) || /(^|\/)\.claude\/settings\.local\.json$/.test(name) || /(^|\/)\.superpowers\//.test(name); };
+// A file that has no business outside this PC. A key keeps being one under any ending (id_ed25519.backup, x.pem.old), so
+// only the endings of source files and pictures say that `id_card.tsx` or `query.key.ts` is not a key.
+const SOURCE = /\.([cm]?[jt]sx?|css|scss|less|html|vue|snap|svg|png|jpe?g|webp|gif)$/i;
+export const isPrivate = (name) => { const b = path.posix.basename(name); return (/^\.env/i.test(b) && b !== '.env.example') || /^\.npmrc/i.test(b) || (/^id_|\.(pem|key)([.~_-]|$)/i.test(b) && !SOURCE.test(b)) || /(^|\/)\.claude\/settings\.local\.json/.test(name) || /(^|\/)\.superpowers\//.test(name); };
 
 export function createWork(merge) {
   const lines = async (at, args) => { const r = await merge.git(at, args); if (!r.ok) throw new Error(`git ${args[0]}: ${r.err.trim().split('\n').at(-1)}`); return r.out; };

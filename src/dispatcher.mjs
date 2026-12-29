@@ -704,7 +704,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       clear(wt, t.code, 'commitMsg');
     }
     let facts = factsOf(t, { step, attempt: good ? a : undefined, headAtStart: t.turn.headAtStart, planShaAtStart: t.turn.planShaAtStart, startedAt: t.turn.startedAt });
-    const view = { ok: receipt.ok && receipt.result !== 'none', error: receipt.error ?? (receipt.result === 'none' ? 'the bot left no result file' : null) };
+    const told = facts.result?.summary ?? ''; const view = { ok: receipt.ok && receipt.result !== 'none', error: receipt.error ?? (receipt.result === 'none' ? 'the bot left no result file' : null) };
     let move = nextMove({ ...t, step }, facts, repo, view); // whether a TA/QA reviews is the repository's setting
     // A step that must leave the code alone changed it: HEAD moved, or what is uncommitted is not what it was when
     // the turn started (a Junior's unfinished work may lie there, and that is not this turn's doing). The change is
@@ -723,6 +723,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const common = (x, st) => {
       x.costUsd = Number(((x.costUsd ?? 0) + (receipt.costUsd ?? 0)).toFixed(4));
       if (proof) x.attempts = { ...x.attempts, ...proof };
+      if (proof?.check) x.checked = { attempt: a, summary: told.slice(0, 4000) }; // the words of this verdict, for the proof of its commit
       if (proof && own(x)) own(x).inputs = judged; // from this verdict on, the results in the conversation are about these
       x.cut = receipt.error === 'timeout';
       // A turn that failed before the bot said anything left no conversation to pick up.

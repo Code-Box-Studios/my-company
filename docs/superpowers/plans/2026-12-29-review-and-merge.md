@@ -217,3 +217,10 @@ After the double check of `1a84242` (seven findings, all right):
 - Without `land` in the config a write that is on its way is still settled at the address it was sent to. Open cards of that repository are taken away.
 - What the TA/QA wrote, its points and its reason for no pictures belong to the commit it checked. A commit without a check that is checked later gets its proof then.
 - The papers of a card and a file's changes are looked at once more after git has read: a card that was replaced meanwhile gives nothing.
+
+After the re-check of `300e3e6` (four findings, all right):
+
+- A key keeps being private under any ending (`id_ed25519.backup`, `x.pem.old`). Only the endings of source files and pictures are let through (`id_card.tsx`).
+- A merge that GitHub confirmed is not lost when `land` is taken out before the ticket ended: the ticket ends, or the merge is on record when there is newer work.
+- When the branch the company sent is gone from GitHub after the merge, JB is told before the ticket ends, because the pull request needs it. That card, and the one for a branch with more commits, has "Try again" and "Finish the ticket". A branch JB merged himself and took away is no question.
+- The words of the TA/QA are kept in the state with the turn whose verdict was taken (`checked`), and the proof reads them there. A ticket that was checked before this change has a proof without those words.

@@ -32,4 +32,4 @@ export async function rig(o = {}) {
   w.between = (fn) => { hook.fn = async (args) => { if (args[0] === 'commit-tree') { hook.fn = null; await fn(); } return null; }; };
   return w;
 }
-export const MERGE = 'Merge into development'; export const BACK = 'Send it back'; export const MINE = 'I merge it myself';
+export const MERGE = 'Merge into development'; export const BACK = 'Send it back'; export const MINE = 'I merge it myself'; export const FINISH = 'Finish the ticket';
