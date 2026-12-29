@@ -196,7 +196,7 @@ export async function startCompany(parts, { log = () => {} } = {}) {
   };
   const poke = () => { if (stopped || soon) return; soon = setTimeout(() => { soon = null; tick(); }, 50); };
 
-  const dispatcher = createDispatcher({ cfg, store, admission, runner, clickup, ...(git ? { git } : {}), memory, poke, log, blockers, ...(parts.sandboxed ? { sandboxed: parts.sandboxed } : {}), stopAttempt });
+  const dispatcher = createDispatcher({ cfg, store, admission, runner, clickup, ...(git ? { git } : {}), memory, poke, log, blockers, ...(parts.sandboxed ? { sandboxed: parts.sandboxed } : {}), stopAttempt, ...(parts.context ? { context: parts.context } : {}), ...(parts.fetch ? { fetch: parts.fetch } : {}) });
   const limits = parts.limits ?? parts.makeLimits?.(() => server.announce({ type: 'limits' })) ?? null;
 
   // One read of the ticket list at a time, and none when no list is configured: the company then has no ticket to

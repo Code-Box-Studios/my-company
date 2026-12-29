@@ -8,6 +8,7 @@ import * as realGit from '../src/git.mjs';
 import { findAttempt } from '../src/runner/turn.mjs';
 import { open, answer } from '../src/door.mjs';
 import { world, plays, leave, target, sleep, alive, ended, HOLD, cleanupWorlds } from './helpers/world.mjs';
+import { say } from '../src/chat.mjs';
 
 test.after(cleanupWorlds);
 
@@ -311,4 +312,133 @@ test('a message kept for a bot that cannot be written to yet starts no turn', as
 test('a seat chat shows an edit of its own and takes no look at a project', async () => {
   const w = await world({ script: () => ({ events: [{ kind: 'code', id: 'tu1', file: '/somewhere/else/notes.md', change: 'write', added: 'x' }, okOf(), { kind: 'act', tool: 'Bash', summary: 'x', id: 'b1' }, okOf('b1')] }) });
   const { say } = await import('../src/chat.mjs'); await say(w.d, w.store, { bot: 'junior-3', text: 'hi' }); await w.drain(); assert.deepEqual(w.d.feedOf('junior-3').edits.map((e) => [e.file, e.change]), [['notes.md', 'write']]);
+});
+
+// ---------- what ClickUp holds about a ticket, saved in its worktree ----------
+
+const snapDir = (w, id = 't1') => path.join(w.t(id).worktree, '.superpowers', 'company', w.t(id).code, 'clickup');
+const NAMED = /`\.superpowers\/company\/OE-1\/clickup\/`/;
+const ASKS = { plan: [{ result: 'blocked', question: 'Blue or green?', noProof: true }] };
+const GUIDE = { attachments: { t1: [{ id: 'a1.md', title: 'guide.md', extension: 'md', size: 30 }] } };
+// Notes, each time a snapshot is staged, which turns had been started by then.
+const staged = (w) => { const at = []; w.ctx.onStage = () => { at.push(w.runner.calls.map((c) => c.step).join(',')); }; return at; };
+const holdsNow = async (w, what) => { for (let i = 0; i < 200 && !w.t().waiting?.[what]; i++) await sleep(5); };
+
+test('what ClickUp holds about a ticket is saved once before its first turn, and the briefs name the folder', async () => {
+  const w = await world(); const at = staged(w); await w.go(); const t = w.t();
+  assert.deepEqual(at, ['']); assert.deepEqual([w.ctx.calls.gather, w.ctx.calls.stage, w.ctx.calls.publish], [1, 1, 1]);
+  assert.equal(t.context.ok, true); assert.equal(t.context.for, 'setup'); assert.equal(t.contextDue, null); assert.equal(t.contextSwap ?? null, null);
+  assert.ok(fs.statSync(path.join(snapDir(w), 'README.md')).isFile()); assert.equal(git(t.worktree, 'status', '--porcelain'), ''); // git does not see it
+  const plan = w.runner.calls[0].prompt; assert.match(plan, NAMED); assert.match(plan, /Read `README\.md` there first/); assert.match(plan, /You cannot reach ClickUp/); assert.ok(plan.indexOf('</ticket>') < plan.search(NAMED));
+  const junior = w.runner.calls[2]; assert.equal(junior.bot.id, 'junior-1'); assert.match(junior.prompt, NAMED); assert.match(junior.prompt, /The guides, prototypes and backend notes of this ticket are in/); assert.doesNotMatch(junior.prompt, /You cannot reach ClickUp/);
+  for (const c of w.runner.calls) assert.match(c.prompt, NAMED, c.step);
+});
+test('a ticket whose ClickUp cannot be read goes on with no snapshot, and the read is tried once, also over a restart', async () => {
+  const w = await world(); w.cu.breaks = () => true; await w.go();
+  assert.equal(w.t().stage, 'built'); assert.deepEqual([w.t().context.ok, w.t().context.for, w.t().context.why], [false, 'setup', 'the ClickUp run failed']); assert.equal(w.cu.guarded.length, 1); assert.equal(w.ctx.calls.publish, 0);
+  assert.equal(fs.existsSync(snapDir(w)), false); for (const c of w.runner.calls) assert.doesNotMatch(c.prompt, NAMED);
+  const v = await world({ script: plays({ plan: ['hang'] }) }); v.cu.breaks = () => true; await v.go(); assert.equal(v.runner.calls.length, 1); assert.equal(v.t().context.ok, false);
+  await v.restart(plays()); await v.drain(); assert.equal(v.t().stage, 'built'); assert.equal(v.cu.guarded.length, 1); assert.equal(v.ctx.calls.gather, 0);
+});
+test('no room for the reads of a snapshot leaves the ticket in Setup with nothing started, and it is made before the first turn when there is room', async () => {
+  const w = await world(); const at = staged(w); w.ctx.busy = 'the PC has no room for a ClickUp run'; await w.d.queue(target('t1')); await w.step(); await w.step();
+  assert.equal(w.t().stage, 'setup'); assert.equal(w.t().pending.what, 'the ticket in ClickUp'); assert.match(w.t().pending.why, /no room/); assert.equal(w.t().contextDue, 'setup'); assert.equal(w.runner.calls.length, 0); assert.deepEqual(w.moves(), []); assert.equal(open(w.store.get()).length, 0);
+  w.ctx.busy = null; await w.restart(); await w.drain();
+  assert.equal(w.t().stage, 'built'); assert.equal(w.t().context.ok, true); assert.equal(w.t().pending, null); assert.deepEqual(at, ['']); assert.match(w.runner.calls[0].prompt, NAMED);
+});
+test('a Setup that waits at the status move and is run again makes the snapshot once', async () => {
+  const w = await world(); const publish = w.context.publish; let slot = null;
+  w.context.publish = (a) => { const r = publish(a); slot ??= w.admission.admit({ kind: 'clickup' }); return r; }; // the ClickUp slot is taken right after the snapshot is in place
+  await w.d.queue(target('t1')); await w.step(); const runs = w.cu.guarded.length;
+  assert.equal(w.t().stage, 'setup'); assert.match(w.t().pending.why, /ClickUp run is already going/); assert.equal(w.t().context.ok, true); assert.deepEqual(w.moves(), []);
+  (await slot).release(); await w.drain();
+  assert.equal(w.t().stage, 'built'); assert.deepEqual([w.ctx.calls.gather, w.ctx.calls.stage, w.ctx.calls.publish], [1, 1, 1]); assert.equal(w.cu.guarded.length, runs);
+});
+test('after JB answers a question the snapshot is made again before the bot goes on, however new the last one is', async () => {
+  const w = await world({ script: plays(ASKS) }); const at = staged(w); await w.go(); const item = open(w.store.get())[0]; const first = w.t().context.at;
+  assert.equal(w.ctx.calls.publish, 1); assert.equal(w.t().context.for, 'setup');
+  w.cu.comments = [{ id: 'c2', comment_text: 'The guide: use the blue one from the mockup', user: { id: 9, username: 'QA' }, date: '2000' }];
+  await answer(w.store, item.id, { text: 'See the comment I just added' }); await w.drain();
+  assert.deepEqual(at, ['', 'plan']); assert.equal(w.ctx.calls.publish, 2); assert.equal(w.t().context.for, item.id); assert.equal(w.t().context.ok, true); assert.ok(w.t().context.at >= first); assert.equal(w.t().stage, 'built');
+  const said = fs.readdirSync(snapDir(w), { recursive: true }).filter((f) => fs.statSync(path.join(snapDir(w), f)).isFile()).map((f) => fs.readFileSync(path.join(snapDir(w), f), 'utf8')).join('\n');
+  assert.match(said, /use the blue one from the mockup/); assert.match(w.runner.calls[1].prompt, NAMED);
+});
+test('a message of JB\'s for the ticket waits for the snapshot that is owed', async () => {
+  const w = await world({ script: plays(ASKS) }); const at = staged(w); await w.go(); const item = open(w.store.get())[0];
+  await answer(w.store, item.id, { text: 'Blue' }); await say(w.d, w.store, { bot: 'senior-1', text: 'One more thing: keep it small.' }); await w.drain();
+  assert.deepEqual(at, ['', 'plan']); assert.equal(w.runner.calls[1].step, 'chat'); assert.match(w.runner.calls[1].prompt, NAMED); assert.equal(w.t().stage, 'built');
+});
+test('a hold or a takeover while an attachment is downloaded leaves the worktree as it was, and the snapshot stays owed', async () => {
+  for (const what of ['hold', 'jb']) {
+    const w = await world({ clickup: GUIDE }); let stop = null;
+    w.fetchAnswer = async () => { stop ??= what === 'hold' ? w.d.hold('t1', HOLD) : w.d.takeOver('t1'); await holdsNow(w, what); return new Response('# the guide\n'); };
+    await w.d.queue(target('t1')); await w.drain(); assert.equal((await stop).ok, true, what);
+    assert.equal(w.fetched.length, 1, what); assert.ok(w.t().waiting[what], what); assert.equal(w.ctx.calls.publish, 0, what); assert.equal(w.t().contextDue, 'setup', what); assert.equal(w.t().context ?? null, null, what);
+    assert.equal(fs.existsSync(path.join(w.t().worktree, '.superpowers', 'company', 'OE-1', 'clickup')), false, what); assert.equal(w.runner.calls.length, 0, what); assert.deepEqual(w.moves(), [], what);
+    const left = fs.existsSync(path.join(w.stateDir, 'context', 't1')) ? fs.readdirSync(path.join(w.stateDir, 'context', 't1')) : []; assert.deepEqual(left, [], what); // what was staged is gone
+  }
+});
+test('a hold placed just before the ticket is read: the read carries the ticket\'s id, the gate refuses it, and no ClickUp run starts', async () => {
+  const w = await world(); const asked = []; const start = w.admission.start; w.admission.start = (req, f) => { asked.push(req); return start.call(w.admission, req, f); };
+  // The hold comes from outside the ticket's own work, as from the office: it is started here and not waited for.
+  const tasks = w.clickup.tasks; let held = null; w.clickup.tasks = async (ids, forTicket) => { held ??= w.d.hold('t1', HOLD); await holdsNow(w, 'hold'); return tasks(ids, forTicket); };
+  await w.d.queue(target('t1')); await w.drain(); assert.equal((await held).ok, true);
+  assert.deepEqual(asked.at(-1), { kind: 'clickup', ticket: 't1' }); assert.equal(w.cu.guarded.length, 0); assert.equal(w.ctx.calls.gather, 0);
+  assert.ok(w.t().waiting.hold); assert.equal(w.t().contextDue, 'setup'); assert.equal(w.runner.calls.length, 0);
+  w.clickup.tasks = tasks; await answer(w.store, w.t().waiting.door, { choice: 'Carry on with it' }); await w.drain(); assert.equal(w.t().stage, 'built'); assert.equal(w.t().context.ok, true);
+});
+test('every read of one snapshot reaches the gate with the ticket\'s id', async () => {
+  const w = await world({ statuses: { t1: 'selected for development', p1: 'in progress', b1: 'in progress' }, clickup: { ...GUIDE, parent: { t1: 'p1' }, links: { t1: ['b1'] },
+    commentsData: (id) => (id === 't1' ? [{ id: '9001', comment_text: 'see the thread', user: { id: 9, username: 'QA' }, date: '1000', reply_count: 1 }] : []), replies: { 9001: [{ id: '9002', comment_text: 'a reply', user: { id: 9, username: 'QA' }, date: '1001' }] } } });
+  const by = {}; const start = w.admission.start; w.admission.start = (req, f) => start.call(w.admission, req, (attempt) => { by[attempt] = req; return f(attempt); });
+  await w.go(); const reads = w.cu.specs.filter((x) => x.guarded);
+  assert.ok(reads.length >= 4, String(reads.length)); for (const r of reads) assert.deepEqual(by[r.attempt], { kind: 'clickup', ticket: 't1' });
+  const tools = new Set(w.cu.guarded.flatMap((g) => g.calls.map((c) => c.tool.replace(/^.*__/, ''))));
+  assert.deepEqual([...tools].sort(), ['clickup_download_task_attachment', 'clickup_get_task', 'clickup_get_task_comments', 'clickup_get_threaded_comments']);
+  assert.equal(w.fetched.length, 1); assert.equal(w.t().context.ok, true); assert.deepEqual(new Set(w.cu.guarded.flatMap((g) => g.calls.map((c) => c.input.task_id)).filter(Boolean)), new Set(['t1', 'p1', 'b1']));
+});
+test('a snapshot that a crash left moved aside is put back at the start, with ClickUp out of reach, and the next brief names it', async () => {
+  const w = await world({ script: plays({ plan: ['hang'] }) }); await w.go(); const dir = snapDir(w); const swap = w.context.newSwap(); const readme = fs.readFileSync(path.join(dir, 'README.md'), 'utf8');
+  fs.renameSync(dir, path.join(path.dirname(dir), swap.old)); await w.store.update((st) => { st.tickets.t1.contextSwap = swap; }); w.cu.breaks = () => true; const runs = w.cu.guarded.length;
+  await w.restart(plays());
+  assert.equal(fs.readFileSync(path.join(dir, 'README.md'), 'utf8'), readme); assert.equal(w.t().contextSwap, null); assert.equal(fs.existsSync(path.join(path.dirname(dir), swap.old)), false);
+  await w.drain(); assert.match(w.runner.calls[0].prompt, NAMED); assert.equal(w.t().stage, 'built'); assert.equal(w.cu.guarded.length, runs);
+});
+test('a ticket that is no longer JB\'s when he answers gets no new snapshot, and the old one stays', async () => {
+  const w = await world({ script: plays(ASKS) }); await w.go(); const item = open(w.store.get())[0]; const readme = path.join(snapDir(w), 'README.md'); const was = [fs.readFileSync(readme, 'utf8'), fs.statSync(readme).mtimeMs];
+  w.cu.tasks.t1.assignees = [{ id: 99, username: 'someone-else', email: 'x@scratch.invalid' }];
+  await answer(w.store, item.id, { text: 'Blue' }); await w.drain();
+  assert.deepEqual([w.t().context.ok, w.t().context.for, w.t().context.why], [false, item.id, "the ticket is no longer JB's"]); assert.equal(w.ctx.calls.publish, 1); assert.equal(w.ctx.calls.gather, 1);
+  assert.deepEqual([fs.readFileSync(readme, 'utf8'), fs.statSync(readme).mtimeMs], was); assert.equal(w.t().contextDue, null); assert.match(w.runner.calls[1].prompt, NAMED);
+});
+test('a publish whose two renames fail is written down as failed with its swap kept, and the next start puts the old snapshot back', async () => {
+  const w = await world({ script: plays({ plan: [ASKS.plan[0], 'hang'] }) }); await w.go(); const item = open(w.store.get())[0]; const dir = snapDir(w); const readme = fs.readFileSync(path.join(dir, 'README.md'), 'utf8');
+  let n = 0; w.ctx.ops = { renameSync: (a, b) => { n += 1; if (n === 1) return fs.renameSync(a, b); throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }); } }; // the old one is moved aside, then nothing more can be renamed
+  await answer(w.store, item.id, { text: 'Blue' }); await w.drain();
+  assert.deepEqual([w.t().context.ok, w.t().context.for, w.t().context.why], [false, item.id, 'the new snapshot could not be put in place']); const swap = w.t().contextSwap; assert.match(swap.old, /^\.clickup-old-[0-9a-f]{16}$/);
+  assert.equal(fs.existsSync(dir), false); assert.equal(w.runner.calls.length, 2); assert.equal(w.runner.calls[1].step, 'plan'); assert.doesNotMatch(w.runner.calls[1].prompt, NAMED); assert.ok(w.runner.calls[1].prompt.includes('Blue'));
+  w.ctx.ops = null; w.cu.breaks = () => true; const runs = w.cu.guarded.length; await w.restart(plays());
+  assert.equal(w.t().contextSwap, null); assert.equal(fs.readFileSync(path.join(dir, 'README.md'), 'utf8'), readme); assert.equal(fs.existsSync(path.join(path.dirname(dir), swap.old)), false);
+  await w.drain(); assert.match(w.runner.calls[0].prompt, NAMED); assert.equal(w.cu.guarded.length, runs); assert.equal(w.t().stage, 'built');
+});
+test('while an earlier swap cannot be settled, a snapshot that is owed is not published and the recorded names stay', async () => {
+  const q = { result: 'blocked', question: 'Blue or green?', noProof: true }; const w = await world({ script: plays({ plan: [q, { ...q, question: 'Round or square?' }, 'hang'] }) }); await w.go();
+  let n = 0; w.ctx.ops = { renameSync: (a, b) => { n += 1; if (n === 1) return fs.renameSync(a, b); throw new Error('EIO'); } };
+  await answer(w.store, open(w.store.get())[0].id, { text: 'Blue' }); await w.drain(); const swap = { ...w.t().contextSwap }; const second = open(w.store.get())[0]; assert.match(second.question, /Round or square/);
+  const before = { ...w.ctx.calls }; const runs = w.cu.guarded.length;
+  await answer(w.store, second.id, { text: 'Round' }); await w.drain();
+  assert.deepEqual([w.t().context.ok, w.t().context.for, w.t().context.why], [false, second.id, 'the last snapshot could not be put back']); assert.deepEqual(w.t().contextSwap, swap);
+  assert.deepEqual([w.ctx.calls.gather, w.ctx.calls.stage, w.ctx.calls.publish], [before.gather, before.stage, before.publish]); assert.equal(w.cu.guarded.length, runs); assert.equal(w.runner.calls.length, 3); assert.ok(w.runner.calls[2].prompt.includes('Round'));
+});
+test('a swap that was written down and never made is forgotten at the start, and the snapshot that is owed is then made', async () => {
+  const w = await world(); w.ctx.busy = 'the PC has no room for a ClickUp run'; await w.d.queue(target('t1')); await w.step(); assert.equal(w.t().contextDue, 'setup'); assert.ok(w.t().worktree);
+  await w.store.update((st) => { st.tickets.t1.contextSwap = w.context.newSwap(); }); w.ctx.busy = null;
+  await w.restart(); assert.equal(w.t().contextSwap, null); await w.drain();
+  assert.equal(w.t().stage, 'built'); assert.equal(w.t().context.ok, true); assert.equal(w.t().contextSwap ?? null, null); assert.ok(fs.existsSync(path.join(snapDir(w), 'README.md'))); assert.equal(w.ctx.calls.publish, 1);
+});
+test('a ticket that was under way before the company saved snapshots gets one before its next turn', async () => {
+  const w = await world({ script: plays({ plan: ['hang'] }) }); await w.go(); fs.rmSync(snapDir(w), { recursive: true });
+  await w.store.update((st) => { delete st.tickets.t1.context; delete st.tickets.t1.contextDue; delete st.tickets.t1.contextSwap; }); // as an earlier version wrote the ticket
+  await w.restart(plays()); const at = staged(w); await w.drain();
+  assert.deepEqual(at, ['']); assert.deepEqual([w.t().context.ok, w.t().context.for], [true, 'first']); assert.match(w.runner.calls[0].prompt, NAMED); assert.equal(w.t().stage, 'built'); assert.equal(w.ctx.calls.publish, 2);
 });

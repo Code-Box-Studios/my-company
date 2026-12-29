@@ -11,6 +11,7 @@ import { openState } from '../../src/state.mjs';
 import { createAdmission } from '../../src/admission.mjs';
 import { fakeRunner } from '../../src/runner/fake.mjs';
 import { createDispatcher } from '../../src/dispatcher.mjs';
+import * as realContext from '../../src/context.mjs';
 
 const repos = [];
 export const cleanupWorlds = () => { for (const r of repos) r.remove(); cleanup(); };
@@ -66,9 +67,23 @@ export async function world(o = {}) {
   w.admission = gate();
   w.cu = await fakeWorld(o.statuses ?? { t1: 'selected for development', t2: 'selected for development', t3: 'selected for development', t4: 'selected for development' }, { store, admission: w.admission, ...(o.clickup ?? {}) });
   w.clickup = w.cu.clickup;
+  // The snapshot of a ticket's ClickUp: the real code, counted, and able to be told to be busy or to fail.
+  // ctx.busy: a reason, and gathering answers "no room". ctx.fail: 'stage', and staging fails. ctx.ops: the file
+  // calls publish and restore use (to make a rename fail). ctx.onStage: awaited before a snapshot is staged.
+  w.ctx = { calls: { gather: 0, stage: 0, publish: 0, restore: 0 }, busy: null, fail: null, ops: null, onStage: null };
+  w.context = {
+    ...realContext,
+    gather: async (a) => { w.ctx.calls.gather += 1; return w.ctx.busy ? { ok: false, busy: true, why: w.ctx.busy } : realContext.gather(a); },
+    stage: async (a) => { w.ctx.calls.stage += 1; await w.ctx.onStage?.(a); return w.ctx.fail === 'stage' ? { ok: false, why: 'the snapshot could not be written (EIO)' } : realContext.stage(a); },
+    publish: (a) => { w.ctx.calls.publish += 1; return realContext.publish({ ...a, ...(w.ctx.ops ? { ops: w.ctx.ops } : {}) }); },
+    restore: (wt, code, swap) => { w.ctx.calls.restore += 1; return realContext.restore(wt, code, swap, w.ctx.ops ?? fs); },
+  };
+  // No attachment is ever fetched from the net in a test: this stands where fetch would be.
+  w.fetched = []; w.fetchAnswer = null;
+  w.fetch = async (url) => { w.fetched.push(String(url)); return w.fetchAnswer ? w.fetchAnswer(String(url)) : new Response('made-up bytes of an attachment\n'); };
   w.start = async (script = plays(), { raw = false } = {}) => {
     w.runner = fakeRunner(script);
-    w.d = createDispatcher({ cfg, store, admission: w.admission, runner: w.runner, clickup: w.clickup, ...(o.deps ?? {}) });
+    w.d = createDispatcher({ cfg, store, admission: w.admission, runner: w.runner, clickup: w.clickup, context: w.context, fetch: w.fetch, ...(o.deps ?? {}) });
     if (!raw) await w.d.recover();
     return w.d;
   };

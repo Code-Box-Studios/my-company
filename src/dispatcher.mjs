@@ -20,6 +20,7 @@ import { raise, find } from './door.mjs';
 import { collect } from './memory.mjs';
 import { sandboxed as realSandboxed } from './sandbox.mjs';
 import { stopAttempt as realStopAttempt } from './runner/turn.mjs';
+import * as realContext from './context.mjs';
 
 const OPEN = ['queued', 'setup', 'steps', 'finish']; // the stages of a ticket the bots still have; then built or dropped
 const AFTER_CODE = new Set(['review-code', 'double-check', 'fix-instructions', 'answer-junior']); // steps that must leave the code alone
@@ -55,7 +56,7 @@ function treeMap(worktree) {
 const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
 export function createDispatcher({ cfg, store, admission, runner, clickup, git = realGit, now = Date.now, memory = null,
-  sandboxed = realSandboxed, stopAttempt = realStopAttempt, poke = null, log = () => {}, blockers = () => [] }) {
+  sandboxed = realSandboxed, stopAttempt = realStopAttempt, poke = null, log = () => {}, blockers = () => [], context = realContext, fetch = globalThis.fetch }) {
   let ready = false;
   admission.setReady(() => ready);
 
@@ -67,6 +68,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   const feeds = new Map();   // bot id → what it last said, thought and did, for the office
   const jobs = new Map();    // ticket id → the work under way for it; never two at once for one ticket
   const seatJobs = new Map(); // bot id → a seat chat being started
+  const snaps = new Map();   // ticket id → { due, at, map }: what a refresh of its ClickUp snapshot has read so far
   const ends = new Set();    // what is still being written down for turns that have ended
   const again = () => { if (poke) poke(); };
   // One Setup at a time in one repository: git does not take two worktrees being made in it at once.
@@ -218,7 +220,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         const next = back ?? (st.queue ?? []).map((id) => st.tickets[id]).find(open);
         if (!next) break;
         if (n == null) { for (const t of Object.values(st.tickets)) if (open(t)) t.why = 'no free team'; break; }
-        Object.assign(next, { team: n, stage: 'setup', why: null, pending: null });
+        // Its ClickUp snapshot is owed. A ticket that came back only to be talked about leaves ClickUp alone.
+        Object.assign(next, { team: n, stage: 'setup', why: null, pending: null, ...(next.returning === 'chat' ? {} : { contextDue: 'setup' }) });
         st.queue = (st.queue ?? []).filter((id) => id !== next.id);
         given.push(next.id);
       }
@@ -292,13 +295,17 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     if (ready.out) return ready.out;
     const made = ready.made;
 
-    // 3. The status. setStatus reads the task again before it writes.
+    // 3. What ClickUp holds about the ticket, saved in the worktree for the bots. A later pass of Setup owes none.
+    if (tk(t.id)?.contextDue && (await refresh(tk(t.id))) === 'wait') return 'wait';
+    if (onHold(t.id)) return 'wait';
+
+    // 4. The status. setStatus reads the task again before it writes.
     const moved = await setStatus(t.id, 'in progress', clickup, cfg);
     if (onHold(t.id)) return 'wait';
     if (!moved.ok) return moved.busy ? pend(t.id, 'the move to in progress', moved.why) : toDoor(t, 'status', `the status could not be moved to in progress: ${moved.why}`, { choices: ['Try again', 'Drop it'] });
     record('status', { ticket: t.id, to: 'in progress', moved: moved.moved, left: moved.left });
 
-    // 4. The first step. Work that came back from QA is planned again, on the same branch.
+    // 5. The first step. Work that came back from QA is planned again, on the same branch.
     if (tk(t.id)?.returning === 'rework') {
       const dir = ticketDir(made.worktree, t.code);
       try { fs.renameSync(path.join(dir, FILES.plan), path.join(dir, `plan.before-rework-${now()}.md`)); } catch { /* no plan yet */ }
@@ -307,6 +314,78 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     await patch(t.id, (x) => { x.stage = 'steps'; x.step = 'plan'; x.pending = null; x.returning = null; x.startedAt ??= now(); });
     emit({ type: 'ticket', id: t.id });
     return 'again';
+  }
+
+  // ---------- what ClickUp holds about a ticket ----------
+
+  // A publication of a snapshot that was cut short is put right: the two recorded names are looked for in the
+  // ticket's folder, and the record goes when nothing more is owed. Needs nothing from ClickUp. → settled?
+  async function settle(t) {
+    const swap = tk(t.id)?.contextSwap;
+    if (!swap) return true;
+    let r; try { r = context.restore(t.worktree, t.code, swap); } catch (e) { log(e); r = { settled: false }; }
+    if (r?.settled) await patch(t.id, (x) => { if (x.contextSwap?.old === swap.old) x.contextSwap = null; });
+    return Boolean(r?.settled);
+  }
+
+  // Saves what ClickUp holds about the ticket (its comments, its parent, the related tickets, the attachments) as
+  // one whole snapshot in the ticket's folder. Every wait happens while writing in the company's own folder; the
+  // worktree is touched in one stretch with no wait in it, and only while no turn runs on the ticket.
+  // The snapshot is help, not a gate: a refresh that fails is written down and the ticket goes on with the last
+  // whole snapshot, or with none. Only "no room on the PC" makes it wait. → 'again' | 'wait'
+  async function refresh(t) {
+    const id = t.id; const due = t.contextDue;
+    const stopped = () => { const x = tk(id); return !x || Boolean(x.waiting?.hold || x.waiting?.jb || x.turn) || x.contextDue !== due; };
+    const halt = () => { snaps.delete(id); return 'wait'; }; // JB has it, or it is on hold: what was read is stale by the time it goes on
+    const wait = (why) => pend(id, 'the ticket in ClickUp', why);
+    const end = async (ok, more) => {
+      snaps.delete(id);
+      await patch(id, (x) => { x.context = { at: now(), for: due, ok, ...more }; x.contextDue = null; if (x.pending?.what === 'the ticket in ClickUp') x.pending = null; });
+      record('context', { ticket: id, for: due, ...more }); emit({ type: 'ticket', id });
+      return 'again';
+    };
+    // A new swap is never recorded over one that is not settled.
+    if (!(await settle(t))) return end(false, { why: 'the last snapshot could not be put back' });
+    let c = snaps.get(id);
+    if (!c || c.due !== due || now() - c.at > 10 * 60_000) { c = { due, at: now(), map: new Map() }; snaps.set(id, c); }
+
+    // 1. The ticket itself. Its id is the admission id of this read and of every later one of the refresh, so a
+    //    hold or a takeover of the ticket stops them and refuses new ones.
+    let root = c.map.get('root');
+    if (!root) {
+      const r = await clickup.tasks([id], id);
+      if (stopped()) return halt();
+      if (!r.ok) return r.busy ? wait(r.why) : end(false, { why: 'the ticket could not be read' });
+      root = r.tickets[id];
+      if (!root) return end(false, { why: r.failed?.[id] ?? 'ClickUp did not return the task' });
+      c.map.set('root', root);
+    }
+    // After an answer of JB's the ticket may have gone to someone else meanwhile: no snapshot of a ticket that is
+    // not his is written. What becomes of such a ticket stays the listener's and Setup's business.
+    if (due !== 'setup' && due !== 'first') {
+      const who = await clickup.me();
+      if (stopped()) return halt();
+      if (!who.ok) return who.busy ? wait(who.why) : end(false, { why: 'ClickUp did not say who JB is' });
+      const mine = owned(root, who.me, cfg);
+      if (!mine.ok) return end(false, { why: `the ticket is ${mine.why}` });
+    }
+
+    // 2. The related tickets, then everything staged in the company's own folder.
+    const g = await context.gather({ clickup, root, forTicket: id, cache: c.map });
+    if (stopped()) return halt();
+    if (!g.ok) return g.busy ? wait(g.why) : end(false, { why: 'the related tickets could not be read' });
+    const s = await context.stage({ stateDir: cfg.stateDir, ticketId: id, snap: g.snap, clickup, forTicket: id, cache: c.map, fetch, now });
+    if (stopped()) { if (s.ok) context.discard(s.staging); return halt(); }
+    if (!s.ok) return s.busy ? wait(s.why) : end(false, { why: s.why ?? 'the snapshot could not be written' });
+
+    // 3. The two names of the swap are written down, then the snapshot is published with no wait in between.
+    const swap = context.newSwap();
+    await patch(id, (x) => { x.contextSwap = swap; });
+    if (stopped()) { context.discard(s.staging); return halt(); }
+    let p; try { p = context.publish({ worktree: tk(id).worktree, code: t.code, staging: s.staging, swap }); } catch (e) { log(e); p = { ok: false, why: 'the snapshot could not be published', settled: false }; }
+    if (!p.ok) context.discard(s.staging);
+    if (p.ok || p.settled) await patch(id, (x) => { if (x.contextSwap?.old === swap.old) x.contextSwap = null; });
+    return p.ok ? end(true, { notes: s.notes }) : end(false, { why: p.why });
   }
 
   // ---------- one step ----------
@@ -400,6 +479,10 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     if (!def || !repo) return toDoor(t, 'failed', `the ticket is at a step the company does not know (${step}).`, { choices: ['Drop it'] });
     const role = due?.role ?? def.bot ?? 'senior'; const b = team(t.team)[role]; const wt = t.worktree;
     git.trust(wt, repo.path);
+    // A snapshot that a stop displaced is put back before the turn looks for it. The brief names the folder only
+    // when a whole snapshot is in it.
+    await settle(t);
+    let clickupDir = null; try { clickupDir = context.usable(wt, t.code) ? `.superpowers/company/${t.code}/clickup` : null; } catch (e) { log(e); }
     const headAtStart = git.head(wt); const planShaAtStart = sha(path.join(ticketDir(wt, t.code), FILES.plan)); const treeAtStart = treePrint(wt);
     const sess = t.sessions?.[role]; const resume = Boolean(sess?.live && sess.id);
     const sessionId = resume ? sess.id : (b.engine === 'claude' ? crypto.randomUUID() : null);
@@ -418,7 +501,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       const prompt = brief(step, {
         code: t.code, title: t.title, ticketText: t.text, worktree: wt, repoName: repo.name, memoryPreamble: memory?.preamble(repo) ?? '', attempt, planSha: planShaAtStart, head: headAtStart, base: t.base,
         round: step === 'revise-plan' ? t.rounds?.plan : step === 'correct' ? t.rounds?.code : t.rounds?.check, reworkNote: step === 'plan' ? t.reworkNote : null, run: repo.run, role,
-        answer: t.answer ?? null, question: t.question ?? null, answered: Boolean(t.answered), messages: messages.map((m) => m.text), nickname: nameOf(store.get(), b.id),
+        answer: t.answer ?? null, question: t.question ?? null, answered: Boolean(t.answered), messages: messages.map((m) => m.text), nickname: nameOf(store.get(), b.id), clickupDir,
       });
       const turn = runner.startTurn({
         bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', ctx: ctxOf(t, repo), cwd: wt, prompt, attempt, sessionId, resume, model: s.model, effort: s.effort,
@@ -611,7 +694,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     }
     await patch(t.id, (x) => {
       x.waiting = x.waiting?.jb ? { jb: true } : null; x.pending = null;
-      if (item.kind === 'question') x.answer = { question: x.question ?? item.question, text: said };
+      if (item.kind === 'question') { x.answer = { question: x.question ?? item.question, text: said }; x.contextDue = item.id; } // JB may have added to the ticket: it is read again first
       else if (item.kind === 'failed') { x.failures = 0; if (item.answer.text) x.answer = { question: item.question, text: item.answer.text }; }
       else if (item.kind === 'deadlock') {
         // JB's word goes to the Senior, and the rounds start again.
@@ -642,6 +725,12 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     if (t.stage === 'setup') return runSetup(t);
     // JB's messages come before the next step: the pipeline holds while he is answered.
     const due = dueChat(t);
+    // Before any turn of the ticket, what ClickUp holds about it is in its folder: read when a team took it, read
+    // again after each answer of JB's, and read once for a ticket that was under way before the company did this.
+    if (t.worktree && (due || (t.stage === 'steps' && t.step))) {
+      if (!t.context && !t.contextDue) { await patch(id, (x) => { x.contextDue = 'first'; }); return 'again'; }
+      if (t.contextDue) return refresh(t);
+    }
     if (due) return startStep(t, due);
     if (t.stage === 'steps' && !t.step) {
       // It came back only to be talked about, and the talk changed nothing: it is built, as it was.
@@ -853,6 +942,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     }
     // A turn the state names with no attempt record behind it cannot be finished.
     await store.update((st) => { for (const t of Object.values(st.tickets)) if (t.turn && !st.attempts[t.turn.attempt]) t.turn = null; });
+    // A snapshot that the last stop left displaced is put back, whatever ClickUp does.
+    for (const t of Object.values(store.get().tickets)) if (OPEN.includes(t.stage) && t.worktree && t.contextSwap) await settle(t);
     ready = true;
     emit({ type: 'ready' });
   }

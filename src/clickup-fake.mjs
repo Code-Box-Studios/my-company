@@ -8,6 +8,7 @@ import { openState } from './state.mjs';
 import { createAdmission } from './admission.mjs';
 import { createClickup, tool } from './clickup.mjs';
 import { decide as guard } from './hooks/clickup-guard.mjs';
+import { decide as readGuard } from './hooks/read-guard.mjs';
 
 export const STATUSES = ['backlog', 'selected for development', 'paused', 'in progress', 'dev review', 'ready for qa', 'deployed on qa', 'qa in progress', 'qa failed', 'ready for release', 'done'];
 export const ME = { id: 7, username: 'JB', email: 'jb@scratch.invalid' };
@@ -33,6 +34,10 @@ export const cleanup = () => { for (const d of dirs) fs.rmSync(d, { recursive: t
 // afterRead, lists, names { id: task name }, fields { id: more fields of the task }, commentsData (a list, or a
 // function (id) → list), and store + admission to use the caller's own instead of new ones.
 // w.afterRead and w.onMutation can also be set later; afterRead is used once.
+// For the reads of a snapshot (runs held to a list of calls): attachments { id: [{ id, title, extension, size }] },
+// links { id: [other id] }, replies { commentId: [comment] }. A task's comments are newest first and come 25 a page.
+// w.guarded lists those runs. w.tries(listed, spec) → the calls the made-up model makes instead of the listed ones;
+// w.breaks(spec) → true makes the run fail; w.beforeAnswer(spec) is awaited before a guarded run answers.
 export async function fakeWorld(statuses = {}, opts = {}) {
   let store = opts.store; let admission = opts.admission;
   if (!store) { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'company-clickup-')); dirs.push(dir); store = await openState(dir); }
@@ -42,9 +47,60 @@ export async function fakeWorld(statuses = {}, opts = {}) {
   const view = (id) => { const t = tasks[id]; return t && { ...t, url: `https://scratch.invalid/${id}`, subtasks: Object.values(tasks).filter((x) => x.parent === id).map((x) => ({ id: x.id, name: x.name, status: x.status })), available_statuses: (opts.statuses ?? STATUSES).map((status) => ({ status, type: status === 'done' ? 'closed' : 'custom' })) }; };
   const w = { store, admission, tasks, mutations: [], prompts: [], specs: [], reads: [], description: (id) => `SECRET-TEXT-OF-${id}`, comments: opts.commentsData ?? [{ id: 'c1', comment_text: 'made-up comment', user: { id: 9, username: 'QA' }, date: '1000' }] };
   w.afterRead = opts.afterRead ?? null; w.onMutation = null;
+  w.attachments = opts.attachments ?? {}; w.links = opts.links ?? {}; w.replies = opts.replies ?? {}; w.guarded = []; w.tries = null; w.breaks = null; w.beforeAnswer = null;
+  const short = (name) => String(name).slice(tool('').length);
+  const saidOf = (id) => (typeof w.comments === 'function' ? w.comments(id) : w.comments) ?? [];
+  // What the connector answers to one call of a snapshot read. Nothing: the call comes back empty.
+  const answer = (name, input) => {
+    if (name === 'clickup_get_task') {
+      const t = view(input.task_id); if (!t) return undefined;
+      const inc = new Set(input.include ?? []); const d = { ...t };
+      if (!inc.has('description')) delete d.markdown_description;
+      if (!inc.has('subtasks')) delete d.subtasks;
+      if (inc.has('attachments')) d.attachments = (w.attachments[t.id] ?? []).map((a) => ({ mimetype: 'text/markdown', ...a }));
+      if (inc.has('linked_tasks')) d.linked_tasks = (w.links[t.id] ?? []).map((other) => ({ task_id: t.id, link_id: other }));
+      if (!input.expand_statuses) delete d.available_statuses;
+      return d;
+    }
+    if (name === 'clickup_get_task_comments') {
+      if (opts.comments === false || !tasks[input.task_id]) return undefined;
+      const all = saidOf(input.task_id); const from = input.start_id != null ? all.findIndex((c) => String(c.id) === String(input.start_id)) + 1 : 0;
+      const page = all.slice(from, from + 25); return { comments: page, count: page.length };
+    }
+    if (name === 'clickup_get_threaded_comments') return { comments: w.replies[input.comment_id] ?? [] };
+    if (name === 'clickup_download_task_attachment') {
+      const has = (w.attachments[input.task_id] ?? []).some((a) => String(a.id) === String(input.attachment_id));
+      return has ? { success: true, task_id: input.task_id, attachment_id: input.attachment_id, url: `https://t0.p.clickup-attachments.com/made-up/${encodeURIComponent(input.attachment_id)}?authz_token=MADE-UP-TOKEN` } : { success: false };
+    }
+    return undefined;
+  };
+  // A run held to a list of calls. The made-up model makes the listed calls, each goes through the real decide()
+  // of the read guard, as the hook would, and what the guard decided is written where the hook writes it.
+  const guardedRun = (spec) => {
+    const dir = spec.env?.COMPANY_READ_GUARD; let listed = null;
+    try { listed = JSON.parse(fs.readFileSync(path.join(dir, 'calls.json'), 'utf8')); } catch { listed = null; }
+    w.guarded.push({ calls: listed ?? [], tools: spec.tools, secret: Boolean(spec.secret) });
+    const done = (async () => {
+      await w.beforeAnswer?.(spec);
+      if (w.breaks?.(spec)) throw new Error('the made-up run broke');
+      const tries = w.tries?.(listed ?? [], spec) ?? (listed ?? []); const used = []; const calls = []; const lines = [];
+      for (const k of tries) {
+        const d = readGuard({ tool_name: k.tool, tool_input: k.input }, listed, used);
+        lines.push(JSON.stringify({ tool_name: k.tool, allow: d.allow, reason: d.reason ?? null }));
+        if (!d.allow) { calls.push({ tool: short(k.tool), input: k.input, error: d.reason }); continue; }
+        if (d.index != null) used.push(d.index);
+        const data = answer(short(k.tool), k.input ?? {});
+        if (data !== undefined) calls.push({ tool: short(k.tool), input: k.input, data });
+      }
+      try { fs.appendFileSync(path.join(dir, 'decisions.jsonl'), lines.map((l) => `${l}\n`).join('')); } catch { /* the folder is gone: the run was given up */ }
+      return { out: stream(calls), code: 0 };
+    })();
+    return { done, stop: () => {} };
+  };
 
   const startRun = (spec) => {
     w.prompts.push(spec.prompt); w.specs.push(spec);
+    if (spec.guarded) return guardedRun(spec);
     const has = (name) => spec.tools.includes(tool(name)); const calls = [];
     const asked = /task_id "([^"]+)"/.exec(spec.prompt)?.[1];
     if (has('clickup_get_user')) calls.push({ tool: 'clickup_get_user', input: {}, data: ME });
