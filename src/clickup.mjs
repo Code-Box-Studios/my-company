@@ -71,6 +71,38 @@ export function ticketOf(d, comments) {
   };
 }
 
+// ---------- the whole ticket, for a bot ----------
+// What a bot reads before it plans: the ticket with all it carries, not the cut the page shows. ClickUp gives
+// comments and replies 25 at a time, newest first; a page of fewer is the last one.
+export const PAGE = 25;
+const INCLUDE = ['description', 'subtasks', 'attachments', 'linked_tasks'];
+const DESCRIPTION_MAX = 200000; const COMMENT_MAX = 50000;
+const COMMENT_ID = /^[0-9]{1,24}$/; const ATTACHMENT_ID = /^[0-9A-Za-z._-]{1,80}$/;
+
+// One comment or reply. Names only; `clipped` gets a line when the text was cut.
+function commentOf(m, clipped) {
+  const text = String(m?.comment_text ?? ''); const by = String(m?.user?.username ?? '');
+  if (text.length > COMMENT_MAX) clipped?.push(`a comment by ${by || 'someone'} was cut at ${COMMENT_MAX} characters`);
+  return { id: String(m?.id ?? ''), by, at: Number(m?.date) || 0, text: text.slice(0, COMMENT_MAX), replies: Number(m?.reply_count) || 0 };
+}
+
+// As ticketOf, with what a snapshot needs on top: the attachments, the linked tickets, each comment's id and
+// number of replies, whether the page of comments was a full one, and what was cut.
+export function fullTicket(d, comments) {
+  const t = ticketOf(d, comments); const clipped = [];
+  const text = String(d.markdown_description ?? d.text_content ?? d.description ?? '');
+  if (text.length > DESCRIPTION_MAX) clipped.push(`the description was cut at ${DESCRIPTION_MAX} characters`);
+  const own = String(d.id);
+  return {
+    ...t, description: text.slice(0, DESCRIPTION_MAX),
+    comments: Array.isArray(comments) ? comments.map((m) => commentOf(m, clipped)) : null, commentsFull: Array.isArray(comments) && comments.length >= PAGE,
+    attachments: (Array.isArray(d.attachments) ? d.attachments : []).map((a) => ({ id: String(a?.id ?? ''), title: String(a?.title ?? ''), extension: String(a?.extension ?? '').toLowerCase(), mimetype: String(a?.mimetype ?? ''), size: Number(a?.size) || 0 })).filter((a) => a.id),
+    // A link is the other ticket's id, or an object that names both ends.
+    linked: [...new Set((Array.isArray(d.linked_tasks) ? d.linked_tasks : []).map((l) => (typeof l === 'string' ? l : [l?.link_id, l?.task_id, l?.id].map((x) => (x == null ? '' : String(x))).find((x) => x && x !== own))).filter(Boolean))],
+    clipped,
+  };
+}
+
 // startRun({ kind, tools, prompt, env, attempt, model, effort }) → { done: Promise<{ out }> }: the process exists
 // when it returns. lists() gives the ClickUp list ids of the configured repos.
 export function createClickup({ admission, settingsOf, startRun, store, lists = () => [] }) {
@@ -157,5 +189,71 @@ export function createClickup({ admission, settingsOf, startRun, store, lists = 
     } finally { fs.rmSync(guardDir, { recursive: true, force: true }); }
   }
 
-  return { me, list, ticket, update };
+  // ---------- the reads of a snapshot. Each is held to its list of calls, and each `why` is a sentence of this file.
+  const exactly = (calls) => `Make exactly these calls, in this order, each with exactly these arguments and no other field:\n${calls.map((k, i) => `${i + 1}. ${k.tool} ${JSON.stringify(k.input)}`).join('\n')}`;
+
+  // Tickets by id, each with its comments' newest page. Six a run. → { ok, tickets: { id: FullTicket }, failed: { id: why } }
+  async function tasks(ids, forTicket = null) {
+    const tickets = {}; const failed = {}; const good = [];
+    for (const id of [...new Set((ids ?? []).map(String))]) { if (TASK_ID.test(id)) good.push(id); else failed[id] = 'that is not a ClickUp task id'; }
+    for (let i = 0; i < good.length; i += 6) {
+      const batch = good.slice(i, i + 6); const names = ['clickup_get_task', 'clickup_get_task_comments'];
+      const calls = batch.flatMap((id) => [{ tool: 'clickup_get_task', input: { task_id: id, include: INCLUDE } }, { tool: 'clickup_get_task_comments', input: { task_id: id } }]);
+      const r = await guardedRun(names, calls, `Use the ClickUp connector tools clickup_get_task and clickup_get_task_comments (${load(names)}). ${exactly(calls)}\n${END}`, { forTicket });
+      if (!r.ok && r.busy) return { ok: false, busy: true, why: r.why };
+      for (const id of batch) {
+        if (!r.ok) { failed[id] = 'the ClickUp run failed'; continue; }
+        const t = r.runs.find((x) => x.tool === 'clickup_get_task' && String(x.input?.task_id) === id && x.data && String(x.data.id) === id);
+        if (!t) { failed[id] = 'ClickUp did not return the task'; continue; }
+        const c = r.runs.find((x) => x.tool === 'clickup_get_task_comments' && String(x.input?.task_id) === id && Array.isArray(x.data?.comments));
+        tickets[id] = fullTicket(t.data, c ? c.data.comments : null);
+      }
+    }
+    return { ok: true, tickets, failed };
+  }
+
+  // The page of comments after (older than) the comment `after`. → { ok, comments, full, clipped }
+  async function moreComments(taskId, after, forTicket = null) {
+    const id = String(taskId); const at = Number(after?.at); const from = String(after?.id ?? '');
+    if (!TASK_ID.test(id) || !COMMENT_ID.test(from) || !Number.isFinite(at) || at <= 0) return { ok: false, why: 'that is not a place in a ticket\'s comments' };
+    const calls = [{ tool: 'clickup_get_task_comments', input: { task_id: id, start: at, start_id: from } }];
+    const r = await guardedRun(['clickup_get_task_comments'], calls, `Use the ClickUp connector tool clickup_get_task_comments (${load(['clickup_get_task_comments'])}). ${exactly(calls)}\n${END}`, { forTicket });
+    if (!r.ok) return r.busy ? { ok: false, busy: true, why: r.why } : { ok: false, why: 'the ClickUp run failed' };
+    const c = r.runs.find((x) => x.tool === 'clickup_get_task_comments' && String(x.input?.task_id) === id && String(x.input?.start_id) === from && Array.isArray(x.data?.comments));
+    if (!c) return { ok: false, why: 'ClickUp did not return the comments' };
+    const clipped = [];
+    return { ok: true, comments: c.data.comments.map((m) => commentOf(m, clipped)), full: c.data.comments.length >= PAGE, clipped };
+  }
+
+  // The newest replies of comments, oldest first. → { ok, replies: { commentId: Reply[] }, full: ids, failed: ids, clipped }
+  async function replies(commentIds, forTicket = null) {
+    const all = [...new Set((commentIds ?? []).map(String))]; const good = all.filter((id) => COMMENT_ID.test(id)).slice(0, 10);
+    const out = { ok: true, replies: {}, full: [], failed: all.filter((id) => !good.includes(id)), clipped: [] };
+    if (!good.length) return out;
+    const calls = good.map((id) => ({ tool: 'clickup_get_threaded_comments', input: { comment_id: id } }));
+    const r = await guardedRun(['clickup_get_threaded_comments'], calls, `Use the ClickUp connector tool clickup_get_threaded_comments (${load(['clickup_get_threaded_comments'])}). ${exactly(calls)}\n${END}`, { forTicket });
+    if (!r.ok && r.busy) return { ok: false, busy: true, why: r.why };
+    for (const id of good) {
+      const c = r.ok ? r.runs.find((x) => x.tool === 'clickup_get_threaded_comments' && String(x.input?.comment_id) === id && Array.isArray(x.data?.comments)) : null;
+      if (!c) { out.failed.push(id); continue; }
+      out.replies[id] = c.data.comments.map((m) => commentOf(m, out.clipped)).map(({ by, at, text }) => ({ by, at, text })).sort((a, b) => a.at - b.at);
+      if (c.data.comments.length >= PAGE) out.full.push(id);
+    }
+    return out;
+  }
+
+  // The link to download one attachment: short-lived, maybe good for one use. The run that returns it keeps
+  // nothing on disk, and the link goes back to the caller in memory only. → { ok, url } | { ok: false, why }
+  async function attachmentUrl(taskId, attachmentId, forTicket = null) {
+    const task = String(taskId); const id = String(attachmentId);
+    if (!TASK_ID.test(task) || !ATTACHMENT_ID.test(id)) return { ok: false, why: 'ClickUp gave no download link' };
+    const calls = [{ tool: 'clickup_download_task_attachment', input: { task_id: task, attachment_id: id } }];
+    const r = await guardedRun(['clickup_download_task_attachment'], calls, `Use the ClickUp connector tool clickup_download_task_attachment (${load(['clickup_download_task_attachment'])}). ${exactly(calls)}\nDo not open, fetch or repeat the link it returns. ${END}`, { forTicket, secret: true });
+    if (!r.ok) return r.busy ? { ok: false, busy: true, why: r.why } : { ok: false, why: 'the run failed' };
+    const got = r.runs.find((x) => x.tool === 'clickup_download_task_attachment' && String(x.input?.task_id) === task && String(x.input?.attachment_id) === id
+      && x.data?.success === true && String(x.data.task_id) === task && String(x.data.attachment_id) === id && typeof x.data.url === 'string' && x.data.url);
+    return got ? { ok: true, url: got.data.url } : { ok: false, why: 'ClickUp gave no download link' };
+  }
+
+  return { me, list, ticket, update, tasks, moreComments, replies, attachmentUrl };
 }
