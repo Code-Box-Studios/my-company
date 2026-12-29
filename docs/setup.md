@@ -120,6 +120,17 @@ have it merged on your word, give the repository a `land` part in the config fil
 - `published`: packages that must come from the registry. A ticket that takes one of them from a folder on this PC,
   or that changes any dependency, is never merged by the company. Every `package.json` of the repository counts, also
   one of a package in its workspace.
+- `checks` (may be left out): commands that must pass on a merge whose conflicts a bot solved, before you are asked
+  about it. Each has a `name` for the card and `run`, the program and its arguments as a list. They run in a folder of
+  the company's own that holds exactly the merged files, with the packages of `development`. The argument `{files}`
+  becomes the files that were in conflict, one argument for each. No shell reads the command.
+
+  ```json
+  "checks": [
+    { "name": "Types", "run": ["node_modules/.bin/tsc", "-b"] },
+    { "name": "Tests", "run": ["node_modules/.bin/vitest", "related", "--run", "{files}"] }
+  ]
+  ```
 
 A finished ticket then waits in "Needs you" with its screenshots, its files and what the check said. "Merge into
 development" sends its branch and one merge commit, and nothing else. It is used once, for the commit you saw. A

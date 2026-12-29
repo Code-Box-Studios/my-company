@@ -35,6 +35,9 @@ function repo(entry, i) {
   const setup = entry.setup ?? {}; const land = entry.land ?? null; const at = `config: repo ${entry.name}`;
   if (land && (typeof land.url !== 'string' || !/^[^\s-]\S*$/.test(land.url))) throw new Error(`${at}: land.url must be the address of origin`);
   if (land && !(Array.isArray(land.published ?? []) && (land.published ?? []).every((n) => typeof n === 'string' && n))) throw new Error(`${at}: land.published must be a list of package names`);
+  // checks: what is run on a merge whose conflicts a bot solved, before JB is asked: [{ name, run: [argument, …] }].
+  const checks = land?.checks ?? []; if (!Array.isArray(checks) || !checks.every((c) => c && typeof c === 'object' && typeof c.name === 'string' && c.name.trim() && c.name.length <= 40 && Array.isArray(c.run) && c.run.length && c.run.every((a) => typeof a === 'string' && a && !a.includes('\0')))) throw new Error(`${at}: land.checks must be a list of { "name": "Types", "run": ["a program", "an argument"] }`);
+  if (new Set(checks.map((c) => c.name)).size !== checks.length) throw new Error(`${at}: land.checks names two checks alike`);
   // about: what the repository is, in a few words. A Senior reads it when the code of a ticket is not where it looked.
   const about = entry.about ?? null; if (about !== null && !(typeof about === 'string' && about.trim() && about.length <= 300 && !/[\r\n]/.test(about))) throw new Error(`${at}: about must be one line of at most 300 characters`);
   // modules: the node_modules folders of the packages in a workspace, beside the one at the top.
@@ -44,7 +47,7 @@ function repo(entry, i) {
     path: expand(entry.path), worktreeDir: expand(entry.worktreeDir),
     setup: { ...SETUP_DEFAULTS, ...setup, env: { ...SETUP_DEFAULTS.env, ...(setup.env ?? {}) } },
     run: { ...RUN_DEFAULTS, ...(entry.run ?? {}) },
-    land: land && { url: land.url, published: land.published ?? [] }, // without it nothing of this repository is ever sent
+    land: land && { url: land.url, published: land.published ?? [], checks: checks.map(({ name, run }) => ({ name, run })) }, // without it nothing of this repository is ever sent
   };
 }
 

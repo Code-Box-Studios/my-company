@@ -93,6 +93,8 @@ const realCp = (src, dst) => new Promise((resolve) => {
 
 const keyOf = (line) => line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/)?.[1] ?? null;
 const matches = (key, patterns) => patterns.some((p) => globToRegex(p).test(key));
+// Of a settings file only the lines whose key is safe.
+export const safeSettings = (text, keep) => `${text.split('\n').filter((line) => { const k = keyOf(line); return k && matches(k, keep); }).join('\n')}\n`;
 const valueOf = (text, key) => {
   for (const line of text.split('\n')) if (keyOf(line) === key) { const v = line.slice(line.indexOf('=') + 1).trim(); return /^(['"]).*\1$/.test(v) ? v.slice(1, -1) : v; }
   return undefined;
@@ -147,7 +149,7 @@ function companyDir(worktree) {
 
 // One install per key at a time, across processes too: a small `flock` child holds the lock for as long as its
 // stdin is open, so the lock goes when this process ends for any reason.
-function withFlock(file, fn) {
+export function withFlock(file, fn) {
   return new Promise((resolve, reject) => {
     const holder = spawn('flock', ['-x', file, 'sh', '-c', 'echo locked; exec cat >/dev/null'], { stdio: ['pipe', 'pipe', 'ignore'] });
     let held = false; let settle = null;
@@ -163,16 +165,13 @@ function withFlock(file, fn) {
 
 export const depsDir = (stateDir, repoName) => path.join(stateDir, 'deps', repoName);
 
-async function dependencies({ repoCfg, repo, worktree, base, cdir, deps }) {
+// The packages of a commit, installed once for each set of dependency files, in a folder no bot can reach. use(cache) runs
+// while the lock is held: cache = { dir, key, folders: [[path of a node_modules folder, how many entries it has]] }.
+// repo: JB's checkout, for the settings the install may see. git: the directory whose objects hold `base`; that is another
+// one for a merge. → what use() gives | { ok: false, why }
+export async function installed({ repoCfg, repo, git = repo, base, deps }, use) {
   const { depFiles, install, modules: more = [] } = repoCfg.setup; const stateDir = deps.stateDir; const tools = deps.tools ?? { path: [], ro: [] };
-
-  // The branch must not have touched what the install reads: not in a commit, not in the tree, not as a file
-  // git ignores. Otherwise nothing is installed, copied or checked.
-  const diff = worktreeGit(worktree, ['diff', '--quiet', base, '--', ...depFiles]);
-  const stray = worktreeGit(worktree, ['status', '--porcelain', '--ignored', '--untracked-files=all', '--', ...depFiles]);
-  if (diff.code !== 0 || !stray.ok || stray.out !== '') return fail('this branch changes dependencies. Nothing was installed: JB installs by hand');
-
-  const key = depsKey(repo, base, depFiles, install, more);
+  const key = depsKey(git, base, depFiles, install, more);
   const root = depsDir(stateDir, repoCfg.name); const cache = path.join(root, key);
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
 
@@ -183,9 +182,9 @@ async function dependencies({ repoCfg, repo, worktree, base, cdir, deps }) {
       const staging = path.join(root, `${key}.staging-${deps.attempt ?? crypto.randomUUID()}`);
       fs.mkdirSync(staging, { mode: 0o700 });
       // Only the dependency files, each from the object store at the trusted commit, never from a working tree.
-      const present = depFiles.filter((f) => repoGit(repo, ['cat-file', '-e', `${base}:${f}`]).ok);
+      const present = depFiles.filter((f) => repoGit(git, ['cat-file', '-e', `${base}:${f}`]).ok);
       if (present.length) {
-        const tar = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', 'archive', '--format=tar', base, '--', ...present], { cwd: repo, maxBuffer: 512 * 1024 * 1024 });
+        const tar = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', 'archive', '--format=tar', base, '--', ...present], { cwd: git, maxBuffer: 512 * 1024 * 1024 });
         if (tar.status !== 0) return fail(`the dependency files could not be read from ${base.slice(0, 8)}`);
         if (spawnSync('tar', ['-x', '-C', staging], { input: tar.stdout }).status !== 0) return fail('the dependency files could not be unpacked');
       }
@@ -215,30 +214,43 @@ async function dependencies({ repoCfg, repo, worktree, base, cdir, deps }) {
       fs.writeFileSync(path.join(staging, 'installed.json'), `${JSON.stringify({ depsKey: key, entries: countEntries(modules), ...(more.length ? { own } : {}) })}\n`);
       fs.renameSync(staging, cache);
     }
-    const { entries, own = {} } = JSON.parse(fs.readFileSync(path.join(cache, 'installed.json'), 'utf8')); const same = deps.recorded(worktree)?.depsKey === key;
-    // The one at the top, and in a workspace those of its packages, whose links lead into the one at the top. A package
-    // that is not in this folder needs none.
-    for (const [rel, count] of [['node_modules', entries], ...Object.entries(own)]) { const bad = await put(rel, count, same); if (bad) return bad; }
+    const { entries, own = {} } = JSON.parse(fs.readFileSync(path.join(cache, 'installed.json'), 'utf8'));
+    return use({ dir: cache, key, folders: [['node_modules', entries], ...Object.entries(own)] });
+  });
+}
+
+// One node_modules folder of the cache, copied into a worktree. A copy, never a link: nothing a bot writes there reaches
+// the cache or another worktree. staging: where the copy is made; it moves to its place when it is whole. keep: a folder
+// that is there already is the right one. → null | { ok: false, why }
+export async function copyModules({ cache, rel, entries, worktree, staging, keep = false, cp = realCp }) {
+  const nm = path.join(worktree, rel); const parent = path.dirname(nm);
+  if (!insideWorktree(worktree, parent)) return fail(`a link is on the way to ${rel}`); if (!lst(parent)?.isDirectory()) return null; // a package that is not in this folder needs none
+  const cur = lst(nm); if (cur?.isDirectory() && keep) return null;
+  if (cur) rmNoFollow(nm); // no record, or another key: the company's own earlier copy, or a link a bot left
+  const left = lst(staging);
+  if (left?.isSymbolicLink()) return fail('a link is where the copy of node_modules is staged');
+  if (left) rmNoFollow(staging);
+  const copied = await cp(path.join(cache, rel), staging);
+  if (copied.code !== 0) return fail(`the copy of node_modules failed:\n${tail(copied.out)}`);
+  if (countEntries(staging) !== entries) return fail('the copy of node_modules is not complete');
+  if (lst(nm)) return fail('something is where node_modules should go');
+  fs.renameSync(staging, nm);
+  return null;
+}
+
+async function dependencies({ repoCfg, repo, worktree, base, cdir, deps }) {
+  // The branch must not have touched what the install reads: not in a commit, not in the tree, not as a file
+  // git ignores. Otherwise nothing is installed, copied or checked.
+  const { depFiles } = repoCfg.setup; const diff = worktreeGit(worktree, ['diff', '--quiet', base, '--', ...depFiles]);
+  const stray = worktreeGit(worktree, ['status', '--porcelain', '--ignored', '--untracked-files=all', '--', ...depFiles]);
+  if (diff.code !== 0 || !stray.ok || stray.out !== '') return fail('this branch changes dependencies. Nothing was installed: JB installs by hand');
+  return installed({ repoCfg, repo, base, deps }, async ({ dir, key, folders }) => {
+    // The one at the top, and in a workspace those of its packages, whose links lead into the one at the top.
+    const keep = deps.recorded(worktree)?.depsKey === key;
+    for (const [rel, entries] of folders) { const bad = await copyModules({ cache: dir, rel, entries, worktree, staging: path.join(cdir, 'node_modules.staging'), keep, cp: deps.cp }); if (bad) return bad; }
     await deps.record(worktree, key);
     return { ok: true, key };
   });
-
-  async function put(rel, entries, same) {
-    const nm = path.join(worktree, rel); const parent = path.dirname(nm);
-    if (!insideWorktree(worktree, parent)) return fail(`a link is on the way to ${rel}`); if (!lst(parent)?.isDirectory()) return null;
-    const cur = lst(nm); if (cur?.isDirectory() && same) return null;
-    if (cur) rmNoFollow(nm); // no record, or another key: the company's own earlier copy, or a link a bot left
-    const staging = path.join(cdir, 'node_modules.staging'); const left = lst(staging);
-    if (left?.isSymbolicLink()) return fail('a link is where the copy of node_modules is staged');
-    if (left) rmNoFollow(staging);
-    // A copy, never a link: nothing a bot writes there reaches the cache or another worktree.
-    const copied = await (deps.cp ?? realCp)(path.join(cache, rel), staging);
-    if (copied.code !== 0) return fail(`the copy of node_modules failed:\n${tail(copied.out)}`);
-    if (countEntries(staging) !== entries) return fail('the copy of node_modules is not complete');
-    if (lst(nm)) return fail('something is where node_modules should go');
-    fs.renameSync(staging, nm);
-    return null;
-  }
 }
 
 // ticket = { code, title, replace? }. deps = { stateDir, sandboxed, recorded, record, tools?, env?, attempt?, cp?, procRoot? }.
@@ -321,8 +333,7 @@ export async function setupWorktree(repoCfg, { code, title, replace = false, asi
 
   // The settings file: only the lines whose key is safe. Every other key stays out of the worktree.
   if (envFile && !lst(envFile)) {
-    const safe = source.split('\n').filter((line) => { const k = keyOf(line); return k && matches(k, setup.env.keep); });
-    fs.writeFileSync(envFile, `${safe.join('\n')}\n`, { mode: 0o600, flag: 'wx' });
+    fs.writeFileSync(envFile, safeSettings(source, setup.env.keep), { mode: 0o600, flag: 'wx' });
   }
 
   if (setup.install.length) {

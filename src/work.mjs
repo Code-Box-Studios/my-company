@@ -5,8 +5,8 @@ import path from 'node:path';
 import { holdsKey } from './runner/events.mjs';
 import { SOLVABLE } from './merge.mjs';
 
-const DEPS = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package-lock.json', 'yarn.lock']; const MANIFESTS = ['package.json', 'pnpm-workspace.yaml'];
-const called = (list, name) => list.includes(path.posix.basename(name)) && !/(^|\/)node_modules\//.test(name);
+export const DEPS = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package-lock.json', 'yarn.lock']; export const MANIFESTS = ['package.json', 'pnpm-workspace.yaml'];
+export const called = (list, name) => list.includes(path.posix.basename(name)) && !/(^|\/)node_modules\//.test(name);
 const PLAIN = ['--no-ext-diff', '--no-textconv', '--no-color'];
 const DIFF_MAX = 60 * 1024; const LOOK_MAX = 300;
 const count = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;

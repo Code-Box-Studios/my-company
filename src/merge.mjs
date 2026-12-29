@@ -214,5 +214,5 @@ export function createMerge({ stateDir, limitMs = 120_000, before = null, env: g
     return { outcome: 'not written', tip: end.tip, moved, refused: !moved && /^!\t.*\[(remote )?rejected\]/m.test(push.out), why: moved ? 'the branch moved in the meantime' : push.ok ? 'the push was taken, but the branch did not change' : words(push.err) };
   }
 
-  return { place, reach, fetchTips, tipOf, preview, applied, entriesOf, makeMerge, impure, settle, write, git };
+  return { place, reach, fetchTips, tipOf, preview, applied, entriesOf, makeMerge, impure, settle, write, git, env: clean };
 }
