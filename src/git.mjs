@@ -26,7 +26,7 @@ export function branchName(code, title) {
 }
 
 // A branch belongs to a ticket when its name holds the code as a whole word: OE-1 is not in OE-10/x.
-const holdsCode = (name, code) => new RegExp(`(^|[^A-Za-z0-9])${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^A-Za-z0-9])`).test(name);
+export const holdsCode = (name, code) => new RegExp(`(^|[^A-Za-z0-9])${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^A-Za-z0-9])`).test(name);
 
 function worktrees(repo) {
   const out = repoGit(repo, ['worktree', 'list', '--porcelain']).out; const map = new Map(); let at = null;

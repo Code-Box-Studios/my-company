@@ -32,12 +32,15 @@ const number = (value, name) => { if (typeof value !== 'number' || !Number.isFin
 
 function repo(entry, i) {
   for (const key of ['name', 'path', 'worktreeDir']) if (typeof entry?.[key] !== 'string' || !entry[key]) throw new Error(`config: repo ${i + 1} has no ${key}`);
-  const setup = entry.setup ?? {};
+  const setup = entry.setup ?? {}; const land = entry.land ?? null; const at = `config: repo ${entry.name}`;
+  if (land && (typeof land.url !== 'string' || !/^[^\s-]\S*$/.test(land.url))) throw new Error(`${at}: land.url must be the address of origin`);
+  if (land && !(Array.isArray(land.published ?? []) && (land.published ?? []).every((n) => typeof n === 'string' && n))) throw new Error(`${at}: land.published must be a list of package names`);
   return {
     ...REPO_DEFAULTS, ...entry,
     path: expand(entry.path), worktreeDir: expand(entry.worktreeDir),
     setup: { ...SETUP_DEFAULTS, ...setup, env: { ...SETUP_DEFAULTS.env, ...(setup.env ?? {}) } },
     run: { ...RUN_DEFAULTS, ...(entry.run ?? {}) },
+    land: land && { url: land.url, published: land.published ?? [] }, // without it nothing of this repository is ever sent
   };
 }
 

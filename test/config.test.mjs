@@ -44,3 +44,9 @@ test('a repo without a name, a path or a worktree folder stops the start', () =>
   assert.throws(() => loadConfig(tmpFile('{"repos":[{"name":"a","path":"~/x","worktreeDir":"~/w"},{"name":"a","path":"~/y","worktreeDir":"~/w"}]}')), /twice/);
 });
 test('a port or a floor that is not a number stops the start', () => { assert.throws(() => loadConfig(tmpFile('{"port":"x"}')), /port/); assert.throws(() => loadConfig(tmpFile('{"floors":{"availGb":"lots"}}')), /availGb/); });
+
+test('a repository is only merged when its settings say where to', () => {
+  const at = (land) => loadConfig(tmpFile(JSON.stringify({ repos: [{ name: 'a', path: '~/x', worktreeDir: '~/w', ...(land === undefined ? {} : { land }) }] }))).repos[0].land;
+  assert.equal(at(undefined), null); assert.deepEqual(at({ url: 'git@example.invalid:a/b.git' }), { url: 'git@example.invalid:a/b.git', published: [] }); assert.deepEqual(at({ url: 'u', published: ['@a/b'] }).published, ['@a/b']);
+  for (const bad of [{}, { url: '' }, { url: '--upload-pack=x' }, { url: 'a b' }, { url: 'u', published: 'x' }, { url: 'u', published: [1] }]) assert.throws(() => at(bad), /config: repo a: land/);
+});
