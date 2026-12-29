@@ -26,7 +26,8 @@ Found on the machine, not proposed:
 
 ## Decided by JB
 
-- Everything in the pipeline is automated. JB sees a ticket again only when a bot cannot decide.
+- Everything in the pipeline is automated. JB sees a ticket again only when a bot cannot decide, and once to review it before it goes into `development` (next line).
+- **JB reviews a ticket before it is merged into `development`** (2026-12-29): "Before merging to dev, let me review it first once i confirmed before it proceeds in merging to development branch. QA merging is automatic since its flag by the QA (person) form the ticket", and "once i confirmed the merging to development branch then thats the time you create PR and create QA brief". A ticket whose Double check is clean waits at the CEO door. Nothing of it is merged, no pull request is opened and no QA brief is posted until JB confirms. His confirmation is his ask for that merge into `development` and for the PR and the QA brief that follow it. The merge into `qa` needs no word of his: QA's approval on the ticket is the ask.
 - Bots may push new branches, and push and merge into `development` and `qa`. Never `main` or a production branch.
 - JB chooses which tickets get a bot. He reads the ticket in the office, in full, and decides (2026-12-29).
 - **Bots run headless. The company does not use herdr** (2026-12-29).
@@ -180,11 +181,12 @@ Thirteen bots, a number JB set, all working for Browns Office. The office shows 
 | Implement | Junior, from the Senior's instructions. The Dispatcher commits | Plan approved | A new commit exists and the tree is clean | unchanged |
 | Code review | Senior, then the Junior to correct | Work committed | The Senior's review file says accepted | unchanged |
 | Double check | TA/QA. The Senior decides each fix, the Junior writes it | Code review accepted | The TA/QA's verdict file says clean for the current commit; pictures exist when something visible changed (shown in the office in phase 1, published as the preview page from phase 2) | `dev review` (set by the Dispatcher, and read back) |
-| Publish branch | Dispatcher | Double check clean | `origin/<branch>` equals the local tip | unchanged |
+| CEO review | JB | Double check clean. The ticket waits at the CEO door with its pictures, its summary and its diff | JB's confirmation is recorded with the commit he reviewed | unchanged |
+| Publish branch | Dispatcher | JB confirmed | `origin/<branch>` equals the local tip | unchanged |
 | Into development | Development branch engineer merges, Dispatcher pushes | Branch published | `origin/development` contains the branch tip | unchanged |
-| PR and brief | Senior | Development pushed | PR exists into `main`, assigned to JB; brief comment exists on the task and on each subtask | `ready for qa` (set by `feature-qa-brief`). The team is released |
+| PR and brief | Senior | Development pushed. Never before JB's confirmation: the PR and the brief follow the merge he confirmed | PR exists into `main`, assigned to JB; brief comment exists on the task and on each subtask | `ready for qa` (set by `feature-qa-brief`). The team is released |
 | With QA | Nobody | n/a | QA approves, or status becomes `qa failed` | set by QA |
-| Into qa | QA branch engineer merges, Dispatcher pushes | The Ticket listener sees QA's approval and queues the ticket to the QA branch engineer | `origin/qa` contains the branch tip | `deployed on qa` (set by the QA branch engineer in a short turn right after the push; JB's qa hook gives it the instruction and keeps its record) |
+| Into qa | QA branch engineer merges, Dispatcher pushes | The Ticket listener sees QA's approval and queues the ticket to the QA branch engineer. No confirmation of JB's: QA's flag on the ticket is the ask | `origin/qa` contains the branch tip | `deployed on qa` (set by the QA branch engineer in a short turn right after the push; JB's qa hook gives it the instruction and keeps its record) |
 | PR check | PR checker finds the issues and passes them to the TA/QA of the next free team. The TA/QA analyses them, the Senior writes the instructions, the Junior writes the fix | PR has unresolved CodeRabbit threads or a failing required check | No unresolved threads, required checks green, no conflict with `main` | unchanged |
 | Ready for CEO | Nobody | PR check clean and ticket on qa | n/a. Shown at the CEO door as "PR clean" | unchanged |
 | Closed | Dispatcher | PR merged by JB | `gh` reports the PR merged | set by the team's own release flow |
@@ -194,6 +196,7 @@ Notes on the table:
 - **Review rounds.** The Dispatcher is the messenger between the Senior and the TA/QA, in place of the pane messages. A round is: the Senior writes its plan or its fix summary to the hand-off folder, the TA/QA reads it and the code and writes a verdict file, the Senior reads the verdict. After three rounds without `APPROVED` or clean, the disputed point goes to JB. The rules for what the TA/QA checks, how screenshots are taken and how the preview page is built are the ones in JB's two Codex skills.
 - **Repos without Codex review.** A per-repo switch turns the TA/QA off. Plan review and Double check are then skipped, as JB does today for `oxygenrx-scheduling`.
 - **Branch.** A new ticket gets `<CODE>/<kebab-title>` cut from `origin/main`, in a new worktree under the company's own worktree folder. When the ticket already has a branch (a `qa failed` ticket, a feedback ticket whose parent's PR is still open), the Dispatcher adopts that branch and works in the worktree where it is already checked out. It does so only when that worktree is clean and no other process is working in it. Otherwise the ticket waits at the CEO door. An adopted branch is recorded in the state file, which is what lets the push guard accept it.
+- **CEO review** (2026-12-29). JB reads the finished work before any of it leaves the PC. At the door he confirms, or sends it back with his words, which go to the Senior as a rework of the same ticket on the same branch. A confirmation covers the commit he reviewed. Until JB says otherwise (open question 6), a later commit on the branch waits for him again before it goes into `development`.
 - **PR check runs beside "With QA"**, not after it. CodeRabbit comments arrive minutes after the PR opens.
 - **The pipeline is a loop, not a line.** Any new commit on a ticket branch after it was published (a CodeRabbit fix, a `qa failed` rework, something JB asked for in chat) sends the ticket back through Publish branch and Into development, and through Into qa when the ticket is already on qa.
 - `qa failed`, seen by the Ticket listener, sends the ticket back to Plan with QA's comment as the brief, on the same branch and in the same conversations, with the next free team.
@@ -363,7 +366,7 @@ The company cannot grant itself these, and this design does not assume them:
 Each phase gets its own plan and is usable alone.
 
 1. **Runner, Dispatcher core, office, chat.** Starts with the proofs below. Then: tickets on the left, ticket in full, the queue, the Ticket listener, the three teams, the shared memory, state, capacity, Setup through Double check, chat, escalations. No pushes yet, and nothing is published: the pictures of a change are shown in the office.
-2. **Publish, development, PR and brief.** The keys. First real ticket runs with every switch on `ask`.
+2. **CEO review, publish, development, PR and brief.** The review at the door first: without JB's confirmation nothing is pushed, merged, opened or posted. The keys. First real ticket runs with every switch on `ask`.
 3. **QA approval to qa.** The Ticket listener's approval route and the qa merge, including the loop for later commits.
 4. **PR checker and the PR check room.**
 
@@ -442,10 +445,12 @@ JB has not confirmed any of these:
 
 ## Open questions for JB
 
-1. **The standing permission** (Permissions, item 1). Does one click on "Put a bot on it" stand as JB's ask for that ticket's merges into `development` and `qa`, its PR and its QA brief? JB writes the rule, or approves a drafted line.
+1. **The standing permission** (Permissions, item 1). Answered in part on 2026-12-29: "Put a bot on it" is not JB's ask for the merge into `development`. His confirmation at the door is, for that merge and for the PR and QA brief after it. The merge into `qa` rides on QA's flag. Still open: JB writes the rule into his own files, or approves a drafted line.
 2. **Approval after a failed round.** When a ticket goes `qa failed` and is reworked, does QA remove and re-add the `qa-deploy-approved` tag? If the tag simply stays, the Dispatcher cannot tell a new approval from the old one, and rework would reach `qa` unreviewed. One fix: the company removes the tag each time it merges into `qa`, so every approval is used once.
 3. **Fixes after the ticket is on qa.** A CodeRabbit fix lands on a branch QA is already testing. Re-merge it into `qa` straight away, or wait for QA to approve again?
 4. **PR conflicts with `main`.** Clearing one means merging `origin/main` into the ticket branch, which JB's rule puts outside the bots' permission. Escalate every time, or allow that one merge direction?
+5. **`dev review` and the review at the door.** Today the Dispatcher moves the ticket to `dev review` when the Double check is clean. In JB's own routine that status comes with the merge into `development`. Once the review exists, does the ticket stay `in progress` until JB has confirmed and the branch is in `development`?
+6. **Later commits.** A CodeRabbit fix or a `qa failed` rework adds a commit after JB confirmed. Does it go into `development` by itself, or does it wait for his review again? The design takes the careful reading until he says: it waits.
 
 ## Left to the builder
 
