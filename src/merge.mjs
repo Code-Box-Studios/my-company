@@ -98,14 +98,14 @@ export function createMerge({ stateDir, limitMs = 120_000, before = null, env: g
   // An address that cannot be read is never "there is no such branch".
   async function tipOf(at, name) { const r = await heads(at, name); return r.ok ? { ok: true, tip: r.map.get(name) ?? null } : no(r.why); }
 
-  // there: every tip the address has now.
+  // trunk: the tip of main, which a ticket's branch may hold commits of.
   async function fetchTips(at, branch) {
     let why = ''; let anew = false;
     for (let i = 0; i < 3; i += 1) {
       const now = await heads(at); if (!now.ok) return now;
-      const development = now.map.get(TARGET); const remote = now.map.get(branch) ?? null; if (!development) return no(`there is no branch ${TARGET} at the address`);
-      const r = await fetch(at, [[TARGET, 'development'], ...(remote ? [[branch, 'branch']] : [])]);
-      if (r.ok && (await line(at, ['rev-parse', 'refs/land/development'])) === development && (!remote || (await line(at, ['rev-parse', 'refs/land/branch'])) === remote)) return { ok: true, development, remote, there: [...new Set(now.map.values())] };
+      const development = now.map.get(TARGET); const remote = now.map.get(branch) ?? null; const main = ['main', 'master'].find((n) => now.map.has(n)) ?? null; const trunk = main && now.map.get(main); if (!development) return no(`there is no branch ${TARGET} at the address`);
+      const r = await fetch(at, [[TARGET, 'development'], ...(remote ? [[branch, 'branch']] : []), ...(main ? [[main, 'main']] : [])]);
+      if (r.ok && (await line(at, ['rev-parse', 'refs/land/development'])) === development && (!remote || (await line(at, ['rev-parse', 'refs/land/branch'])) === remote) && (!main || (await line(at, ['rev-parse', 'refs/land/main'])) === trunk)) return { ok: true, development, remote, trunk };
       why = r.ok ? 'the branches at the address keep moving' : words(r.err);
       // JB's repository was cleaned up, and an object this one borrowed is gone: made anew, once.
       if (!r.ok && !anew) { anew = true; rmNoFollow(at.dir); const bad = await make(at, at.objects); if (bad) return no(bad); }
@@ -154,7 +154,10 @@ export function createMerge({ stateDir, limitMs = 120_000, before = null, env: g
     const why = mayWrite({ ticket, name, sha, expected, parents, approved, now: { repo: at.repo, url: at.url, branch: ticket?.branch } }) ?? (name === TARGET ? await impure(at, { sha, expected, work: approved.work }) : null); if (why) return stop(why);
     if (expected && !(await git(at, ['merge-base', '--is-ancestor', expected, sha])).ok) return { ...stop('it would write over commits at the address'), moved: true };
     // The lease makes the server compare the old tip in the moment of the change; the line above makes the new one hold it.
-    const push = await git(at, ['push', '--porcelain', '--no-verify', '--no-follow-tags', '--recurse-submodules=no', ...(dry ? ['--dry-run'] : []), `--force-with-lease=refs/heads/${name}:${expected ?? ''}`, at.url, `${sha}:refs/heads/${name}`]);
+    // The merge goes out only while the ticket's branch at the address is the commit it is made of. For a branch that
+    // needs no change git compares when the push begins, not in the moment of the change: landing looks once more after.
+    const both = name === TARGET ? ['--atomic', `--force-with-lease=refs/heads/${approved.branch}:${approved.work}`] : []; const too = name === TARGET ? [`${approved.work}:refs/heads/${approved.branch}`] : [];
+    const push = await git(at, ['push', '--porcelain', '--no-verify', '--no-follow-tags', '--recurse-submodules=no', ...(dry ? ['--dry-run'] : []), ...both, `--force-with-lease=refs/heads/${name}:${expected ?? ''}`, at.url, `${sha}:refs/heads/${name}`, ...too]);
     if (dry) return { outcome: 'dry', ok: push.ok, why: push.ok ? null : words(push.err), tip: null };
     const end = await settle(at, { name, sha, expected }); if (end.outcome !== 'not written') return { why: null, refused: false, moved: false, ...end };
     const moved = end.tip !== expected || /\(stale info\)|\(fetch first\)|\(non-fast-forward\)/.test(push.out);

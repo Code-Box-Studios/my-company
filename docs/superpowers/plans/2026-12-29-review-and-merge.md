@@ -207,3 +207,13 @@ Note: a tip that moved on is fetched before the ancestry is asked, and an object
 - On these cards the ways to answer stand above the papers. Pictures and a file's changes also open large.
 - main.mjs and the demo are wired in Task 5. The demo's repositories have a `development` branch, and one demo ticket conflicts with it.
 - No dry run against GitHub was made: JB's rule is that `git push` is his. Reading from GitHub works.
+
+After the double check of `1a84242` (seven findings, all right):
+
+- What the address has on other branches is never taken as known. Known are the `main` and the `development` that the card was about, and both are part of what JB approves. So a commit from another branch always holds the ticket.
+- `.env*` and `id_*` are read as the plan has them: also `.envrc` and `id_ed25519_work`. `id_card.tsx` stays allowed: a name with another ending is source code.
+- Manifests and lockfiles are looked at in every folder, not only at the top; `node_modules` is left out.
+- The merge is sent only while the ticket's branch at the address is the approved commit and its folder is at that commit. When a newer commit comes after that, the merge is on record (`merged`), the bots stay, and JB is asked about the rest.
+- Without `land` in the config a write that is on its way is still settled at the address it was sent to. Open cards of that repository are taken away.
+- What the TA/QA wrote, its points and its reason for no pictures belong to the commit it checked. A commit without a check that is checked later gets its proof then.
+- The papers of a card and a file's changes are looked at once more after git has read: a card that was replaced meanwhile gives nothing.

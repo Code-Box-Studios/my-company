@@ -26,7 +26,7 @@ const shot = (repo) => { const g = path.join(repo, '.git'); const all = fs.readd
 
 test('a clean merge goes out in two writes, and the repository of JB is only read', async (t) => {
   const w = await world(t); const before = shot(w.repo);
-  const tips = await w.m.fetchTips(w.at, BRANCH); assert.equal(tips.development, w.development); assert.equal(tips.remote, null); assert.equal(tips.there.length, 2);
+  const tips = await w.m.fetchTips(w.at, BRANCH); assert.equal(tips.development, w.development); assert.equal(tips.remote, null); assert.equal(tips.trunk, git(w.remote, 'rev-parse', 'main'));
   const p = await w.m.preview(w.at, { development: w.development, tip: w.work }); assert.deepEqual([p.ok, p.clean, p.conflicts], [true, true, []]);
   assert.equal((await w.m.write(w.at, w.toBranch(), { dry: true })).ok, true); assert.equal(w.there(BRANCH), null, 'a trial writes nothing');
   assert.equal((await w.m.write(w.at, w.toBranch())).outcome, 'written'); assert.equal(w.there(BRANCH), w.work);
@@ -105,7 +105,7 @@ test('the server says no: its words are kept', async (t) => {
 });
 
 test('the address does not answer after the push: unknown, and later the truth', async (t) => {
-  const w = await world(t); const { m, at } = w; await m.fetchTips(at, BRANCH); const made = await m.makeMerge(at, { development: w.development, tip: w.work, branch: BRANCH }); const step = { name: 'development', sha: made.sha, expected: w.development };
+  const w = await world(t); const { m, at } = w; await m.fetchTips(at, BRANCH); await m.write(at, w.toBranch()); const made = await m.makeMerge(at, { development: w.development, tip: w.work, branch: BRANCH }); const step = { name: 'development', sha: made.sha, expected: w.development };
   const down = { ok: false, code: 128, out: '', err: 'fatal: Could not read from remote repository.' };
   w.hook.fn = (args) => (args[0] === 'ls-remote' ? down : null); assert.equal((await m.fetchTips(at, BRANCH)).offline, true); assert.equal((await m.tipOf(at, 'development')).ok, false); const r = await m.write(at, w.toDev(made.sha)); assert.equal(r.outcome, 'unknown'); assert.equal(w.there('development'), made.sha); assert.equal((await m.settle(at, step)).outcome, 'unknown');
   // Somebody pushed on top: the new tip is not here, so it is fetched before anything is said.
@@ -113,7 +113,7 @@ test('the address does not answer after the push: unknown, and later the truth',
   // The commit itself is gone here, and the address holds it: still written. The address was put back: not written.
   fs.rmSync(at.dir, { recursive: true }); await w.place(); assert.equal((await m.settle(at, step)).outcome, 'written'); git(w.remote, 'update-ref', 'refs/heads/development', w.development); assert.equal((await m.settle(at, step)).outcome, 'not written');
   // The push itself never got through.
-  w.hook.fn = (args) => (args[0] === 'push' ? down : null); const r2 = await m.write(at, w.toBranch()); assert.deepEqual([r2.outcome, r2.refused, r2.moved], ['not written', false, false]); assert.match(r2.why, /Could not read/);
+  git(w.remote, 'update-ref', '-d', `refs/heads/${BRANCH}`); w.hook.fn = (args) => (args[0] === 'push' ? down : null); const r2 = await m.write(at, w.toBranch()); assert.deepEqual([r2.outcome, r2.refused, r2.moved], ['not written', false, false]); assert.match(r2.why, /Could not read/);
 });
 
 test('objects that are gone from JB\'s repository: the company\'s own one is made anew', async (t) => {
@@ -124,4 +124,8 @@ test('objects that are gone from JB\'s repository: the company\'s own one is mad
 test('a command that never ends is stopped', async (t) => {
   const w = await world(t); const slow = createMerge({ stateDir: path.join(w.root, 's3'), limitMs: 300 }); const { at } = await slow.place(w.repo, { url: w.remote }); fs.writeFileSync(path.join(w.remote, 'hooks', 'pre-receive'), '#!/bin/sh\nsleep 20\n', { mode: 0o755 });
   const t0 = Date.now(); const r = await slow.write(at, w.toBranch()); assert.equal(r.outcome, 'not written'); assert.match(r.why, /no answer in/); assert.ok(Date.now() - t0 < 5000);
+});
+test('development gets the merge only while the branch at the address is the commit that was approved', async (t) => {
+  const w = await world(t); const { m, at } = w; await m.fetchTips(at, BRANCH); const made = await m.makeMerge(at, { development: w.development, tip: w.work, branch: BRANCH }); const r = await m.write(at, w.toDev(made.sha)); assert.deepEqual([r.outcome, w.there('development'), w.there(BRANCH)], ['not written', w.development, null], 'a branch that is not there is not made on the way');
+  await m.write(at, w.toBranch()); const more = other(w, 'more.txt', 'x\n', BRANCH); const r2 = await m.write(at, w.toDev(made.sha)); assert.deepEqual([r2.outcome, w.there('development'), w.there(BRANCH)], ['not written', w.development, more], 'and one that went on is not put back');
 });

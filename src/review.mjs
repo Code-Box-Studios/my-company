@@ -42,14 +42,14 @@ export function createReview({ store, merge, work, proof }) {
       catch (e) { out.push({ title: 'Commits', note: `They could not be read: ${e?.message ?? e}` }); }
     }
     if (p?.summary) out.push({ title: 'What the TA/QA reported', text: p.summary, clipped: false });
-    return out;
+    return cardOf(item.id) ? out : []; // it can be replaced while git reads
   }
 
   // One file of the card's list. → { card, work, file, text, clipped } | null when the card or the file is not there
   async function diff(id, file) {
-    const c = cardOf(id); if (!c?.of.against) return null; const f = (await gain(c.item, c.of)).files.find((x) => x.name === file); if (!f || !cardOf(id)) return null;
+    const c = cardOf(id); if (!c?.of.against) return null; const f = (await gain(c.item, c.of)).files.find((x) => x.name === file); if (!f) return null;
     const d = f.binary ? { text: '', clipped: false } : await turn(async () => work.diffOf(await place(c.of), { against: c.of.against, tip: c.of.work, file: f.name, from: f.from }));
-    return { card: id, work: c.of.work, file, binary: f.binary, ...d };
+    return cardOf(id) ? { card: id, work: c.of.work, file, binary: f.binary, ...d } : null; // it can be replaced while git reads
   }
 
   // → the file of a picture of the card's own commit, or null

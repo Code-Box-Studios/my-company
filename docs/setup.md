@@ -118,11 +118,18 @@ have it merged on your word, give the repository a `land` part in the config fil
 - `url`: the address of `origin`, written exactly as `git remote get-url origin` prints it. The company sends to this
   address only, and to nothing when the repository's own `origin` is another one.
 - `published`: packages that must come from the registry. A ticket that takes one of them from a folder on this PC,
-  or that changes any dependency, is never merged by the company.
+  or that changes any dependency, is never merged by the company. Every `package.json` of the repository counts, also
+  one of a package in its workspace.
 
 A finished ticket then waits in "Needs you" with its screenshots, its files and what the check said. "Merge into
 development" sends its branch and one merge commit, and nothing else. It is used once, for the commit you saw. A
 ticket that conflicts with `development` is not merged: the card names the files, and you merge it yourself.
+
+A ticket is also held when its branch has a commit that came in from another branch, or a file that looks private
+(`.env*`, `id_*`, keys). When there is a newer commit by the time of the merge, you are asked again about that one.
+
+Take `land` out of the config file to switch this off. Nothing new is sent then. A merge that was on its way is still
+looked up, so the ticket does not stay stuck.
 
 The company uses the key your own `git fetch` uses, without asking for a passphrase. Your own `origin/development`
 moves at your next fetch. Start the company again after a change of the config file.

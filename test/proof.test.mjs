@@ -33,3 +33,11 @@ test('a later turn changes nothing in it, and a stop half way leaves nothing', (
   const half = path.join(w.root, `${'c'.repeat(40)}.x.new`); fs.mkdirSync(half); assert.equal(w.p.proofOf('t1', 'c'.repeat(40)), null); w.commit(); w.p.keepProof(w.t, {}); assert.equal(fs.existsSync(half), false);
 });
 test('the newest two commits keep their proof, a released ticket the last one', (t) => { const w = rig(t); const made = [0, 1, 2].map(() => { const c = w.commit(); w.p.keepProof(w.t, {}); return c; }); assert.deepEqual(made.map((c) => Boolean(w.p.proofOf('t1', c))), [false, true, true]); w.p.keep('t1', 1); assert.deepEqual(made.map((c) => Boolean(w.p.proofOf('t1', c))), [false, false, true]); });
+test('what the TA/QA said belongs to the commit it checked', (t) => {
+  const w = rig(t); const say = (summary) => w.put('double-check.json', { result: 'done', summary }); w.verdict({ points: ['one'], noPictures: 'no browser' }); say('The first commit is good.'); assert.equal(w.p.keepProof(w.t, { visible: true }).summary, 'The first commit is good.');
+  w.commit(); const later = w.p.keepProof(w.t, { visible: true }); assert.deepEqual([later.check, later.summary, later.points, later.why], ['missing', '', [], '']);
+  w.commit(); w.verdict({ attempt: 'another', points: ['not taken'], noPictures: 'not taken' }); const other = w.p.keepProof(w.t, { visible: true }); assert.deepEqual([other.check, other.summary, other.points, other.why], ['missing', '', [], ''], 'a verdict of a turn the company did not take'); assert.deepEqual(w.p.keepProof(w.t, { visible: true }), other, 'and it is not made again and again'); w.commit(); w.verdict({ verdict: 'issues', points: ['open'] }); say('One is open.'); const taken = w.p.keepProof({ ...w.t, taken: { work: w.head() } }, {}); assert.deepEqual([taken.check, taken.summary, taken.points], ['accepted', 'One is open.', ['open']]);
+});
+test('a commit without a check that is checked afterwards gets its proof', (t) => {
+  const w = rig(t); assert.equal(w.p.keepProof(w.t, {}).check, 'missing'); w.verdict(); w.shot('a.png'); const p = w.p.keepProof(w.t, { visible: true }); assert.deepEqual([p.check, p.names], ['clean', ['a.png']]); assert.deepEqual(w.p.proofOf('t1', w.head()), p); fs.rmSync(path.join(w.dir, 'check-verdict.json')); assert.deepEqual(w.p.keepProof(w.t, {}), p, 'and keeps it');
+});
