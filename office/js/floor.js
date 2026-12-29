@@ -503,14 +503,16 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
       } else if (a.spot) { let d = a.spot.face - a.facing; d = Math.atan2(Math.sin(d), Math.cos(d)); a.facing += d * Math.min(1, dt * 8); }
       // Nobody floats. Who walks swings legs and arms in step with the pace, and the body sinks as the legs open,
       // so the feet stay on the floor. Who stands keeps its feet where they are and only breathes. Who sits has
-      // its legs to the front and its hips on the seat.
-      const rest = a.spot?.y ?? 0; const m = a.spot?.mode; const H = a.look.height; const leg = a.mesh.userData.leg;
+      // its legs to the front and its hips on the seat. A seat's height counts only once the bot is there: on the
+      // way to a bench or a stool it walks on the ground, and it gets on in a moment when it arrives.
+      const seat = walking ? 0 : a.spot?.y ?? 0; a.lift = still || a.lift == null ? seat : a.lift + (seat - a.lift) * Math.min(1, dt * 10);
+      const rest = Math.abs(seat - a.lift) < 0.004 ? seat : a.lift; const m = a.spot?.mode; const H = a.look.height; const leg = a.mesh.userData.leg;
       const want = walking && !still ? Math.min(1, 0.42 + a.pace * 0.058) : 0; a.swing = (a.swing ?? 0) + (want - (a.swing ?? 0)) * Math.min(1, dt * 9);
       if (walking && !still) a.gait = (a.gait ?? a.phase) + Math.min(13.5, 4.6 + a.pace * 0.85) * dt;
       const sw = a.swing < 0.02 ? 0 : Math.sin(a.gait ?? 0) * a.swing;
       let pose = [-sw * 0.95, sw * 0.95, sw * 0.8, -sw * 0.8]; let y = rest - leg * (1 - Math.cos(sw * 0.95)); let lean = sw === 0 ? 0 : 0.03 + a.swing * 0.11; let sway = 0; let breath = 0;
       if (!walking) {
-        const sits = m === 'sit' && rest > 0;
+        const sits = m === 'sit' && seat > 0;
         if (sits) { pose = [-1.3, -1.3, -0.35, -0.35]; y = rest + 0.245 - 0.18 * H; }
         if (!still) {
           breath = Math.sin(t * 1.7 + a.phase) * 0.012;
@@ -579,7 +581,7 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
     },
     setView, view: () => view, setPov, pov: () => pov?.id ?? null, select, setCeoScreen, setLimits,
     // for the checks: is the camera on its way, is this actor's body drawn, and where does it stand
-    flying: () => Boolean(flight), shown: (id) => actors.get(id)?.mesh.visible ?? null, placeOf: (id) => { const a = actors.get(id); return a ? { x: Math.round(a.x * 10) / 10, z: Math.round(a.z * 10) / 10, walking: a.route.length > 0, eye: camera.position.toArray().map((n) => Math.round(n * 10) / 10) } : null; },
+    flying: () => Boolean(flight), shown: (id) => actors.get(id)?.mesh.visible ?? null, placeOf: (id) => { const a = actors.get(id); return a ? { x: Math.round(a.x * 10) / 10, z: Math.round(a.z * 10) / 10, y: Math.round((a.y ?? 0) * 1000) / 1000, seat: a.spot?.y ?? 0, walking: a.route.length > 0 || a.loopAt != null, eye: camera.position.toArray().map((n) => Math.round(n * 10) / 10) } : null; },
     start() { resize(); setView(view, { instant: true }); requestAnimationFrame(frame); },
     calls: () => renderer.info.render.calls, frames: () => renderer.info.render.frame, plan: () => world?.plan ?? null,
     has: (id) => actors.has(id), doingOf: (id) => doing(actors.get(id)),
