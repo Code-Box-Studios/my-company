@@ -38,9 +38,10 @@ export function createSolver({ cfg, store, dispatcher, merge, work, dir, ask, no
   async function change(t, id, fn) {
     let hit = false; await store.update((st) => { const l = mine(st, t, id); if (l) hit = fn(l, st) !== false; }); if (hit) emit({ type: 'ticket', id: t.id }); return hit;
   }
+  const plain = (why) => (why === `${SOLVER} already has a process` ? 'the Development Claude is busy with something else' : why);
   // Why it waits, on the ticket. Nothing is written when it says so already. → false: the next tick tries again.
-  async function waits(t, id, why, ms = 0) {
-    const l = mine(store.get(), t, id); if (l && (l.why !== why || ms)) await change(t, id, (x) => { x.why = why; x.nextAt = ms ? now() + ms : null; }); return false;
+  async function waits(t, id, reason, ms = 0) {
+    const why = plain(reason); const l = mine(store.get(), t, id); if (l && (l.why !== why || ms)) await change(t, id, (x) => { x.why = why; x.nextAt = ms ? now() + ms : null; }); return false;
   }
   // Looked at once more, unless a card of another kind is open meanwhile.
   const again = (l) => { if (l.state === 'solve') Object.assign(l, { state: 'look', why: null, nextAt: null }); };

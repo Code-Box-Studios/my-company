@@ -70,3 +70,18 @@ test('a ticket whose next turn has not started says what holds it, or which step
   assert.deepEqual(betweenWords(inTheWorks({ staff: team, queue: [], tickets: { t1 } })[0]).slice(0, 2), ['next: Reed (TA/QA) checks the plan', 'dim']);
   const [p, , why] = betweenWords(inTheWorks({ staff: team, queue: [], paused: true, pausedWhy: 'a made-up update.', tickets: { t1 } })[0]); assert.equal(p, 'waits: paused'); assert.equal(why, 'Next: Reed (TA/QA) checks the plan. The company is paused: a made-up update.');
 });
+
+test('a built ticket whose conflicts are being solved is followed to the Development Claude', () => {
+  const dev = (more = {}) => ({ id: 'dev-branch', role: 'branch', team: null, title: 'Development Claude', status: 'idle', ticketId: null, ...more });
+  const t = (land = {}) => ticket({ stage: 'built', land: { state: 'solve', solve: { files: 5, checking: false }, ...land } });
+  assert.deepEqual(followTarget(t(), [...team(null), dev({ status: 'working', ticketId: 't1' })], 'taqa-1'), { bot: 'dev-branch', state: 'working', over: false });
+  assert.deepEqual(followTarget(t(), [...team(null), dev({ status: 'working', ticketId: 't2' })], 'taqa-1'), { bot: 'dev-branch', state: 'between', over: false }, 'it works on another one');
+  // Before that the company looks whether it fits development: JB stays with the last bot, and is told what goes on.
+  const look = ticket({ stage: 'built', land: { state: 'look' } }); assert.deepEqual(followTarget(look, team(null), 'taqa-1'), { bot: 'taqa-1', state: 'between', over: false });
+  const row = inTheWorks({ staff: team(null), queue: [], tickets: { t1: look } }, null, { ticket: 't1', bot: 'taqa-1' }); assert.deepEqual([row.length, row[0].bot], [1, 'taqa-1']); assert.match(betweenWords(row[0]).join(' '), /looks whether it fits development/);
+  assert.match(betweenWords(inTheWorks({ staff: [], queue: [], tickets: { t1: ticket({ stage: 'built', land: { state: 'look', why: 'GitHub could not be read' } }) } })[0])[0], /waits: GitHub could not be read/);
+  assert.equal(followTarget(ticket({ stage: 'built', land: { state: 'ask' } }), team(null), 'dev-branch').over, true, 'solved: it is over');
+  const list = (land, more) => inTheWorks({ staff: [...team(null), dev(more)], queue: [], tickets: { t1: t(land) } }); const one = list({}, { status: 'working', ticketId: 't1' }); assert.deepEqual([one.length, one[0].bot, one[0].state], [1, 'dev-branch', 'working']);
+  assert.match(betweenWords(list({ solve: { files: 5, checking: true } })[0]).join(' '), /checks the solved files/); assert.match(betweenWords(list({ why: 'the PC has no room now' })[0]).join(' '), /the PC has no room now/);
+  assert.equal(inTheWorks({ staff: [dev()], queue: [], tickets: { t1: ticket({ stage: 'built', land: { state: 'ask' } }) } }).length, 0);
+});

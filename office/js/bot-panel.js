@@ -32,6 +32,7 @@ const SKELETON = `
         <h5>Doing <span data-acts-n></span></h5><div class="acts" data-acts></div>
         <h5>Coding <span data-code-n></span></h5><div class="coding" data-coding></div>
       </div>
+      <div data-merged hidden><h5>Merged into development</h5><ul class="merged"></ul></div>
     </section>
     <section data-pane="chat" hidden>
       <div class="chat" data-chat></div>
@@ -85,6 +86,11 @@ export function createBotPanel({ el, app }) {
     $('[data-for]').textContent = live && f.startedAt ? `for ${lasted(Date.now() - f.startedAt)}` : '';
     const tk = $('[data-ticket]'); tk.hidden = !t; if (t) { const on = app.follow?.ticket === t.id; const k = `${t.id}\n${t.code}\n${t.title}\n${on}`; if (tk.dataset.key !== k) { const had = tk.contains(document.activeElement) && document.activeElement.matches('[data-follow]'); tk.dataset.key = k; tk.innerHTML = `<b>${esc(t.code)}</b><a href="#" data-open="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</a><button type="button" class="fol${on ? ' on' : ''}" data-follow="${esc(t.id)}" aria-pressed="${on}" title="${esc(on ? `You follow ${t.code}: your view goes with it to the next bot. Press to stop.` : `Follow ${t.code}: your view goes with it to the next bot that works on it.`)}">${on ? 'Following' : 'Follow'}</button>`; if (had) tk.querySelector('[data-follow]')?.focus({ preventScroll: true }); } }
 
+    // What the bot of the development branch brought into it, the newest first
+    const mg = $('[data-merged]'); const done = id === 'dev-branch' ? Object.values(app.state.tickets ?? {}).filter((x) => x.merged?.by === 'company').sort((x, y) => y.merged.at - x.merged.at).slice(0, 8) : []; mg.hidden = !done.length;
+    const day = (ms) => (new Date(ms).toDateString() === new Date().toDateString() ? `at ${clock(ms)}` : `on ${new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}`);
+    const mk = JSON.stringify(done.map((x) => [x.code, x.title, x.merged])); if (mg.dataset.key !== mk) { mg.dataset.key = mk; mg.querySelector('ul').replaceChildren(...done.map((x) => { const li = document.createElement('li'); const b = document.createElement('b'); b.textContent = x.code; li.title = x.title ?? ''; li.append(b, ` ${day(x.merged.at)}${x.merged.solved ? `, with ${x.merged.solved === 1 ? '1 conflict' : `${x.merged.solved} conflicts`} solved` : ''}`); return li; })); }
+
     // Live: one calm card while there is nothing to show, the three parts when there is
     const idle = $('[data-idle]'); const feed = $('[data-feed]'); idle.hidden = Boolean(f); feed.hidden = !f;
     // A bot on no team is a bot like the others: JB writes to it and sets its model. It is never given a ticket,
@@ -126,7 +132,7 @@ export function createBotPanel({ el, app }) {
     const shut = b.chat === false; const box = $('#bot-msg'); const send = $('[data-say] button[type="submit"]');
     box.disabled = shut; send.disabled = shut; box.placeholder = shut ? `It can be written to from phase ${b.phase} of the company.` : 'Write to this bot. Enter sends, Shift+Enter makes a new line.';
     $('[data-interrupt]').disabled = b.status !== 'working';
-    const held = Boolean(t?.waiting?.jb); $('[data-takeover]').hidden = held; $('[data-takeover]').disabled = !t; $('[data-giveback]').hidden = !held;
+    const held = Boolean(t?.waiting?.jb); $('[data-takeover]').hidden = held; $('[data-takeover]').disabled = !t || data.bot.team == null; $('[data-giveback]').hidden = !held;
     $('[data-cmd]').hidden = !command || !held;
     // settings: never write over a field JB is in or has changed
     const set = $('[data-set]'); const nick = set.elements.nickname; if (!dirty.has('nickname') && document.activeElement !== nick) nick.value = b.nickname ?? '';

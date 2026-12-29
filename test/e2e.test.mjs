@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { demoParts } from '../src/demo.mjs';
 import { mended, startCompany } from '../src/main.mjs';
 
@@ -51,7 +52,7 @@ test('a question stops at the CEO door and an answer carries on', async () => {
   await post('/api/door/answer', { id: item.id, text: 'Use the v2 flow.' }); await until(async () => (await state()).tickets['demo-question']?.stage === 'built', 60000);
   assert.ok(demo.runner.calls.some((c) => c.prompt.includes('Use the v2 flow.'))); await letGo('demo-question');
 });
-test('a finished ticket waits for JB, who sees what it changes and merges it; one in conflict says so', async () => {
+test('a finished ticket waits for JB, who sees what it changes and merges it; the words on it say what it is', async () => {
   const card = async (id) => until(async () => (await state()).door.find((d) => !d.answer && d.ticket === id && ['review', 'conflict'].includes(d.kind)), 60000);
   const c = await card('demo-happy'); assert.equal(c.kind, 'review'); const { papers } = await (await get(`/api/door/item?id=${c.id}`)).json(); const now = (await state()).door.filter((d) => d.ticket === 'demo-happy'); assert.ok(papers.find((p) => p.files), JSON.stringify([papers, c.id, now])); const files = papers.find((p) => p.files).files; assert.deepEqual(files.map((f) => f.name).sort(), ['src/Greeting.tsx', 'src/time.ts']); assert.equal(papers.find((p) => p.pictures).pictures.length, 6);
   assert.match((await (await get(`/api/ticket/diff?card=${c.id}&file=src/time.ts`)).json()).text, /partOfDay/); assert.equal((await get(`/api/ticket/proof-picture?card=${c.id}&name=phone-light.png`)).status, 200);
@@ -82,7 +83,12 @@ test('an edit that was applied reaches its Junior\'s feed and the event stream, 
   const feed = await until(async () => { const f = (await (await get(`/api/bot?id=junior-${team}`)).json()).feed; return f?.ticket === 'demo-code' && f.edits?.length ? f : null; }, 60000);
   assert.deepEqual(feed.edits.map((e) => [e.file, e.change]), [['src/applied.ts', 'edit']]); assert.equal(feed.code, (await state()).tickets['demo-code'].code);
   await until(async () => (await state()).tickets['demo-code'].stage === 'built', 60000); stop();
-  const c = await until(async () => (await state()).door.find((d) => !d.answer && d.ticket === 'demo-code' && d.kind === 'conflict'), 60000); assert.deepEqual(c.ask.files, ['src/applied.ts']);
+  const c = await until(async () => (await state()).door.find((d) => !d.answer && d.ticket === 'demo-code' && ['conflict', 'solved', 'merge-held'].includes(d.kind)), 60000);
+  // its conflict with development was solved by the bot of that branch, and the company ran its checks on the result
+  assert.deepEqual([c.kind, c.ask.files, c.ask.recommended], ['solved', ['src/applied.ts'], 'Merge into development'], JSON.stringify(c.ask)); assert.match(c.ask.need, /1 conflict is solved/); assert.match(c.ask.lines.join(' '), /Types: ok\. Tests: ok/);
+  const { papers } = await (await get(`/api/door/item?id=${c.id}`)).json(); assert.match(JSON.stringify(papers), /rounds first, then takes zero as the lowest/);
+  assert.equal((await post('/api/door/answer', { id: c.id, choice: 'Merge into development' })).status, 200); const t = await until(async () => { const x = (await state()).tickets['demo-code']; return x.land.state === 'done' ? x : null; }, 60000); assert.deepEqual([t.merged.by, t.merged.solved], ['company', 1]);
+  const repo = demo.cfg.repos.find((r) => r.name === 'demo-frontend'); assert.match(execFileSync('git', ['--git-dir', repo.land.url, 'show', 'development:src/applied.ts'], { encoding: 'utf8' }), /Math\.max\(0, Math\.round\(price \* 100\) \/ 100\)/);
   assert.ok(seen.some((e) => e.type === 'edit' && e.edit.file === 'src/applied.ts')); assert.ok(!JSON.stringify(seen).includes('failed.ts')); await letGo('demo-code');
 });
 test('the limits are the demo\'s and are marked so', async () => { const l = await (await get('/api/limits')).json(); assert.equal(l.codex.plan, 'demo'); assert.equal(l.claude.ok, true); });

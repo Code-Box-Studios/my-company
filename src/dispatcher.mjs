@@ -20,7 +20,7 @@ import { wordsFor, answerFor } from './words.mjs';
 import { team, teamFor, settings, bot as staffBot, nameOf, writable } from './staff.mjs';
 import { setStatus, owned } from './status.mjs';
 import { raise, raiseIn, find } from './door.mjs';
-import { papersOf } from './papers.mjs';
+import { papersOf, solvedPapers } from './papers.mjs';
 import { collect } from './memory.mjs';
 import { landed, landOf, unland } from './landing.mjs';
 import { createProof } from './proof.mjs';
@@ -1182,10 +1182,10 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   // item.talk = [{ id, from: 'JB' | bot id, text, at, state?: 'waiting' | 'asked' | 'answered' | 'failed', why? }]
   const talks = new Map(); const TALKS = path.join(cfg.stateDir, 'talks');
   const asked = () => (store.get().door ?? []).filter((d) => !d.answer && (d.talk ?? []).some((m) => m.state === 'waiting')).map((d) => d.id);
-  // The bot that raised the card, else the Senior of the ticket's team; whoever of them is not at work answers.
+  // The bot that raised the card or solved the conflicts it is about, else the Senior of the ticket's team; whoever of them is not at work answers.
   function talkerOf(item) {
     const t = item.ticket ? tk(item.ticket) : null; const n = t?.team ?? t?.kept ?? t?.lastTeam ?? null;
-    const all = [staffBot(item.bot), ...(n == null ? [1, 2, 3].map((i) => team(i).senior) : Object.values(team(n)))].filter((b) => b && writable(b));
+    const all = [staffBot(item.ask?.of?.report ? 'dev-branch' : item.bot), ...(n == null ? [1, 2, 3].map((i) => team(i).senior) : Object.values(team(n)))].filter((b) => b && writable(b));
     return all.find((b) => !turns.has(b.id)) ?? all[0];
   }
   // → { ok: true, how: 'started' | 'queued', why? } | { ok: false, why }
@@ -1221,7 +1221,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const t = item.ticket ? tk(item.ticket) : null; const dir = path.join(TALKS, id); const none = path.join(cfg.stateDir, 'seats', '.no-memory');
     fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.mkdirSync(none, { recursive: true, mode: 0o700 }); repoGit(dir, ['init', '-q']);
     const papers = []; const put = (file, words) => { if (words) { fs.writeFileSync(path.join(dir, file), words); papers.push(file); } };
-    try { put('papers.md', papersOf(t, item).map((p) => `# ${p.title}\n\n${p.text ?? p.points.map((x, i) => `${i + 1}. ${x}`).join('\n')}`).join('\n\n')); put('ticket.diff', evidence(t, item)); } catch (e) { log(e); }
+    try { put('papers.md', [...solvedPapers(item.ask?.of), ...papersOf(t, item)].map((p) => `# ${p.title}\n\n${p.text ?? p.points.map((x, i) => `${i + 1}. ${x}`).join('\n')}`).join('\n\n')); put('ticket.diff', evidence(t, item)); } catch (e) { log(e); }
     const s = settings(store.get(), cfg, b.id); const sessionId = b.engine === 'claude' ? crypto.randomUUID() : null; const away = () => fs.rmSync(dir, { recursive: true, force: true });
     let admitted; const gate = new Promise((r) => { admitted = r; }); let mine = [];
     // Inside a state update: what JB asked in this turn is answered, waits again, or could not be answered in two tries.

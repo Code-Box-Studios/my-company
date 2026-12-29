@@ -7,7 +7,7 @@ const STEP = {
   plan: ['senior', 'writes the plan'], 'review-plan': ['taqa', 'checks the plan'], 'revise-plan': ['senior', 'changes the plan'],
   implement: ['junior', 'writes the code'], 'review-code': ['senior', 'reviews the code'], correct: ['junior', 'corrects the code'], takeover: ['senior', 'finishes the code'],
   'double-check': ['taqa', 'checks the finished work'], 'fix-instructions': ['senior', 'writes down how to fix what the check found'], fix: ['junior', 'fixes what the check found'],
-  'answer-junior': ['senior', "answers the Junior's question"], chat: [null, 'reads what you wrote'],
+  'answer-junior': ['senior', "answers the Junior's question"], chat: [null, 'reads what you wrote'], solve: [null, 'solves the conflicts with development'],
 };
 export const doesOf = (step) => STEP[step]?.[1] ?? (step ? `does the step ${step}` : 'goes on');
 const STAGE = { queued: 'It is in the queue until a team is free.', setup: 'The company sets the ticket up: its branch, its folder and its papers.', finish: 'The company finishes the ticket: it moves to dev review in ClickUp.' };

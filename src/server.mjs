@@ -80,7 +80,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     const keeps = (b) => (b.team == null ? [] : Object.values(state.tickets ?? {}).filter((t) => t.kept === b.team && t.team == null && t.stage === 'built' && t.code).map((t) => ({ id: t.id, code: t.code })));
     const brings = (b) => (b.role !== 'senior' || b.team == null ? null : Object.values(state.tickets ?? {}).find((t) => t.kept === b.team && t.team == null && asksJb(state, t)) ?? null);
     return STAFF.map((b) => {
-      const s = settings(state, cfg, b.id); const on = held(b); const cur = dispatcher.working(b.id); const t = on ?? (cur ? null : brings(b));
+      const s = settings(state, cfg, b.id); const on = held(b); const cur = dispatcher.working(b.id); const job = cur && b.team == null && cur.ticket ? state.tickets?.[cur.ticket] ?? null : null; const t = on ?? (cur ? job : brings(b)); // a bot of no team has a ticket for as long as its job takes
       const status = cur ? 'working' : !t ? 'idle' : (t !== on || t.waiting?.door || t.waiting?.jb || t.waiting?.hold) ? 'door' : 'waiting';
       return {
         id: b.id, title: b.title, role: b.role, engine: b.engine, team: b.team ?? null, keeps: keeps(b), phase: b.phase ?? 1, chat: writable(b), model: s.model, effort: s.effort, efforts: EFFORTS[b.engine] ?? [], models: modelsFor(b.engine, state), own: { model: state.bots?.[b.id]?.model ?? null, effort: state.bots?.[b.id]?.effort ?? null }, defaults: { model: cfg.staffDefaults?.[b.id]?.model ?? null, effort: cfg.staffDefaults?.[b.id]?.effort ?? null }, nickname: nameOf(state, b.id),
@@ -95,7 +95,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     return {
       id: t.id, code: t.code, title: t.title, repo: t.repo, office: { company: room?.company ?? null, repo: room?.id ?? null }, stage: t.stage, step: t.step ?? null, team: t.team ?? null, kept: t.kept ?? null,
       waiting: t.waiting ?? null, pending: t.pending ?? null, why: t.why ?? null, moved: t.moved ? { from: t.moved.from, by: t.moved.by, why: t.moved.why ?? null, at: t.moved.at } : null, instructions: t.instructions ?? null, returning: t.returning ?? null, failures: t.failures ?? 0, rounds: t.rounds ?? {}, branch: t.branch ?? null, worktree: t.worktree ?? null,
-      land: t.land ? { state: t.land.state, why: t.land.why ?? null, nextAt: t.land.nextAt ?? null, card: t.land.card ?? null, sending: Boolean(t.land.writing) } : null, merged: t.merged ? { at: t.merged.at, by: t.merged.by } : null,
+      land: t.land ? { state: t.land.state, why: t.land.why ?? null, nextAt: t.land.nextAt ?? null, card: t.land.card ?? null, sending: Boolean(t.land.writing), ...(t.land.state === 'solve' && t.land.solve ? { solve: { files: t.land.solve.files.length, checking: Boolean(t.land.solve.want) } } : {}) } : null, merged: t.merged ? { at: t.merged.at, by: t.merged.by, solved: t.merged.solved ?? 0 } : null,
       turn: t.turn ? { bot: t.turn.bot, step: t.turn.step, startedAt: t.turn.startedAt ?? null } : null, queuedAt: t.queuedAt ?? null, builtAt: t.builtAt ?? null, costUsd: t.costUsd ?? 0,
     };
   }
@@ -277,7 +277,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
         const t = store.get().tickets?.[item.ticket]; const pressed = (item.ask?.options ?? []).find((o) => o?.label === body.choice);
         if (t?.land?.card !== item.id) { poke(); refuse(409, 'What this was about has changed. The company asks you again in a moment.'); }
         if (t.stage !== 'built' || t.team != null) refuse(409, 'The bots are working on it now.');
-        if (pressed?.words && !(typeof body.text === 'string' && body.text.trim())) refuse(400, 'Write what has to change');
+        if (pressed?.words === true && !(typeof body.text === 'string' && body.text.trim())) refuse(400, 'Write what has to change');
       }
       const given = await said(() => answerDoor(store, item.id, { text: body.text, choice: body.choice }, now()));
       // A rule a bot proposed is filed only by JB's own yes, and as his own words.

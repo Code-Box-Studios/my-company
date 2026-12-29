@@ -105,7 +105,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     let merged = null; let known = false;
     await patch(t.id, t.land.gen, (x, st, l) => {
       if (x.stage !== 'built' || x.team != null) return; known = x.merged?.tip === tip; if (x.worktree && fs.existsSync(x.worktree) && git.head(x.worktree) !== tip) rest = 'here';
-      const w = sentOf(l, tip); merged = { tip, commit: w?.sha ?? null, by: w ? 'company' : 'hand', at: now() };
+      const w = sentOf(l, tip); merged = { tip, commit: w?.sha ?? null, by: w ? 'company' : 'hand', at: now(), ...(w && l.approved?.solution ? { solved: Object.keys(l.approved.solution.files).length } : {}) };
       if (known) merged = x.merged; x.merged = merged; if (rest) { if (rest === 'here') { away(st, x, 'there is a newer commit', now()); x.land = blank(l); } return; }
       away(st, x, 'it is in development', now()); x.land = { ...blank(null), state: 'done', tip }; if (MERGED.includes(norm(st.listener?.rows?.find((r) => r.id === x.id)?.status))) { x.kept = null; x.releasedAt = now(); }
     });

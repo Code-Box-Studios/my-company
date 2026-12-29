@@ -5,6 +5,9 @@ import { nameWithRole } from './ceo-screen.js';
 import { nextBot, doesOf, heldBack } from './waits.js';
 
 const OVER = new Set(['built', 'dropped']);
+// The bots of a built ticket are done with it. It goes on while the company looks whether it fits development, and while
+// its conflicts are solved: then one more bot has it.
+const SOLVER = 'dev-branch'; const solving = (t) => t?.stage === 'built' && t.land?.state === 'solve'; const looking = (t) => t?.stage === 'built' && t.land?.state === 'look'; const over = (t) => OVER.has(t.stage) && !solving(t) && !looking(t);
 
 // ticket = what /api/state gives for it (nothing, when the company has it no longer); staff = the staff of that
 // state; last = the bot whose eyes JB has for this ticket now, or null.
@@ -15,7 +18,9 @@ const OVER = new Set(['built', 'dropped']);
 // over: there is nothing to follow any more.
 export function followTarget(ticket, staff, last = null) {
   if (!ticket) return { bot: last, state: 'gone', over: true };
-  if (OVER.has(ticket.stage)) return { bot: last, state: ticket.stage, over: true };
+  if (over(ticket)) return { bot: last, state: ticket.stage, over: true };
+  if (solving(ticket)) return { bot: SOLVER, state: (staff ?? []).some((b) => b.id === SOLVER && b.status === 'working' && b.ticketId === ticket.id) ? 'working' : 'between', over: false };
+  if (looking(ticket)) return { bot: last, state: 'between', over: false };
   const team = (staff ?? []).filter((b) => b.ticketId === ticket.id);
   const workers = team.filter((b) => b.status === 'working');
   const worker = workers.find((b) => b.id === ticket.turn?.bot) ?? workers[0] ?? null;
@@ -35,7 +40,7 @@ export const deskHolds = (selected, itemId, door) => selected === 'ceo' && Boole
 const WORDS = { working: ['works on it', 'green'], door: ['waits for you', 'red'], jb: ['you have it', 'amber'], between: ['waits for its next turn', 'dim'], queue: ['in the queue', 'amber'], built: ['built', 'green'], dropped: ['dropped', 'dim'], gone: ['no longer with the bots', 'dim'] };
 export const followWords = (state) => WORDS[state] ?? [String(state ?? ''), 'dim'];
 
-const nextWords = (t, staff) => { const b = nextBot(t, staff); return b ? `${nameWithRole(b)} ${doesOf(t.step)}` : ''; };
+const nextWords = (t, staff) => { if (looking(t)) return 'the company looks whether it fits development'; if (solving(t)) return t.land.solve?.checking ? 'the company checks the solved files' : `${nameWithRole(staff?.find((x) => x.id === SOLVER) ?? { id: SOLVER })} ${doesOf('solve')}`; const b = nextBot(t, staff); return b ? `${nameWithRole(b)} ${doesOf(t.step)}` : ''; };
 const RANK = { working: 0, door: 1, jb: 2, between: 3, queue: 4 };
 // The tickets the bots have now, for the list JB follows from: the ones being worked on first, then the ones that
 // wait for him, then the rest; the queue keeps its order. A view of one office shows the tickets of that office.
@@ -47,9 +52,9 @@ const RANK = { working: 0, door: 1, jb: 2, between: 3, queue: 4 };
 export function inTheWorks(state, view = null, following = null) {
   const queue = state?.queue ?? []; const place = (id) => { const i = queue.indexOf(id); return i < 0 ? queue.length : i; };
   return Object.values(state?.tickets ?? {})
-    .filter((t) => t?.id && !OVER.has(t.stage))
+    .filter((t) => t?.id && !over(t))
     .filter((t) => (view?.at === 'company' ? t.office?.company === view.id : view?.at === 'repo' ? t.office?.repo === view.id : true))
-    .map((t) => { const at = followTarget(t, state.staff, following?.ticket === t.id ? following.bot : null); return { id: t.id, code: t.code, title: t.title ?? '', step: at.state === 'working' ? (state.staff.find((b) => b.id === at.bot)?.step ?? t.turn?.step ?? t.step ?? null) : t.step ?? null, bot: at.bot, state: at.state, wait: at.state === 'between' && t.pending?.why ? { what: String(t.pending.what ?? 'the next turn'), why: String(t.pending.why) } : null, ...(at.state === 'between' ? { next: nextWords(t, state.staff), held: heldBack(t, state) } : { next: '', held: '' }) }; })
+    .map((t) => { const at = followTarget(t, state.staff, following?.ticket === t.id ? following.bot : null); return { id: t.id, code: t.code, title: t.title ?? '', step: at.state === 'working' ? (state.staff.find((b) => b.id === at.bot)?.step ?? t.turn?.step ?? t.step ?? null) : t.step ?? null, bot: at.bot, state: at.state, wait: at.state === 'between' && (solving(t) || looking(t)) ? (t.land.why ? { what: 'the merge', why: t.land.why } : null) : at.state === 'between' && t.pending?.why ? { what: String(t.pending.what ?? 'the next turn'), why: String(t.pending.why) } : null, ...(at.state === 'between' ? { next: nextWords(t, state.staff), held: heldBack(t, state) } : { next: '', held: '' }) }; })
     .sort((a, b) => (RANK[a.state] ?? 9) - (RANK[b.state] ?? 9) || place(a.id) - place(b.id) || String(a.code).localeCompare(String(b.code)));
 }
 

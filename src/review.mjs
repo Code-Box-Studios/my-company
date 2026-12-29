@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import { find } from './door.mjs';
 import { LANDING } from './asks.mjs';
+import { solvedPapers } from './papers.mjs';
 
 const FILES_MAX = 300; const CARDS = 8;
 
@@ -32,10 +33,7 @@ export function createReview({ store, merge, work, proof }) {
     if (p?.points?.length) out.push({ title: p.check === 'accepted' ? 'Open points you took with it' : 'What the check wrote down', points: p.points });
     if (p?.names?.length) out.push({ title: 'Screenshots', pictures: p.names });
     else if (p?.pictures === 'waived') out.push({ title: 'Screenshots', note: `There are none.${p.why ? ` The TA/QA wrote: ${p.why}` : ''}` });
-    if (of.report) {
-      const { summary, files, extra } = of.report; const how = [...files.map((x) => `${x.file}: ${x.how}`), ...extra.map((x) => `${x.file}, changed beside them: ${x.why}`)];
-      out.push({ title: 'How the conflicts were solved', points: [...(summary ? [summary] : []), ...how] }); for (const c of of.checks ?? []) if (c.ok !== true && c.said) out.push({ title: `What the check "${c.name}" said`, text: c.said, clipped: false });
-    }
+    out.push(...solvedPapers(of));
     if (of.against) {
       const both = new Set(item.ask.files ?? []); const title = 'What changes in development';
       try {

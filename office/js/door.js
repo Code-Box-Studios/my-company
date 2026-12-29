@@ -4,7 +4,7 @@
 // that folds: one is open at a time, or none, with the ways to answer first and below them what it is about, in parts
 // that fold too: the files, the papers the bots left, and what they last said. What JB folds stays folded.
 import { get, post } from './api.js';
-import { kindOf, titleOf, nameWithRole, displayName, answerWays as waysOf, talkOf, lastSaid, sidesOf } from './ceo-screen.js';
+import { kindOf, titleOf, nameWithRole, displayName, answerWays as waysOf, wordsFor, talkOf, lastSaid, sidesOf } from './ceo-screen.js';
 import { roleBadge } from './badge.js';
 import { drafts } from './drafts.js';
 import { md } from './md.js';
@@ -44,8 +44,14 @@ export function createDoor({ el, app }) {
   }
   // The card JB opened stands at the top when there is no room for all of it.
   const bring = (id) => { const w = made.get(id)?.wrap; if (!w) return; const a = w.getBoundingClientRect(); const b = items.getBoundingClientRect(); if (a.top < b.top || a.bottom > b.bottom) items.scrollTop += a.top - b.top; };
-  // A box that belongs to one way to answer ("Send it back") is there once that way is chosen, or has words in it.
-  const reply = (node, on = true) => { const r = node.querySelector('.reply'); if (r) r.hidden = !on; };
+  // A box that belongs to one way to answer ("Send it back") is there once that way is chosen, or has words in it. When
+  // two ways take words, it goes under the one he chose, with what he wrote.
+  const aims = new Map(); // card → the way its box stands under
+  const reply = (node, on = true, choice = aims.get(node.dataset.id)) => {
+    const r = node.querySelector('.reply'); if (!r) return; r.hidden = !on; const all = [...node.querySelectorAll('.opt[data-words]')]; const at = all.find((b) => b.dataset.choice === choice) ?? all[0]; if (!at) return;
+    if (on) aims.set(node.dataset.id, at.dataset.choice); if (at.nextSibling !== r) at.after(r); const o = { label: at.dataset.choice, words: at.dataset.words }; const send = r.querySelector('button[data-words]');
+    Object.assign(send.dataset, { choice: o.label, words: o.words }); send.textContent = o.label; r.querySelector('textarea').placeholder = wordsFor(o); for (const b of all) b.setAttribute('aria-expanded', String(on && b === at));
+  };
   const fill = (node, words) => { const box = node.querySelector('textarea'); if (!box) return; box.value = words; if (words) reply(node); };
 
   function build(d, kind) {
@@ -65,7 +71,7 @@ export function createDoor({ el, app }) {
     if (ways.options?.length) {
       const opts = document.createElement('div'); opts.className = 'opts';
       for (const o of ways.options) {
-        const b = document.createElement('button'); b.type = 'button'; b.className = o.recommended ? 'opt rec' : 'opt'; b.dataset.choice = o.choice; if (o.withText) b.dataset.withText = '1'; if (o.enter) b.dataset.enter = '1'; if (o.words) b.dataset.words = '1'; if (o.alone) b.dataset.alone = o.alone;
+        const b = document.createElement('button'); b.type = 'button'; b.className = o.recommended ? 'opt rec' : 'opt'; b.dataset.choice = o.choice; if (o.withText) b.dataset.withText = '1'; if (o.enter) b.dataset.enter = '1'; if (o.words) b.dataset.words = o.words; if (o.alone) b.dataset.alone = o.alone;
         const line = (cls, words) => { const s = document.createElement('span'); s.className = cls; s.textContent = words; return s; };
         const top = document.createElement('span'); top.className = 'top'; top.append(line('lab', o.label), ...(o.recommended ? [line('best', 'Recommended')] : [])); b.append(top);
         if (o.means) b.append(line('means', o.means)); if (o.because) b.append(line('because', `Why: ${o.because}`));
@@ -80,7 +86,7 @@ export function createDoor({ el, app }) {
       const wrap = document.createElement('div'); wrap.className = 'reply'; wrap.append(label, box);
       const taker = ways.options?.find((o) => o.words); if (ways.ask && !ways.ask.own) node.append(talkBox()); const at = node.querySelector('.opt[data-words]'); if (at) at.after(wrap); else node.append(wrap); // under the way it belongs to
       if (taker) {
-        wrap.hidden = true; const send = document.createElement('button'); send.type = 'button'; send.className = 'pri'; send.textContent = taker.label; Object.assign(send.dataset, { choice: taker.choice, withText: '1', words: '1' });
+        wrap.hidden = true; const send = document.createElement('button'); send.type = 'button'; send.className = 'pri'; send.textContent = taker.label; Object.assign(send.dataset, { choice: taker.choice, withText: '1', words: taker.words });
         const no = document.createElement('button'); no.type = 'button'; no.textContent = 'Cancel'; no.dataset.unsay = '1'; const pair = document.createElement('div'); pair.className = 'btns'; pair.append(send, no); wrap.append(pair);
       }
     }
@@ -198,7 +204,7 @@ export function createDoor({ el, app }) {
     // The open item is gone: the one that asks on in its place opens, else the next.
     if (cur !== null && !ids.has(cur)) { const was = made.get(cur)?.d; const since = was ? open.filter((x) => x.d.ticket === was.ticket && (x.d.raisedAt ?? 0) > (was.raisedAt ?? 0)) : []; const next = since.find((x) => x.d.bot === was.bot) ?? since[0] ?? open[0]; cur = next?.d.id; items.scrollTop = 0; if (was) turned = Date.now(); }
     const hd = el.querySelector('.hd'); hd.disabled = !open.length; hd.setAttribute('aria-expanded', String(!mem.shut && open.length > 0)); items.hidden = !open.length || Boolean(mem.shut);
-    for (const [id, m] of made) if (!ids.has(id)) { drafts().cardGone(m.d); cardClosed(id); m.wrap.remove(); made.delete(id); info.delete(id); }
+    for (const [id, m] of made) if (!ids.has(id)) { drafts().cardGone(m.d); cardClosed(id); aims.delete(id); m.wrap.remove(); made.delete(id); info.delete(id); }
     let prev = null;
     for (const { d, kind } of open) {
       const bot = d.bot ? st.staff.find((b) => b.id === d.bot) : null;
@@ -239,8 +245,8 @@ export function createDoor({ el, app }) {
     const typed = node.querySelector('textarea')?.value.trim() ?? '';
     if (b.dataset.ask) return askNow(node);
     if (b.dataset.unsay) { const d = cardOf(node); node.querySelector('textarea').value = ''; if (d) drafts().setCard(d, ''); err.textContent = ''; reply(node, false); return; }
-    if (b.dataset.words && node.querySelector('.reply')?.hidden) { reply(node); err.textContent = ''; node.querySelector('textarea').focus(); return; }
-    if (b.dataset.words && !typed) { err.textContent = 'Write what has to change.'; node.querySelector('textarea')?.focus(); return; }
+    const under = node.querySelector('.reply'); if (b.matches('.opt[data-words]') && (under?.hidden || b.nextSibling !== under)) { reply(node, true, b.dataset.choice); err.textContent = ''; node.querySelector('textarea').focus(); return; }
+    if (b.dataset.words && b.dataset.words !== 'may' && !typed) { err.textContent = 'Write what has to change.'; node.querySelector('textarea')?.focus(); return; }
     if (b.dataset.alone && typed) { err.textContent = `What you wrote goes only with "${b.dataset.alone}". Empty the box to press this one.`; return; }
     if (b.dataset.choice != null) { body.choice = b.dataset.choice; if (b.dataset.withText) { const words = node.querySelector('textarea')?.value.trim(); if (words) body.text = words; } } // his words go with the button
     else if (b.dataset.send) { body.text = node.querySelector('textarea').value.trim(); if (!body.text) { err.textContent = 'Write your answer first.'; return; } }
@@ -261,7 +267,7 @@ export function createDoor({ el, app }) {
     if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.isComposing || e.keyCode === 229 || !e.target.matches('.item textarea')) return;
     e.preventDefault(); if (e.repeat) return;
     // Where every button means something else, Enter picks none of them.
-    const row = e.target.closest('.item'); if (e.target.dataset.askbox) { askNow(row); return; } const send = row.querySelector('[data-send], [data-enter]') ?? row.querySelector('[data-ask]');
+    const row = e.target.closest('.item'); if (e.target.dataset.askbox) { askNow(row); return; } const send = e.target.closest('.reply')?.querySelector('button[data-words]') ?? row.querySelector('[data-send], [data-enter]') ?? row.querySelector('[data-ask]');
     if (!send) { row.querySelector('.err').textContent = 'Press one of the buttons. Your note goes with it.'; return; }
     if (!send.disabled) send.click();
   });

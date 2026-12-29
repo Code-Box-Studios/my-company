@@ -372,6 +372,15 @@ test('the Senior who holds a finished ticket comes to JB while its card is open'
   f.working['senior-1'] = { ticket: null, attempt: 'a', step: 'chat' }; assert.deepEqual([(await b('senior-1')).status, (await b('senior-1')).ticketId], ['working', null]); delete f.working['senior-1'];
   await f.store.update((st) => { st.door.find((d) => d.id === card).answer = { choice: 'I merge it myself', at: 8 }; }); s = await b('senior-1'); assert.deepEqual([s.status, s.ticket], ['idle', null]);
 });
+test('the Development Claude has the ticket whose conflicts it solves for as long as that takes', async () => {
+  const f = await office(); const b = async (id) => (await f.get('/api/state')).json().staff.find((x) => x.id === id); const land = (more) => ({ state: 'solve', card: null, solve: { files: ['a.ts', 'b.ts'], want: null, session: 's-1', dir: '/x' }, ...more });
+  await f.store.update((st) => { st.tickets = { t1: { id: 't1', code: 'OE-1', title: 'A', repo: 'oxygenrx-frontend', stage: 'built', team: null, kept: 1, land: land() }, t2: { id: 't2', code: 'OE-2', title: 'B', repo: 'oxygenrx-frontend', stage: 'built', team: null, kept: null, land: { state: 'done' }, merged: { at: 5, by: 'company', solved: 3 } } }; });
+  assert.deepEqual([(await b('dev-branch')).status, (await b('dev-branch')).ticketId], ['idle', null]);
+  f.working['dev-branch'] = { ticket: 't1', attempt: 'a', step: 'solve' }; const at = await b('dev-branch'); assert.deepEqual([at.status, at.ticketId, at.step], ['working', 't1', 'solve']); assert.equal((await f.get('/api/bot?id=dev-branch')).json().ticket.code, 'OE-1');
+  f.working['dev-branch'] = { ticket: 'gone', attempt: 'a', step: 'solve' }; assert.equal((await b('dev-branch')).ticketId, null); f.working['dev-branch'] = { ticket: null, attempt: 'a', step: 'chat' }; assert.equal((await b('dev-branch')).ticketId, null);
+  let t = (await f.get('/api/state')).json().tickets; assert.deepEqual([t.t1.land.solve, t.t2.land.solve ?? null, t.t2.merged.solved], [{ files: 2, checking: false }, null, 3], 'the page gets the numbers, not the folder or the session');
+  await f.store.update((st) => { st.tickets.t1.land.solve.want = { tree: 'x' }; }); t = (await f.get('/api/state')).json().tickets; assert.equal(t.t1.land.solve.checking, true);
+});
 test('JB lets the bots of a finished ticket go', async () => {
   const f = await office(); const said = []; f.dispatcher.release = async (id, why) => { said.push([id, why]); return id === 't1' ? { ok: true } : { ok: false, why: 'no team keeps that ticket' }; };
   assert.equal((await f.post('/api/ticket/release?id=t1')).status, 200); const no = await f.post('/api/ticket/release?id=t2'); assert.equal(no.status, 409); assert.match(no.json().why, /no team keeps/); assert.deepEqual(said, [['t1', 'JB let its bots go'], ['t2', 'JB let its bots go']]);

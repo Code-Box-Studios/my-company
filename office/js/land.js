@@ -10,6 +10,7 @@ export function landWords(t, { paused = false } = {}) {
   switch (l.state) {
     case 'look': return { short: 'getting ready', tone: 'amber', line: `The company gets it ready for your review.${again}`, card: null };
     case 'ask': return { short: 'for your review', tone: 'red', line: 'It waits for your review.', card: l.card ?? null };
+    case 'solve': { const n = l.solve?.files ?? 0; const all = n === 1 ? '1 conflict' : `${n} conflicts`; return { short: l.solve?.checking ? 'checking the merge' : `solving ${all}`, tone: 'green', line: `${l.solve?.checking ? 'The company runs its checks on the solved files.' : `The Development Claude solves its ${all} with development. You are asked before anything is merged.`}${l.why ? ` It waits: ${sentence(l.why)}${l.nextAt ? ` Tried again at ${clock(l.nextAt)}.` : ''}` : ''}`, card: null }; }
     case 'go': return { short: 'merging', tone: 'amber', line: paused && !l.sending ? 'You approved it. It is merged into development when the company goes on: it is paused now.' : `Merging into development.${again}`, card: null };
     case 'mine': return { short: 'you merge it', tone: 'amber', line: 'You merge it yourself. The company sees it when your merge is on GitHub.', card: null };
     case 'end': return { short: 'finishing', tone: 'amber', line: `You finished it. The company makes sure that development still has it.${again}`, card: null };

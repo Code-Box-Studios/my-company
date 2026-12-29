@@ -5,7 +5,7 @@ import { limitRows, limitsAfter } from '../office/js/limits.js';
 import { codeHtml } from '../office/js/code.js';
 import { companyWords, teamsTaken } from '../office/js/tickets.js';
 import { landWords, diffLines, pictureWords } from '../office/js/land.js';
-import { ceoScreen, displayName, shortName, dutyOf, roleOf, nameWithRole, saysRole, answerWays, kindOf, lastSaid, sidesOf } from '../office/js/ceo-screen.js';
+import { ceoScreen, displayName, shortName, dutyOf, roleOf, nameWithRole, saysRole, answerWays, wordsFor, kindOf, lastSaid, sidesOf } from '../office/js/ceo-screen.js';
 
 // added in v7: test/office-panels.test.mjs
 test('the offices dialog lets JB rename every placed office and remove only what he added', () => {
@@ -223,4 +223,18 @@ test('the three teams all have a ticket: which ones, unless the ticket has a tea
 });
 test('a ticket in development says that its bots stay until it is ready for qa', () => {
   const t = { stage: 'built', land: { state: 'done' }, merged: { at: 0, by: 'company' }, kept: 1 }; assert.match(landWords(t).line, /Its bots stay on it, and take no other ticket, until ClickUp shows it as ready for qa\.$/); assert.ok(!landWords({ ...t, kept: null }).line.includes('stay'));
+});
+
+test('a card with two ways that take words gives each its own, and says so', () => {
+  const o = (label, more = {}) => ({ label, means: 'm', ...more }); const card = (options, kind = 'solved') => ({ blocking: true, kind, choices: options.map((x) => x.label), ask: { v: 3, type: 'approve', need: 'OK to merge this?', why: '', files: ['a.ts'], options, recommended: 'Merge', because: 'b', box: 'note' } });
+  const w = answerWays(card([o('Merge'), o('Solve it differently', { words: true }), o('Send it back', { words: true }), o('I merge it myself')]), { asks: true });
+  assert.deepEqual(w.options.map((x) => [x.label, x.words ?? null, x.withText, x.alone ?? null]), [['Merge', null, false, 'Solve it differently" or "Send it back'], ['Solve it differently', true, true, null], ['Send it back', true, true, null], ['I merge it myself', null, false, 'Solve it differently" or "Send it back']]);
+  assert.match(w.box.placeholder, /^For "Solve it differently": /); assert.match(wordsFor(w.options[2]), /^For "Send it back": /); assert.equal(w.files, undefined, 'its papers name each file, with how it was solved'); assert.equal(w.ask.own, true, 'and a box of its own to ask in');
+  const again = answerWays(card([o('Try again', { words: 'may' }), o('I merge it myself')], 'conflict')); assert.equal(again.options[0].words, 'may'); assert.match(again.box.placeholder, /^Optional/); assert.equal(again.filesTitle, 'Files in conflict');
+});
+test('a ticket whose conflicts are being solved says how many, who does it, and why it waits', () => {
+  const at = new Date(2026, 11, 29, 14, 20).getTime(); const of = (land) => landWords({ stage: 'built', land: { state: 'solve', ...land } });
+  const l = of({ solve: { files: 5, checking: false } }); assert.deepEqual([l.short, l.tone, l.card], ['solving 5 conflicts', 'green', null]); assert.match(l.line, /The Development Claude solves its 5 conflicts with development\. You are asked before anything is merged\./);
+  assert.equal(of({ solve: { files: 1 } }).short, 'solving 1 conflict'); assert.equal(of({ solve: { files: 1, checking: true } }).short, 'checking the merge');
+  assert.match(of({ solve: { files: 2 }, why: 'the Development Claude is busy with something else', nextAt: at }).line, /It waits: the Development Claude is busy with something else\. Tried again at 14:20\./i);
 });

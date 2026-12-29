@@ -87,6 +87,9 @@ const EDITS = {
   'demo-fails': [{ file: 'src/settings.ts', change: 'write', added: "export const SECTIONS = ['Profile', 'Notifications', 'Billing'];\n" }],
 };
 
+// How the Development Claude puts the two sides of a conflict together, file by file.
+const SOLVED = { 'src/applied.ts': { text: 'export function shownPrice(price: number): number {\n  return Math.max(0, Math.round(price * 100) / 100);\n}\n', how: 'The ticket rounds the price, development keeps it from going below zero. The result does both: it rounds first, then takes zero as the lowest price.' } };
+
 // What each step looks like from the outside: a thought, the things done, and the last words.
 const STORY = {
   plan: { think: 'What does the ticket ask for, and where does that live in the code?', acts: [['Read', 'README.md'], ['Grep', 'src'], ['Write', 'plan.md']], say: 'The plan is written: the files to touch, the order, and the checks.' },
@@ -100,6 +103,7 @@ const STORY = {
   'fix-instructions': { think: 'Turn the findings into exact instructions.', acts: [['Read', 'check-verdict.json'], ['Write', 'instructions.md']], say: 'Instructions written for the Junior.' },
   fix: { think: 'Fix exactly what the instructions say.', acts: [['Read', 'instructions.md']], after: [['Bash', 'Run the tests', 'npm test']], say: 'Fixed.' },
   'answer-junior': { think: 'The Junior is stuck on one point.', acts: [['Read', 'plan.md'], ['Write', 'answers.md']], say: 'Answered.' },
+  solve: { think: 'What did the ticket want here, and what did the others want on development? Both have a reason, so both stay.', acts: [['Read', 'ticket.diff'], ['Read', 'development.diff'], ['Grep', 'the places that use it']], after: [['Bash', 'Run the tests of these files', 'npm test -- related']], say: 'The conflict is solved. Both changes are in the result.' },
   chat: { think: 'JB wrote to me.', acts: [], say: 'I read your message. This is the demo, so I only play my part here: in the real company I would answer you from my own session and act on it.' },
 };
 const CODING = new Set(['implement', 'correct', 'takeover', 'fix']);
@@ -170,7 +174,7 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
   fs.writeFileSync(file, JSON.stringify({
     stateDir, port, heavyLock: path.join(root, 'heavy.lock'), skillsDir: path.join(root, 'skills'), listenerMinutes: 0.2,
     repos: [
-      { name: 'demo-frontend', office: 'browns', path: front, worktreeDir: path.join(root, 'worktrees', 'demo-frontend'), clickupLists: ['D1', 'SHARED'], land: { url: path.join(root, 'remotes', 'demo-frontend.git') } },
+      { name: 'demo-frontend', office: 'browns', path: front, worktreeDir: path.join(root, 'worktrees', 'demo-frontend'), clickupLists: ['D1', 'SHARED'], land: { url: path.join(root, 'remotes', 'demo-frontend.git'), checks: [{ name: 'Types', run: ['demo-types'] }, { name: 'Tests', run: ['demo-tests', '{files}'] }] } },
       { name: 'demo-scheduling', office: 'browns', path: sched, worktreeDir: path.join(root, 'worktrees', 'demo-scheduling'), clickupLists: ['D2', 'SHARED'], land: { url: path.join(root, 'remotes', 'demo-scheduling.git') } },
     ],
   }));
@@ -220,6 +224,10 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
   const put = (dir, name, v) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, name), typeof v === 'string' ? v : JSON.stringify(v, null, 1)); };
   const write = (o, e) => { const full = path.join(o.cwd, e.file); fs.mkdirSync(path.dirname(full), { recursive: true }); const old = (() => { try { return fs.readFileSync(full, 'utf8'); } catch { return ''; } })(); fs.writeFileSync(full, e.change === 'edit' && e.removed && old.includes(e.removed) ? old.replace(e.removed, e.added) : e.change === 'edit' ? `${old}${e.added}\n` : e.added); };
 
+  const ticketDirOf = (o) => path.join(o.cwd, '.superpowers', codeOf(o)); // of a merge that is solved in a folder of the company's own
+  // The checks of a solved merge, as a made-up program: nothing of the demo is run on the PC.
+  const sandboxed = async (argv) => { await sleep(Math.min(1500, turnMs)); return { code: 0, signal: null, out: `${argv[0]}: 3 files checked, no problem found\n` }; };
+
   // What an honest bot leaves behind for its step, as the briefs ask for it.
   async function leave(o, { verdict, blocked } = {}) {
     const code = codeOf(o); if (!code) return;
@@ -249,6 +257,9 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
     if (o.step !== 'chat') put(dir, `${o.step}.json`, { result: 'done', summary: STORY[o.step]?.say ?? 'done' });
   }
 
+  // The files of a merge that hold both sides of a conflict, with what they look like solved.
+  const solving = (o) => git(o.cwd, 'grep', '-l', '-e', '^<<<<<<< ', '--').split('\n').filter(Boolean).map((file) => { const both = fs.readFileSync(path.join(o.cwd, file), 'utf8'); return { file, both, ...(SOLVED[file] ?? { text: both.replace(/^(<{7}|={7}|>{7}).*\n/gm, ''), how: 'Both sides are in, one after the other.' }) }; });
+
   // One made-up turn: its events spread over turnMs, then what it leaves behind.
   function play(o) {
     const key = `${o.ticket ?? o.bot?.id}:${o.step}`; used[key] = (used[key] ?? 0) + 1; const n = used[key];
@@ -257,6 +268,7 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
     const empty = o.step === 'plan' && o.ticket === 'demo-fails' && n <= 2; // talk and no plan
     const verdict = o.step === 'review-plan' && o.ticket === 'demo-shared' && n === 1 ? 'CHANGES' : undefined;
     const edits = CODING.has(o.step) && n === 1 ? EDITS[o.ticket] ?? [] : [];
+    const both = o.step === 'solve' ? solving(o) : [];
     const parts = [];
     parts.push({ kind: 'think', text: blocked ? 'The ticket leaves one thing open, and guessing it would be wrong.' : empty ? 'The settings page looks fine to me as it is.' : story.think });
     for (const [tool, summary, line] of story.acts) parts.push({ kind: 'act', tool, summary, ...(line ? { line } : {}), id: `a${parts.length}` });
@@ -267,6 +279,11 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
       // An edit that did not go through: asked for, refused by the tool, and so never shown.
       if (e.failed) { parts.push({ kind: 'code', id: `f${i}`, file: path.join(o.cwd, e.failed.file), change: e.failed.change, removed: e.failed.removed, added: e.failed.added }); parts.push({ kind: 'result', id: `f${i}`, ok: false }); }
     });
+    both.forEach((e, i) => {
+      const [removed] = /^<{7}[\s\S]*?^>{7}.*$/m.exec(e.both) ?? ['']; const added = e.text.split('\n').filter((l) => l && !e.both.split('\n').includes(l)).join('\n');
+      parts.push(() => { fs.writeFileSync(path.join(o.cwd, e.file), e.text); return { kind: 'act', tool: 'Edit', summary: path.basename(e.file), id: `s${i}` }; });
+      parts.push({ kind: 'code', id: `s${i}`, file: path.join(o.cwd, e.file), change: 'edit', removed, added }); parts.push({ kind: 'result', id: `s${i}`, ok: true });
+    });
     for (const [tool, summary, line] of story.after ?? []) { parts.push({ kind: 'act', tool, summary, ...(line ? { line } : {}), id: `b${parts.length}` }); parts.push({ kind: 'result', id: `b${parts.length - 1}`, ok: true }); }
     parts.push({ kind: 'say', text: blocked ? `I have a question for JB before I plan: ${blocked}` : empty ? 'I looked at the settings page. I think it is fine as it is.' : verdict === 'CHANGES' ? 'Two points before this plan can be built.' : story.say });
     const shownParts = parts.filter((p) => typeof p === 'function' || !['code', 'result'].includes(p.kind)).length;
@@ -274,7 +291,7 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
     const events = parts.map((p) => async (opts) => { if (typeof p === 'function' || !['code', 'result'].includes(p.kind)) await sleep(gap); return typeof p === 'function' ? p(opts) : p; });
     return {
       events, costUsd: COST[role] ?? 0.1,
-      effect: async () => { await sleep(gap); if (o.ticket != null && !empty) await leave(o, { verdict, blocked }); },
+      effect: async () => { await sleep(gap); if (o.step === 'solve') put(ticketDirOf(o), `solve-${o.attempt}.json`, { outcome: 'solved', summary: 'The ticket and development changed the same lines for different reasons. The result keeps both.', files: both.map(({ file, how }) => ({ file, how })), extra: [] }); else if (o.ticket != null && !empty) await leave(o, { verdict, blocked }); },
     };
   }
   const fake = fakeRunner(play);
@@ -301,7 +318,7 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
   await raise(store, { ticket: null, bot: 'listener', kind: 'note', key: 'demo', question: 'Demo: this is a note', choices: ['OK'], blocking: false });
 
   return {
-    demo: true, cfg, store, admission, runner, clickup, memory, home, hand, readPc, lists, stateDir, root, port,
+    demo: true, cfg, store, admission, runner, sandboxed, clickup, memory, home, hand, readPc, lists, stateDir, root, port,
     acmeDir: path.join(home, 'Clients', 'acme'),
     makeLimits: (onChange) => { onLimits = onChange; return limits; },
     // The one attachment of the demo is made up here: the demo opens no connection. `fetched` lists what was asked

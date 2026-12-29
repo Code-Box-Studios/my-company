@@ -5,6 +5,12 @@ import path from 'node:path';
 import { FILES, readCapped, sha as fileSha, ticketDir } from './handoff.mjs';
 
 const PAPER_MAX = 60_000;
+// How the Development Claude solved the conflicts a card is about, and what a check said that is not ok.
+export function solvedPapers(of) {
+  if (!of?.report) return []; const { summary, files, extra } = of.report;
+  return [{ title: 'How the conflicts were solved', points: [...(summary ? [summary] : []), ...files.map((x) => `${x.file}: ${x.how}`), ...extra.map((x) => `${x.file}, changed beside them: ${x.why}`)] },
+    ...(of.checks ?? []).filter((c) => c.ok !== true && c.said).map((c) => ({ title: `What the check "${c.name}" said`, text: c.said, clipped: false }))];
+}
 export function papersOf(t, item) {
   if (!t?.worktree || !t.code) return [];
   let dir; try { dir = ticketDir(t.worktree, t.code); } catch { return []; }

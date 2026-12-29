@@ -72,6 +72,13 @@ test('a card of no bot is answered by the Senior of the ticket, and a card witho
   const w = await asking([says('A'), says('B')]); const id = await raise(w.store, { kind: 'status', ticket: 't1', question: 'Moved?', blocking: false }); await w.d.ask(id, 'Hm?'); await settle(w); assert.equal(calls(w)[0].bot.id, 'senior-1');
   const none = await raise(w.store, { kind: 'login', question: 'Log in again', blocking: false }); await w.d.ask(none, 'How?'); await settle(w); assert.equal(calls(w)[1].bot.role, 'senior'); assert.ok(!calls(w)[1].prompt.includes('# The ticket'));
 });
+test('a card with solved conflicts is answered by the bot that solved them, from its own report', async () => {
+  let seen = null; const w = await asking([{ events: [(o) => { seen = Object.fromEntries(fs.readdirSync(o.cwd).filter((f) => f.endsWith('.md')).map((f) => [f, fs.readFileSync(path.join(o.cwd, f), 'utf8')])); return { kind: 'say', text: 'Both sides are in it.' }; }] }]);
+  const of = { work: 'a'.repeat(40), report: { summary: 'Two sides.', files: [{ file: 'src/a.ts', how: 'Kept the limit of the ticket.' }], extra: [{ file: 'src/b.ts', why: 'It calls the renamed function.' }] }, checks: [{ name: 'Types', ok: false, said: 'line 4 is wrong' }] };
+  const id = await raise(w.store, { kind: 'solved', ticket: 't1', question: 'OK to merge?', blocking: true, choices: ['Merge'], ask: { v: 3, type: 'approve', need: 'OK?', why: '', options: [{ label: 'Merge', means: 'm' }], recommended: null, because: '', box: 'note', of } });
+  await w.d.ask(id, 'Why the limit of the ticket?'); await settle(w); const c = calls(w).at(-1); assert.equal(c.bot.id, 'dev-branch'); assert.match(seen['papers.md'], /How the conflicts were solved[\s\S]*src\/a\.ts: Kept the limit of the ticket\.[\s\S]*src\/b\.ts, changed beside them: It calls[\s\S]*What the check "Types" said[\s\S]*line 4 is wrong/);
+  assert.equal(w.store.get().door.find((d) => d.id === id).talk[1].from, 'dev-branch');
+});
 test('a card about a folder in use says what runs in it, and an old one is asked anew', async () => {
   const w = await world(); await raise(w.store, { kind: 'setup', ticket: null, question: 'x', blocking: false }); const { askFor } = await import('../src/asks.mjs');
   const c = askFor({ kind: 'setup', question: 'the worktree /w is in use', used: { folder: '/w', by: [{ pid: 1, name: 'zsh' }, { pid: 2, name: 'claude' }, { pid: 3, name: 'claude' }], count: 3 } }); assert.match(c.ask.need, /A program runs in its folder: claude\. Close it/); assert.match(c.ask.why, /\/w\./); assert.equal(c.ask.box, 'note'); assert.deepEqual(c.choices, ['Try again', 'Drop it']);

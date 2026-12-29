@@ -39,23 +39,26 @@ export const kindOf = (item) => (!item.blocking ? 'note' : item.ask?.type === 'a
 // and `options`: the ways to answer, each with what it does, the recommended one with the reason. Dropping the ticket
 // is never one of them: it stands apart, as a small button.
 const ASKS = { approve: 'Approve', choose: 'Choose', answer: 'Answer' };
+export const wordsFor = (o) => (o.words === 'may' ? 'Optional: what to do differently. Enter sends it.' : `For "${o.label}": write what has to change. Enter sends it.`);
 function cardWays(d) {
   const a = d.ask; const withText = Boolean(a.box);
   const all = Array.isArray(a.options) ? a.options.filter((o) => o && typeof o.label === 'string') : [];
-  // An option that lives from his words ("Send it back") takes them alone: the others say that they do not.
-  const taker = all.find((o) => o.words)?.label ?? null;
+  // An option that lives from his words ("Send it back") takes them alone: the others say that they do not. Of two such
+  // options each opens the box under itself. words: 'may' is one that can go without them.
+  const takers = all.filter((o) => o.words); const taker = takers.map((o) => o.label).join('" or "') || null;
   const options = all.filter((o) => o.label !== 'Drop it').map((o) => {
-    const rec = o.label === a.recommended; const words = taker ? (o.words ? { words: true, enter: true } : { alone: taker }) : {};
+    const rec = o.label === a.recommended; const words = taker ? (o.words ? { words: o.words, enter: true } : { alone: taker }) : {};
     return { label: o.label, choice: o.label, means: o.means || '', recommended: rec, because: rec ? a.because || '' : '', withText: taker ? Boolean(o.words) : withText, ...(rec && d.kind === 'failed' ? { enter: true } : {}), ...words };
   });
   const drop = all.find((o) => o.label === 'Drop it');
   const enter = options.some((o) => o.enter);
   const box = a.box === 'answer' ? { placeholder: options.length ? 'Or say it in your own words. Enter sends.' : 'Your answer. Enter sends, Shift+Enter makes a new line.' }
-    : a.box === 'note' ? { placeholder: taker ? `For "${taker}": write what has to change. Enter sends it.` : enter ? 'Optional: what to do differently. Enter tries again.' : 'Optional: a note for the bots. It goes with the button you press.' } : null;
+    : a.box === 'note' ? { placeholder: taker ? wordsFor(takers[0]) : enter ? 'Optional: what to do differently. Enter tries again.' : 'Optional: a note for the bots. It goes with the button you press.' } : null;
   const buttons = [...(a.box === 'answer' ? [{ label: options.length ? 'Send my own words' : 'Send answer', send: true, ...(options.length ? {} : { pri: true }) }] : []),
     ...(drop ? [{ label: 'Drop the ticket', choice: 'Drop it', withText, title: drop.means || '' }] : [])];
+  // The files of a solved card stand in its papers, each with how it was solved.
   const lines = Array.isArray(a.lines) ? a.lines.filter((l) => typeof l === 'string' && l) : []; const files = Array.isArray(a.files) ? a.files.filter((f) => typeof f === 'string') : [];
-  return { word: ASKS[a.type] ?? 'Answer', why: lines.length ? '' : a.why || '', ...(lines.length ? { lines } : {}), ...(files.length ? { files, filesTitle: d.kind === 'conflict' ? 'Files in conflict' : 'Changed files', filesCount: Math.max(files.length, Number(a.count) || 0) } : {}), options, help: '', box, buttons };
+  return { word: ASKS[a.type] ?? 'Answer', why: lines.length ? '' : a.why || '', ...(lines.length ? { lines } : {}), ...(files.length && d.kind !== 'solved' ? { files, filesTitle: { conflict: 'Files in conflict', 'merge-question': 'Files in conflict' }[d.kind] ?? 'Changed files', filesCount: Math.max(files.length, Number(a.count) || 0) } : {}), options, help: '', box, buttons };
 }
 // Where JB can ask about a card before he decides it (asks): in the box that is there, whose words go along with a button,
 // or in one of its own when that box belongs to one button only. Enter sends in the box a "Send" stands under.

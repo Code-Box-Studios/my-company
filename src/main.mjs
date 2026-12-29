@@ -210,7 +210,7 @@ export async function startCompany(parts, { log = () => {} } = {}) {
   const dispatcher = createDispatcher({ cfg, store, admission, runner, clickup, ...(git ? { git } : {}), memory, poke, log, blockers, ...(parts.sandboxed ? { sandboxed: parts.sandboxed } : {}), stopAttempt, ...(parts.context ? { context: parts.context } : {}), ...(parts.fetch ? { fetch: parts.fetch } : {}) });
   // A finished ticket: what it changes, JB's word, and the way to GitHub. Only for a repository with "land" in the settings.
   const merge = createMerge({ stateDir: cfg.stateDir }); const work = createWork(merge); const proof = createProof({ stateDir: cfg.stateDir });
-  const dir = parts.mergeDir ?? createMergeDir({ cfg, merge, ...(parts.sandboxed ? { sandboxed: parts.sandboxed } : {}) }); // where the Development Claude solves conflicts
+  const dir = createMergeDir({ cfg, merge, ...(parts.sandboxed ? { sandboxed: parts.sandboxed } : {}) }); // where the Development Claude solves conflicts
   const landing = createLanding({ cfg, store, dispatcher, clickup, merge, work, proof, dir, log, poke, emit: (e) => server.announce(e) });
   const limits = parts.limits ?? parts.makeLimits?.(() => server.announce({ type: 'limits' })) ?? null;
 
