@@ -22,6 +22,8 @@ export function diffTickets(prev, next) {
 }
 
 const STOPS = ['paused', 'backlog'];
+// A status a ticket has only after it was merged to development: its bots are free of it then.
+export const MERGED = ['ready for qa', 'approved', 'deployed on qa', 'ready for release', 'done', 'closed'];
 const held = (state, id) => state.tickets?.[id]?.team != null;
 
 export function route(event, state) {
@@ -91,6 +93,14 @@ export async function listenOnce({ store, clickup, dispatcher, cfg = { repos: []
       const row = r.rows.find((y) => y.id === x.id);
       if (row) await store.update((st) => { if (st.tickets[x.id]) st.tickets[x.id].clickupStatus = row.status; });
     }
+  }
+
+  // A finished ticket that ClickUp shows past the development merge lets its bots go. The list is asked, not the
+  // change, so a merge that happened while the company was off is seen too.
+  for (const t of Object.values(store.get().tickets ?? {})) {
+    if (t.kept == null || t.team != null || t.stage !== 'built') continue;
+    const row = r.rows.find((y) => y.id === t.id);
+    if (row && MERGED.includes(norm(row.status))) await dispatcher.release?.(t.id, `ClickUp shows it as ${norm(row.status)}`);
   }
 
   // A rework whose read failed is tried again from the pending list.

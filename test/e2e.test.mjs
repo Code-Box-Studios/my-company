@@ -81,7 +81,8 @@ test('a ticket on a list two repositories share asks which one, and goes where J
 test('JB writes to a bot with no ticket and gets an answer', async () => {
   const r = await post('/api/chat', { bot: 'junior-3', text: 'Are you there?' }); assert.equal(r.status, 200);
   // JB's own words are the conversation; the bot's words come with its turn.
-  const said = await until(async () => (await (await get('/api/bot?id=junior-3')).json()).events.find((e) => e.kind === 'say'), 20000); assert.match(said.text, /demo/); assert.ok(said.at > 0);
+  const asked = Date.now(); // its team may have built a ticket before: the answer is the word it says from now on
+  const said = await until(async () => (await (await get('/api/bot?id=junior-3')).json()).events.find((e) => e.kind === 'say' && e.at >= asked - 1000 && /demo/.test(e.text)), 20000); assert.match(said.text, /demo/); assert.ok(said.at > 0);
   const b = await (await get('/api/bot?id=junior-3')).json(); assert.deepEqual(b.chat.map((m) => m.text), ['Are you there?']); assert.equal(b.ticket, null);
 });
 

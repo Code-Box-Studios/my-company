@@ -27,6 +27,14 @@ export function untilNext(next, now) {
   const two = (n) => String(n).padStart(2, '0');
   return s >= 3600 ? `next read in ${Math.floor(s / 3600)} h ${two(Math.floor((s % 3600) / 60))} min` : `next read in ${Math.floor(s / 60)}:${two(s % 60)}`;
 }
+// The same count in the few characters that fit in the Refresh button: "14:38", "1 h 02", "now".
+export function nextShort(next, now) {
+  if (typeof next !== 'number' || !Number.isFinite(next)) return '';
+  const s = Math.ceil((next - now) / 1000);
+  if (s <= 0) return 'now';
+  const two = (n) => String(n).padStart(2, '0');
+  return s >= 3600 ? `${Math.floor(s / 3600)} h ${two(Math.floor((s % 3600) / 60))}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
+}
 const everyWords = (ms) => { const min = ms / 60_000; return min >= 1 ? `${Math.round(min)} minute${Math.round(min) === 1 ? '' : 's'}` : `${Math.round(ms / 1000)} seconds`; };
 
 // What the company is doing with a ticket, in two or three words.
@@ -104,9 +112,13 @@ export function createTickets({ head, list, app }) {
       const age = tk?.at ? Math.floor((Date.now() - tk.at) / 60000) : null;
       said = keptSaid(said, saidAt, tk?.at);
       const src = busy ? 'Reading the list from ClickUp…' : said ? said : tk?.error ? `The last read failed: ${tk.error}` : tk?.at ? `ClickUp · read ${clock(tk.at)}${age >= 2 ? ` · ${age >= 120 ? `${Math.floor(age / 60)} h` : `${age} min`} ago` : ''}` : 'The list has not been read yet.';
-      h = `<h4>${esc(side.title)}<span class="n">${n}</span><button data-refresh${busy ? ' disabled' : ''} title="Read the list from ClickUp now">Refresh</button></h4><div class="src${said || tk?.error || age > 90 ? ' stale' : ''}" role="status">${esc(src)}</div>`
-        // The countdown is filled in every second by drawNext(), outside the line above: that one is announced.
-        + (tk?.next != null && !busy ? `<div class="nx" data-next title="The list is read from ClickUp every ${esc(everyWords(tk.everyMs ?? 900_000))}. Refresh reads it now and starts the count again."></div>` : '');
+      // One line as usual: the office, how many, when ClickUp was read, and the button with the time to the next read
+      // in it. A line of words comes under it only when something is not as usual: a read on its way, a read that
+      // failed, a list that was never read or is old. The count in the button is filled in every second by
+      // drawNext(), and is not announced.
+      const usual = !busy && !said && !tk?.error && Boolean(tk?.at) && !(age > 90); const counts = tk?.next != null && !busy;
+      h = `<h4><span class="tt" title="${esc(side.title)}">${esc(side.title)}</span><span class="n">${n}</span>${usual ? `<span class="rd" title="${esc(src)}">read ${clock(tk.at)}</span>` : ''}<button data-refresh${busy ? ' disabled' : ''} title="Read the list from ClickUp now.${counts ? ` By itself it is read every ${esc(everyWords(tk.everyMs ?? 900_000))}: the count is the time to the next read, and Refresh starts it again.` : ''}">Refresh${counts ? '<b data-next aria-hidden="true"></b>' : ''}</button></h4>${
+        usual ? `<span class="sr" role="status">${esc(src)}</span>` : `<div class="src${said || tk?.error || age > 90 ? ' stale' : ''}" role="status">${esc(src)}</div>`}`;
       body = side.groups.map((g) => group(g, side.groups.length === 1 && app.view.at !== 'campus' && app.view.at !== 'ceo')).join('') || `<p class="none">${tk?.at ? 'No ticket of yours is in this list.' : 'No tickets yet.'}</p>`;
     }
     h += worksHtml(app.state, app.view, app.follow);
@@ -118,7 +130,7 @@ export function createTickets({ head, list, app }) {
   }
 
   // The countdown to the next read, written without drawing the list again.
-  function drawNext() { const el = head.querySelector('[data-next]'); if (!el) return; const words = untilNext(app.tickets?.next, Date.now()); if (el.textContent !== words) el.textContent = words; }
+  function drawNext() { const el = head.querySelector('[data-next]'); if (!el) return; const words = nextShort(app.tickets?.next, Date.now()); if (el.textContent !== words) el.textContent = words; }
   setInterval(() => { if (!document.hidden) drawNext(); }, 1000);
 
   async function refresh() {

@@ -216,3 +216,14 @@ test('a bot JB gave a name is told so in its ticket brief and at its seat', asyn
   await w.go(); assert.match(w.runner.calls[0].prompt.split('\n')[0], /JB calls you Mike\.$/); assert.ok(!w.runner.calls[1].prompt.includes('JB calls you'));
   await say(w.d, w.store, { bot: 'junior-3', text: 'hi' }); assert.match(w.runner.calls.at(-1).prompt.split('\n')[0], /JB calls you Tess\.$/);
 });
+
+test('a bot at its seat is told what its team has taken, so it can say what it worked on', async () => {
+  const w = await world(); await w.go(); // team 1 built t1 and keeps it
+  fs.writeFileSync(path.join(w.t().worktree, '.superpowers/company/OE-1/plan.json'), JSON.stringify({ result: 'done', summary: 'A made-up plan in three tasks.' }));
+  await say(w.d, w.store, { bot: 'senior-1', text: 'what did you work on before?' }); const mine = w.runner.calls.at(-1);
+  assert.equal(mine.cwd, path.join(w.stateDir, 'seats', 'senior-1')); assert.match(mine.prompt, /The tickets your team has taken, newest first/);
+  assert.match(mine.prompt, /- OE-1, "[^"]+": you are its Senior\. Its work was finished on \d{4}-\d\d-\d\d\. It waits for JB's review and the merge to development, and your team keeps it until then\./); assert.match(mine.prompt, /\(plan\) A made-up plan in three tasks\./);
+  await w.drain(); await say(w.d, w.store, { bot: 'taqa-1', text: 'and you?' }); assert.match(w.runner.calls.at(-1).prompt, /you are its TA\/QA\./); assert.doesNotMatch(w.runner.calls.at(-1).prompt, /A made-up plan in three tasks/); // each bot its own report
+  await w.drain(); await say(w.d, w.store, { bot: 'junior-3', text: 'and you?' }); assert.match(w.runner.calls.at(-1).prompt, /shows no ticket that your team has taken yet/);
+  await w.drain(); await say(w.d, w.store, { bot: 'dev-branch', text: 'and you?' }); assert.doesNotMatch(w.runner.calls.at(-1).prompt, /your team has taken/); // it is never given a ticket
+});

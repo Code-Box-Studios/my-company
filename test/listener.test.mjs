@@ -47,7 +47,7 @@ async function world({ rows = [row('1', 'in progress')], tickets = { 1: { team: 
   await store.update((s) => { s.listener = { rows, at: 1000, error: null, pending, news: {} }; s.tickets = tickets; });
   const w = { store, holds: [], reworks: [], reads: [], notes: [], order: [] };
   w.clickup = { list: async () => (typeof next === 'function' ? next() : { ok: true, rows: next ?? rows }), me: async () => ({ ok: true, me: ME }), ticket: async (id) => { w.reads.push(id); w.order.push(`read ${id}`); const f = fresh[id]; return f === undefined ? { ok: false, why: 'ClickUp did not return the task' } : typeof f === 'function' ? f() : { ok: true, ticket: f }; } };
-  w.dispatcher = { hold: async (id, what) => { w.holds.push([id, what]); w.order.push(`hold ${id}`); }, rework: async (id, note) => { w.reworks.push([id, note]); w.order.push(`rework ${id}`); } };
+  w.releases = []; w.dispatcher = { release: async (id, why) => { w.releases.push([id, why]); }, hold: async (id, what) => { w.holds.push([id, what]); w.order.push(`hold ${id}`); }, rework: async (id, note) => { w.reworks.push([id, note]); w.order.push(`rework ${id}`); } };
   w.run = () => listenOnce({ store, clickup: w.clickup, dispatcher: w.dispatcher, cfg: CFG, now: () => 5000, notify: (item) => w.notes.push(item) });
   return w;
 }
@@ -105,3 +105,10 @@ test('a ticket reassigned since the last list read is refused', async () => asse
 test('a name with no ticket code is refused', async () => assert.match((await resolveTarget('a', ctxWith({ name: 'No code here' }))).why, /code/));
 test('a read that is busy or failed is passed on', async () => { assert.deepEqual(await resolveTarget('a', ctxWith({ read: { ok: false, busy: true, why: 'a ClickUp run is already going' } })), { ok: false, busy: true, why: 'a ClickUp run is already going' }); assert.deepEqual(await resolveTarget('a', ctxWith({ read: { ok: false, why: 'x' } })), { ok: false, why: 'x' }); });
 test('the code and the title come from the name', () => { assert.equal(codeOf('[BR-382] [OXY] Booking page keeps loading'), 'BR-382'); assert.equal(titleOf('[BR-382] [OXY] Booking page keeps loading'), 'Booking page keeps loading'); assert.equal(codeOf('[OE-223-FE-1] Add reminder state'), 'OE-223-FE-1'); assert.equal(codeOf('[OXY] nothing'), null); assert.equal(codeOf('OE-1 no brackets'), null); assert.equal(titleOf('Plain name'), 'Plain name'); });
+
+test('a finished ticket that ClickUp shows past the development merge lets its bots go', async () => {
+  const tickets = { 1: { id: '1', team: null, kept: 1, stage: 'built' }, 2: { id: '2', team: null, kept: 2, stage: 'built' }, 3: { id: '3', team: 3, kept: 3, stage: 'steps' }, 4: { id: '4', team: null, kept: null, stage: 'built' } };
+  const rows = [row('1', 'ready for qa'), row('2', 'dev review'), row('3', 'ready for qa'), row('4', 'deployed on qa')];
+  const w = await world({ rows, tickets }); await w.run();
+  assert.deepEqual(w.releases, [['1', 'ClickUp shows it as ready for qa']]); // not the one still in dev review, not the one in work, not one that keeps no team
+});

@@ -13,8 +13,8 @@ import { staffedRepos } from './offices.mjs';
 import { worktreeGit, repoGit } from './gitrun.mjs';
 import { STEPS, nextMove, placeTicket } from './stages.mjs';
 import { INSTRUCTIONS_MAX, brief, seatBrief, whileWorking } from './briefs.mjs';
-import { readFacts, ticketDir, FILES, clear, sha } from './handoff.mjs';
-import { team, freeTeam, settings, bot as staffBot, nameOf, writable } from './staff.mjs';
+import { readFacts, ticketDir, FILES, clear, sha, readCapped } from './handoff.mjs';
+import { team, teamFor, settings, bot as staffBot, nameOf, writable } from './staff.mjs';
 import { setStatus, owned } from './status.mjs';
 import { raise, find } from './door.mjs';
 import { collect } from './memory.mjs';
@@ -159,7 +159,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       if (old && OPEN.includes(old.stage)) { why = 'the bots already have this ticket'; return; }
       st.tickets[id] = {
         id, code, title: String(title ?? code), repo, text: String(text ?? ''), branch: old?.branch ?? null, worktree: old?.worktree ?? null, base: old?.base ?? null,
-        stage: 'queued', step: null, team: null, rounds: {}, asks: 0, failures: 0, returnTo: null, sessions: {}, attempts: {}, turn: null, waiting: null, pending: null,
+        // Put on again, it goes on with the bots that had it and with their conversations: they know the ticket.
+        stage: 'queued', step: null, team: null, kept: old?.kept ?? null, lastTeam: old?.lastTeam ?? null, rounds: {}, asks: 0, failures: 0, returnTo: null, sessions: old?.sessions ?? {}, attempts: {}, turn: null, waiting: null, pending: null,
         returning: null, reworkNote: null, why: null, queuedAt: now(), costUsd: 0,
         instructions: instructions === undefined ? old?.instructions ?? null : instructionsOf(instructions),
       };
@@ -201,7 +202,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     return done ? { ok: true } : { ok: false, why: 'the ticket is not waiting in the queue' };
   }
 
-  // A built ticket that QA failed comes back with QA's words. It waits for the next free team, before the queue.
+  // A built ticket that QA failed comes back with QA's words. The team that had it takes it, before the queue.
   async function rework(id, note) {
     let done = false;
     await store.update((st) => {
@@ -214,7 +215,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     return done ? { ok: true } : { ok: false, why: 'the ticket is not one the bots have built' };
   }
 
-  // JB wrote about a ticket no team holds. It waits for the next free team, before the queue, only to be talked about.
+  // JB wrote about a ticket no team works on. Its own team takes it, before the queue, only to be talked about.
   async function bringBack(id) {
     let done = false;
     await store.update((st) => {
@@ -229,9 +230,19 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
 
   async function pause(on) { await store.update((st) => { st.paused = Boolean(on); }); emit({ type: 'paused', on: Boolean(on) }); if (!on) again(); }
 
-  // Returning work first, then the queue, for as long as a team is free. A ticket whose repository lacks something
-  // the company knows of (`blockers`) keeps waiting with that reason and takes no team: its Setup would only fail,
-  // and the team is free for a repository that lacks nothing.
+  // The ticket is merged to development: its bots are free of it. They stay the ones that take it if it comes back
+  // and they are free then (`lastTeam`).
+  async function release(id, why = 'merged to development') {
+    let done = false;
+    await store.update((st) => { const t = st.tickets[id]; if (!t || t.kept == null || t.team != null || t.stage !== 'built') return; t.kept = null; t.releasedAt = now(); done = true; });
+    if (done) { record('released', { ticket: id, why }); emit({ type: 'ticket', id }); again(); }
+    return done ? { ok: true } : { ok: false, why: 'no team keeps that ticket, or its bots work on it now' };
+  }
+
+  // Returning work first, then the queue. Each ticket takes the team `teamFor` names: its own team when it keeps one,
+  // else a free one. A ticket whose repository lacks something the company knows of (`blockers`) keeps waiting with
+  // that reason and takes no team: its Setup would only fail, and the team is free for a repository that lacks
+  // nothing.
   async function assignTeams() {
     const given = []; const stops = new Map();
     const stopOf = (t) => { if (!stops.has(t.repo)) { let s = null; try { s = blockers(t.repo)[0] ?? null; } catch (e) { log(e); } stops.set(t.repo, s); } return stops.get(t.repo); };
@@ -239,14 +250,13 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       if (st.paused) return;
       const open = (t) => Boolean(t) && t.stage === 'queued' && !stopOf(t);
       for (const t of Object.values(st.tickets)) if (t.stage === 'queued' && stopOf(t)) t.why = `the bots cannot work on it yet: ${stopOf(t)}`;
-      for (;;) {
-        const n = freeTeam(st);
-        const back = Object.values(st.tickets).filter((t) => open(t) && t.returning).sort((a, b) => (a.returnedAt ?? 0) - (b.returnedAt ?? 0))[0];
-        const next = back ?? (st.queue ?? []).map((id) => st.tickets[id]).find(open);
-        if (!next) break;
-        if (n == null) { for (const t of Object.values(st.tickets)) if (open(t)) t.why = 'no free team'; break; }
+      const back = Object.values(st.tickets).filter((t) => open(t) && t.returning).sort((x, y) => (x.returnedAt ?? 0) - (y.returnedAt ?? 0));
+      const line = [...back, ...(st.queue ?? []).map((id) => st.tickets[id]).filter((t) => open(t) && !back.includes(t))];
+      for (const next of line) {
+        const r = teamFor(st, next);
+        if (r.team == null) { next.why = r.why; continue; } // the next in line may keep a team that is free
         // Its ClickUp snapshot is owed. A ticket that came back only to be talked about leaves ClickUp alone.
-        Object.assign(next, { team: n, stage: 'setup', why: null, pending: null, ...(next.returning === 'chat' ? {} : { contextDue: 'setup' }) });
+        Object.assign(next, { team: r.team, kept: r.team, lastTeam: r.team, stage: 'setup', why: null, pending: null, ...(next.returning === 'chat' ? {} : { contextDue: 'setup' }) });
         st.queue = (st.queue ?? []).filter((id) => id !== next.id);
         given.push(next.id);
       }
@@ -711,7 +721,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const choice = item.answer.choice; const said = item.answer.text || choice || '';
     if (DROP.has(choice)) {
       await patch(t.id, (x, st) => {
-        Object.assign(x, { stage: 'dropped', team: null, step: null, waiting: null, pending: null, why: 'JB dropped it' });
+        Object.assign(x, { stage: 'dropped', team: null, kept: null, step: null, waiting: null, pending: null, why: 'JB dropped it' }); // its bots are free of it
         for (const m of st.chat ?? []) if (m.ticket === t.id && m.state === 'waiting') m.state = 'failed'; // no bot will read them now
       });
       emit({ type: 'ticket', id: t.id });
@@ -804,6 +814,37 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     return job;
   }
 
+  // What a bot's team has taken, newest first, for when JB asks the bot at its seat what it worked on: the seat's
+  // conversation does not hold that work. `report` is the bot's own last summary on the ticket, read from the step
+  // files it wrote (bounded, no link followed). → null for a bot that is never given a ticket.
+  const ROLE_NAME = { senior: 'Senior', junior: 'Junior', taqa: 'TA/QA' };
+  function workOf(b) {
+    if (b?.team == null) return null;
+    const role = Object.entries(team(b.team)).find(([, x]) => x?.id === b.id)?.[0] ?? null;
+    const when = (t) => t.turn?.startedAt ?? t.builtAt ?? t.returnedAt ?? t.queuedAt ?? 0;
+    const day = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
+    const stateOf = (t) => (t.team != null ? `It is in work now: ${t.step ?? t.stage}${t.waiting?.door ? ', and it waits for JB at his door' : t.waiting?.jb ? ', and JB has taken it over' : ''}.`
+      : t.stage === 'built' ? `Its work was finished${t.builtAt ? ` on ${day(t.builtAt)}` : ''}. ${t.kept != null ? 'It waits for JB\'s review and the merge to development, and your team keeps it until then.' : 'It left your team: it is merged to development.'}`
+      : t.stage === 'dropped' ? 'JB dropped it.' : 'It waits in the queue for your team.');
+    const reportOf = (t) => {
+      if (!role || !t.worktree || !t.code) return '';
+      let dir; try { dir = ticketDir(t.worktree, t.code); } catch { return ''; }
+      let best = null;
+      for (const [step, def] of Object.entries(STEPS)) {
+        if (def.bot !== role) continue;
+        const file = path.join(dir, `${step}.json`); let at = 0; try { at = fs.lstatSync(file).mtimeMs; } catch { continue; }
+        if (best && at <= best.at) continue;
+        const r = readCapped(t.worktree, file, 20_000); if (!r || r.clipped) continue;
+        let said = ''; try { said = String(JSON.parse(r.text)?.summary ?? ''); } catch { continue; }
+        if (said.trim()) best = { at, text: `(${step}) ${said.trim().slice(0, 600)}` };
+      }
+      return best?.text ?? '';
+    };
+    return Object.values(store.get().tickets ?? {}).filter((t) => t?.code && (t.team === b.team || t.kept === b.team || t.lastTeam === b.team))
+      .sort((x, y) => when(y) - when(x)).slice(0, 8)
+      .map((t) => ({ code: t.code, title: t.title ?? '', role: ROLE_NAME[role] ?? 'bot', state: stateOf(t), report: reportOf(t) }));
+  }
+
   // A bot that holds no ticket answers JB from its own folder, on its own conversation.
   async function runSeat(botId) {
     const b = staffBot(botId);
@@ -829,7 +870,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       const turn = runner.startTurn({
         bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', cwd: dir, attempt, sessionId, resume, model: s.model, effort: s.effort,
         ctx: { worktree: dir, memoryDir: none, skillsDir: cfg.skillsDir, repoGit: path.join(dir, '.git'), tools: cfg.tools, home: os.homedir(), engineHome: path.join(cfg.stateDir, 'codex-home') },
-        prompt: seatBrief({ bot: b, messages: messages.map((m) => m.text), nickname: nameOf(store.get(), botId) }),
+        prompt: seatBrief({ bot: b, messages: messages.map((m) => m.text), nickname: nameOf(store.get(), botId), work: workOf(b) }),
         minutes: cfg.limits.minutes, usd: cfg.limits.usd, logFile: path.join(cfg.stateDir, 'logs', 'seats', botId, `${attempt}.jsonl`), step: 'chat', ticket: null,
       });
       wire(turn, {
@@ -965,6 +1006,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         if (t?.turn?.attempt === id) t.turn = null; // cut off: nothing counts, and the step runs again
       });
     }
+    // A ticket that a team works on keeps that team: one that started before the company kept teams gets it now.
+    await store.update((st) => { for (const t of Object.values(st.tickets)) if (t.team != null && t.kept == null) { t.kept = t.team; t.lastTeam = t.team; } });
     // A turn the state names with no attempt record behind it cannot be finished.
     await store.update((st) => { for (const t of Object.values(st.tickets)) if (t.turn && !st.attempts[t.turn.attempt]) t.turn = null; });
     // A snapshot that the last stop left displaced is put back, whatever ClickUp does.
@@ -974,7 +1017,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   }
 
   return {
-    tick, recover, ready: () => ready, queue, unqueue, instruct, pause, hold, rework, replace,
+    tick, recover, ready: () => ready, queue, unqueue, instruct, pause, hold, rework, replace, release,
     // for chat (src/chat.mjs)
     nudge, seat, inject, stopBot, bringBack, takeOver, giveBack,
     working: (botId) => { const cur = turns.get(botId); return cur ? { ticket: cur.ticket, attempt: cur.attempt, step: cur.step } : null; },

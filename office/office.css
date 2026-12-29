@@ -123,6 +123,13 @@ button.pri { background:var(--accent); border-color:var(--accent); color:#0e1020
 .tr.on { background:rgba(122,162,255,.16); }
 .tr .bot[data-id] { cursor:pointer; }
 #tix h4 button { margin-left:auto; font-size:10.5px; padding:2px 9px; border-radius:9px; }
+/* the head of the list is one line: the office, how many, when it was read, and Refresh with the time to the next read */
+#tix h4 { min-width:0; gap:7px; }
+#tix h4 .tt { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#tix h4 .n, #tix h4 .rd, #tix h4 button { flex:none; }
+#tix h4 .rd { font-size:10.5px; font-weight:400; color:var(--dim); white-space:nowrap; }
+#tix h4 button { display:inline-flex; align-items:baseline; gap:6px; }
+#tix h4 button b { min-width:28px; text-align:right; font-weight:500; font-variant-numeric:tabular-nums; color:var(--dim); }
 
 /* quiet scrollbars: thin, rounded, no arrows */
 ::-webkit-scrollbar { width:10px; height:10px; }
@@ -672,7 +679,6 @@ button.busy::before { content:''; width:11px; height:11px; border-radius:50%; bo
 #tdetail .none.busy { color:var(--amber); line-height:1.5; }
 
 /* the countdown to the next read of the ticket list */
-.nx { font-size:10.5px; color:var(--dim); margin:-6px 0 8px; font-variant-numeric:tabular-nums; }
 
 /* JB's instructions for the bots, above the buttons of the ticket viewer */
 .td-ins { margin-bottom:10px; }

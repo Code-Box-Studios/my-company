@@ -94,7 +94,11 @@ export function createTicketDetail({ el, app }) {
       if (!rowOf()) lines.push('Only a ticket of your own list can be given to a bot.');
       else if (asked) { btn = ''; lines.push(`${esc(asked.why)} Which repository is it for?`); }
       else btn = '<button class="pri" data-queue>Put a bot on it</button>';
-      if (mine?.stage === 'built') lines.push(`The company built ${esc(mine.code)} before.`);
+      if (mine?.stage === 'built') {
+        // Its bots stay its bots until it is merged to development: they know the ticket.
+        const bots = mine.kept == null ? [] : st.staff.filter((x) => x.team === mine.kept && /^(senior|junior|taqa)-/.test(x.id));
+        lines.push(`The company built ${esc(mine.code)} before.${bots.length ? ` Its bots keep it until it is merged to development, and go on with it if it comes back: ${bots.map((x) => `${esc(displayName(x))}${roleBadgeHtml(x)}`).join(', ')}.` : ''}`);
+      }
       if (mine?.stage === 'dropped') lines.push(`${esc(mine.code)} was dropped before.`);
       if (rowOf() && st) lines.push(st.room?.ok ? 'The PC has room for one more bot team right now.' : `<span class="amber">No room on the PC right now (${esc((st.room?.why ?? []).join(', '))}). A queued ticket waits.</span>`);
     }

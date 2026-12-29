@@ -25,6 +25,23 @@ export function freeTeam(state) {
   return [1, 2, 3].find((n) => !held.has(n)) ?? null;
 }
 
+// Which team a ticket takes. A ticket keeps its bots from the moment a team takes it until it is merged to
+// development (`kept`): the bots that know the ticket are the ones that go on with it, and JB knows whose it is.
+// So a ticket that keeps a team takes that team and no other, and waits while that team works on another ticket.
+// A ticket that keeps none takes a free team: the one that worked on it last when that is free (`lastTeam`), else
+// the free team that keeps the fewest tickets, so that a team has one ticket for as long as there are teams.
+// → { team } | { team: null, why }
+export function teamFor(state, ticket) {
+  const all = Object.values(state.tickets ?? {}).filter((t) => t && t !== ticket && t.id !== ticket.id);
+  const onNow = (n) => all.find((t) => t.team === n) ?? null;
+  if (ticket.kept != null) { const other = onNow(ticket.kept); return other ? { team: null, why: `its own team works on ${other.code ?? 'another ticket'} and takes it after that` } : { team: ticket.kept }; }
+  const free = [1, 2, 3].filter((n) => !onNow(n));
+  if (!free.length) return { team: null, why: 'no free team' };
+  if (free.includes(ticket.lastTeam)) return { team: ticket.lastTeam };
+  const keeps = (n) => all.filter((t) => t.kept === n).length;
+  return { team: free.sort((a, b) => keeps(a) - keeps(b) || a - b)[0] };
+}
+
 // The bot's own setting, else the config's default for it, else the CLI's own default (null).
 export function settings(state, cfg, botId) {
   const own = state.bots?.[botId] ?? {}; const dflt = cfg.staffDefaults?.[botId] ?? {};

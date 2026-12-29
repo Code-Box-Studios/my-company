@@ -75,7 +75,10 @@ export function createBotPanel({ el, app }) {
     const live = b.status === 'working' && f;
     const st = $('[data-status]'); st.textContent = word; st.className = `st ${cls}`;
     const doing = app.doingOf?.(id);
-    $('[data-what]').textContent = b.status === 'working' ? (b.step ?? '') : b.status === 'door' ? 'it stands at your door' : doing ?? '';
+    // A bot on a break still has the finished tickets its team keeps until they are merged to development.
+    const keeps = (b.keeps ?? []).map((k) => k.code).join(', ');
+    const what = $('[data-what]'); what.textContent = b.status === 'working' ? (b.step ?? '') : b.status === 'door' ? 'it stands at your door' : [doing, keeps ? `keeps ${keeps}` : ''].filter(Boolean).join(' · ');
+    what.title = keeps && b.status !== 'working' ? `Its team keeps ${keeps} until it is merged to development: the same bots go on with it.` : '';
     $('[data-for]').textContent = live && f.startedAt ? `for ${lasted(Date.now() - f.startedAt)}` : '';
     const tk = $('[data-ticket]'); tk.hidden = !t; if (t) { const on = app.follow?.ticket === t.id; const k = `${t.id}\n${t.code}\n${t.title}\n${on}`; if (tk.dataset.key !== k) { const had = tk.contains(document.activeElement) && document.activeElement.matches('[data-follow]'); tk.dataset.key = k; tk.innerHTML = `<b>${esc(t.code)}</b><a href="#" data-open="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</a><button type="button" class="fol${on ? ' on' : ''}" data-follow="${esc(t.id)}" aria-pressed="${on}" title="${esc(on ? `You follow ${t.code}: your view goes with it to the next bot. Press to stop.` : `Follow ${t.code}: your view goes with it to the next bot that works on it.`)}">${on ? 'Following' : 'Follow'}</button>`; if (had) tk.querySelector('[data-follow]')?.focus({ preventScroll: true }); } }
 

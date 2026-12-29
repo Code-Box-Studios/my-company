@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openState } from '../src/state.mjs';
-import { STAFF, team, freeTeam, settings, EFFORTS, MODELS, modelsOf, writable, bot, setNickname, nameOf, NICKNAME } from '../src/staff.mjs';
+import { STAFF, team, freeTeam, teamFor, settings, EFFORTS, MODELS, modelsOf, writable, bot, setNickname, nameOf, NICKNAME } from '../src/staff.mjs';
 
 test('thirteen bots: nine Claude, four Codex', () => {
   assert.equal(STAFF.length, 13); assert.equal(STAFF.filter((b) => b.engine === 'claude').length, 9);
@@ -70,3 +70,13 @@ test('two bots cannot share a nickname, and a nickname cannot be another bot\'s 
 });
 test('a bot that is reserved for a later phase can be named too', async () => { const store = await fresh(); assert.equal((await setNickname(store, 'pr-checker', 'Rabbit')).ok, true); });
 test('a nickname somebody wrote into the state by hand is not used unless it is a valid one', () => { assert.equal(nameOf({ bots: { 'senior-1': { nickname: '<b>x</b>' } } }, 'senior-1'), null); assert.equal(nameOf({ bots: { 'senior-1': { nickname: 7 } } }, 'senior-1'), null); assert.ok(NICKNAME.test("Mike O'Neil-2")); });
+
+test('a ticket takes its own team, and a new one the free team that keeps the fewest', () => {
+  const st = { tickets: { a: { id: 'a', code: 'OE-1', team: 1, kept: 1 }, b: { id: 'b', code: 'OE-2', team: null, kept: 2, stage: 'built' }, c: { id: 'c', code: 'OE-3', team: null, kept: 1, stage: 'queued' } } };
+  assert.deepEqual(teamFor(st, st.tickets.b), { team: 2 }); assert.deepEqual(teamFor(st, st.tickets.a), { team: 1 }); // a ticket is never in its own way
+  assert.deepEqual(teamFor(st, st.tickets.c), { team: null, why: 'its own team works on OE-1 and takes it after that' });
+  assert.deepEqual(teamFor(st, { id: 'n' }), { team: 3 }); // 2 and 3 are free, and 2 keeps a ticket already
+  assert.deepEqual(teamFor(st, { id: 'n', lastTeam: 2 }), { team: 2 }); assert.deepEqual(teamFor(st, { id: 'n', lastTeam: 1 }), { team: 3 }); // the team it had last, when that is free
+  st.tickets.b.team = 2; st.tickets.d = { id: 'd', team: 3 }; assert.deepEqual(teamFor(st, { id: 'n' }), { team: null, why: 'no free team' });
+  assert.deepEqual(teamFor({ tickets: {} }, { id: 'n' }), { team: 1 }); assert.deepEqual(teamFor({}, { id: 'n', kept: 3 }), { team: 3 });
+});

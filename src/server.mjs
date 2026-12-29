@@ -92,11 +92,13 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
   }
   function staffOf(state) {
     const held = (b) => (b.team == null ? null : Object.values(state.tickets ?? {}).find((t) => t.team === b.team) ?? null);
+    // The finished tickets a bot's team keeps until they are merged to development: it works on none of them now.
+    const keeps = (b) => (b.team == null ? [] : Object.values(state.tickets ?? {}).filter((t) => t.kept === b.team && t.team == null && t.stage === 'built' && t.code).map((t) => ({ id: t.id, code: t.code })));
     return STAFF.map((b) => {
       const s = settings(state, cfg, b.id); const t = held(b); const cur = dispatcher.working(b.id);
       const status = cur ? 'working' : !t ? 'idle' : (t.waiting?.door || t.waiting?.jb || t.waiting?.hold) ? 'door' : 'waiting';
       return {
-        id: b.id, title: b.title, role: b.role, engine: b.engine, team: b.team ?? null, phase: b.phase ?? 1, chat: writable(b), model: s.model, effort: s.effort, efforts: EFFORTS[b.engine] ?? [], models: modelsFor(b.engine, state), own: { model: state.bots?.[b.id]?.model ?? null, effort: state.bots?.[b.id]?.effort ?? null }, defaults: { model: cfg.staffDefaults?.[b.id]?.model ?? null, effort: cfg.staffDefaults?.[b.id]?.effort ?? null }, nickname: nameOf(state, b.id),
+        id: b.id, title: b.title, role: b.role, engine: b.engine, team: b.team ?? null, keeps: keeps(b), phase: b.phase ?? 1, chat: writable(b), model: s.model, effort: s.effort, efforts: EFFORTS[b.engine] ?? [], models: modelsFor(b.engine, state), own: { model: state.bots?.[b.id]?.model ?? null, effort: state.bots?.[b.id]?.effort ?? null }, defaults: { model: cfg.staffDefaults?.[b.id]?.model ?? null, effort: cfg.staffDefaults?.[b.id]?.effort ?? null }, nickname: nameOf(state, b.id),
         status, ticket: t?.code ?? null, ticketId: t?.id ?? null, step: cur?.step ?? (t && t.turn?.bot === b.id ? t.turn.step : null), since: cur ? (dispatcher.feedOf(b.id)?.startedAt ?? null) : null,
       };
     });
@@ -106,7 +108,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
   function ticketView(t, all) {
     const room = all.companies.flatMap((c) => c.repos).find((r) => r.fromConfig && r.config === t.repo) ?? null;
     return {
-      id: t.id, code: t.code, title: t.title, repo: t.repo, office: { company: room?.company ?? null, repo: room?.id ?? null }, stage: t.stage, step: t.step ?? null, team: t.team ?? null,
+      id: t.id, code: t.code, title: t.title, repo: t.repo, office: { company: room?.company ?? null, repo: room?.id ?? null }, stage: t.stage, step: t.step ?? null, team: t.team ?? null, kept: t.kept ?? null,
       waiting: t.waiting ?? null, pending: t.pending ?? null, why: t.why ?? null, instructions: t.instructions ?? null, returning: t.returning ?? null, failures: t.failures ?? 0, rounds: t.rounds ?? {}, branch: t.branch ?? null, worktree: t.worktree ?? null,
       turn: t.turn ? { bot: t.turn.bot, step: t.turn.step, startedAt: t.turn.startedAt ?? null } : null, queuedAt: t.queuedAt ?? null, builtAt: t.builtAt ?? null, costUsd: t.costUsd ?? 0,
     };

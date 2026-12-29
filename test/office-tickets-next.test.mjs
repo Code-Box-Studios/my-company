@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { untilNext, keptSaid } from '../office/js/tickets.js';
+import { untilNext, keptSaid, nextShort } from '../office/js/tickets.js';
 
 const T = 1_800_000_000_000;
 test('the countdown to the next read of the list is said in minutes and seconds', () => {
@@ -17,4 +17,10 @@ test('a failed Refresh is said until the list is read again, and no longer', () 
   assert.equal(keptSaid('The list was not read: busy', 1000, 1000), 'The list was not read: busy'); // the list is the one that was there
   assert.equal(keptSaid('The list was not read: busy', 1000, 2000), ''); // a later read, by itself or by the button
   assert.equal(keptSaid('The list was not read: busy', 0, null), 'The list was not read: busy'); assert.equal(keptSaid('', 0, 5), ''); assert.equal(keptSaid(undefined, undefined, 5), '');
+});
+
+test('the count in the Refresh button is the same time in fewer characters', () => {
+  const T0 = 1_000_000;
+  assert.equal(nextShort(T0 + 878_000, T0), '14:38'); assert.equal(nextShort(T0 + 59_001, T0), '1:00'); assert.equal(nextShort(T0 + 1000, T0), '0:01'); assert.equal(nextShort(T0 + 3_725_000, T0), '1 h 02');
+  assert.equal(nextShort(T0, T0), 'now'); assert.equal(nextShort(T0 - 5000, T0), 'now'); assert.equal(nextShort(null, T0), ''); assert.equal(nextShort(NaN, T0), '');
 });

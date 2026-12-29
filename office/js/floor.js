@@ -332,7 +332,7 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
     const m = botView.model; const g = botBoard.g; const W = 1280; const H = 800; const a = actors.get(botView.id);
     const tint = `#${new THREE.Color(a?.look.colour ?? 0x5b8cff).lerp(new THREE.Color(0xffffff), 0.35).getHexString()}`; const blink = still || Math.floor(now / 530) % 2 === 0;
     const live = m.state === 'working'; const code = m.code; const measure = (t) => g.measureText(t).width;
-    const TB = 34; const AB = 50; const SW = 200; const Y1 = H - 28; const EX = AB + SW; const CW = code ? 336 : 0; const EW = W - EX - CW; // title bar, activity bar, side bar, status bar, chat
+    const TB = 34; const AB = 50; const SW = 0; const Y1 = H - 28; const EX = AB + SW; const CW = code ? 336 : 0; const EW = W - EX - CW; // title bar, activity bar, side bar, status bar, chat
     const PH = m.state === 'idle' || m.state === 'starting' ? 0 : m.hands === 'terminal' ? 312 : 204; const PY = Y1 - PH;         // the panel with the terminal
     const put = (t, x, y, colour, font) => { if (font) g.font = font; g.fillStyle = colour; g.fillText(t, x, y); };
     const inside = (x, y, w, h, fn) => { g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); fn(); g.restore(); };
@@ -357,10 +357,13 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
       else if (kind === 'gear') { g.arc(cx, cy, 8, 0, Math.PI * 2); g.moveTo(cx + 3, cy); g.arc(cx, cy, 3, 0, Math.PI * 2); }
       g.stroke(); if (on) { g.fillStyle = '#ffffff'; g.fillRect(0, cy - 19, 2.5, 38); }
     };
-    icon('files', TB + 30, m.hands !== 'terminal'); icon('search', TB + 78, false); icon('git', TB + 126, false); icon('run', TB + 174, m.hands === 'terminal'); icon('blocks', TB + 222, false); icon('chat', TB + 270, false); icon('gear', Y1 - 30, false);
+    icon('files', TB + 30, SW > 0 && m.hands !== 'terminal'); icon('search', TB + 78, false); icon('git', TB + 126, false); icon('run', TB + 174, m.hands === 'terminal'); icon('blocks', TB + 222, false); icon('chat', TB + 270, false); icon('gear', Y1 - 30, false);
     if (m.changed) { g.fillStyle = VS.status; g.beginPath(); g.arc(AB - 13, TB + 137, 9.5, 0, Math.PI * 2); g.fill(); g.textAlign = 'center'; put(String(Math.min(99, m.changed)), AB - 13, TB + 141.5, '#ffffff', `700 12px ${UI}`); g.textAlign = 'left'; }
 
     // ---- the files of this turn ----
+    // The side bar is shut (SW is 0), as JB asked: the code and the chat get its room. How many files changed stays
+    // on the bar of icons, and the file in work is the editor's tab. With a width it is drawn as before.
+    if (SW > 0) {
     g.fillStyle = VS.side; g.fillRect(AB, TB, SW, Y1 - TB);
     put('EXPLORER', AB + 20, TB + 25, VS.soft, `500 13px ${UI}`);
     g.fillStyle = '#2d2d30'; g.fillRect(AB, TB + 38, SW, 27); g.fillStyle = VS.soft; g.beginPath(); g.moveTo(AB + 9, TB + 48); g.lineTo(AB + 19, TB + 48); g.lineTo(AB + 14, TB + 55); g.fill();
@@ -376,6 +379,7 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
         y += 28;
       }
     });
+    }
 
     // its thought, as far as it is written by now
     let thinkShown = m.think; let writing = false;

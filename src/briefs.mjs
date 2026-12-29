@@ -87,7 +87,17 @@ const KEEPS = {
   'pr-checker': 'You check the pull requests: when that work starts, you read what the reviews and the checks say and pass it to a TA/QA',
   listener: 'You listen to ClickUp: you read JB\'s tickets and tell the company what changed',
 };
-export function seatBrief({ bot, messages = [], nickname = null }) {
+// What the bot has worked on, as the company recorded it: the conversation at its seat does not hold that work.
+// work = null (a bot that is never given a ticket) | [{ code, title, role, state, report }], newest first.
+function workWords(work) {
+  if (!Array.isArray(work)) return '';
+  if (!work.length) return "The company's record shows no ticket that your team has taken yet. If JB asks what you worked on, say that.\n";
+  return `The tickets your team has taken, newest first. This is the company's own record: the work itself was done in the conversation of each ticket, which you cannot see from this seat. If JB asks what you worked on, or what you did before, answer from this list.
+${work.map((w) => `- ${w.code}, ${JSON.stringify(String(w.title ?? ''))}: you are its ${w.role}. ${w.state}${w.report ? ` Your last report on it:\n${fence('your-report', w.report)}` : ''}`).join('\n')}
+For more than this about a ticket, tell JB to write to you on that ticket: that conversation holds the work.
+`;
+}
+export function seatBrief({ bot, messages = [], nickname = null, work = null }) {
   const keeps = KEEPS[bot?.id];
   const place = keeps
     ? `${keeps}. You are never given a ticket.${bot?.phase > 1 ? ` That work of yours starts in phase ${bot.phase} of the company and has not started yet: say so if JB asks you to do it now.` : ''} JB wrote to you.`
@@ -95,7 +105,7 @@ export function seatBrief({ bot, messages = [], nickname = null }) {
   const ask = keeps ? 'If he asks for work on a ticket, tell him to put the ticket in the queue: a team takes it.' : 'If he asks for work on a ticket, tell him to put the ticket in the queue, or to write to you on that ticket.';
   return `You are ${bot?.title ?? 'a bot'} in JB's company (${bot?.id ?? 'a seat'}). ${place}${called(nickname)}
 Your folder is an empty seat folder: there is no project in it and you cannot reach one from here. Answer JB from what you know. ${ask}
-Do not push, merge or open a pull request, and do not touch ClickUp.
+${workWords(work)}Do not push, merge or open a pull request, and do not touch ClickUp.
 A message may arrive a second time after a restart. If you already answered it, say so in one line.
 
 ${messages.map((m) => fence('jb-message', m)).join('\n')}
