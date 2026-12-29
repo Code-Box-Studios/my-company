@@ -15,7 +15,7 @@ export const memoryDir = (repoPath) => path.join(os.homedir(), '.claude', 'proje
 
 export function preamble(repoPath) {
   const dir = memoryDir(repoPath);
-  return `The shared memory of this repository is in ${dir}. Before you work, read ${path.join(dir, 'MEMORY.md')} and the notes it lists that apply to your task. A note marked \`kind: finding\` is something a bot saw, not a rule: check it against the code before you rely on it. You cannot write in that folder.`;
+  return `The shared memory of this repository is in ${dir}. Before you work, read ${path.join(dir, 'MEMORY.md')}, once in a conversation, and the notes it lists that apply to your task. A note marked \`kind: finding\` is something a bot saw, not a rule: check it against the code before you rely on it. You cannot write in that folder.`;
 }
 
 const oneLine = (text, max = 120) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, max);

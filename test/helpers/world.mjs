@@ -45,7 +45,7 @@ export function leave(o, more = {}) {
 }
 
 // A script: every step is done honestly, except where `over[step]` says otherwise for its first, second … turn.
-// An item is 'hang', 'nothing' (the bot ends ok and leaves no file), or { verdict?, result?, question?, ok?, noProof?, noResult?, before?, after? }.
+// An item is 'hang', 'nothing' (the bot ends ok and leaves no file), or { verdict?, result?, question?, ok?, noProof?, noResult?, silent?, error?, before?, after? }.
 export function plays(over = {}) {
   const used = {};
   return (o) => {
@@ -53,7 +53,7 @@ export function plays(over = {}) {
     if (item === 'hang') return { hang: true };
     if (item === 'nothing') return {};
     // A seat chat has no ticket folder to leave anything in.
-    return { ok: item?.ok, hang: item?.hang, throw: item?.throw, events: item?.events, afterHang: item?.afterHang, effect: async () => { await item?.before?.(o); if (o.ticket != null) leave(o, item ?? {}); await item?.after?.(o); } };
+    return { ok: item?.ok, hang: item?.hang, silent: item?.silent, error: item?.error, throw: item?.throw, events: item?.events, afterHang: item?.afterHang, effect: async () => { await item?.before?.(o); if (o.ticket != null) leave(o, item ?? {}); await item?.after?.(o); } };
   };
 }
 

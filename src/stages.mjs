@@ -18,6 +18,9 @@ export const STEPS = {
   chat: { bot: null, stage: 'Chat', after: 'commit-if-changed', needs: () => true }, // the bot is the one JB wrote to
 };
 
+// What a turn of a step looks at. A TA/QA goes on in its conversation only while this is the same.
+export const aboutOf = (step, { planSha = null, head = null } = {}) => `${step}:${(step === 'review-plan' ? planSha : head) ?? 'none'}`;
+
 export const stageOf = (ticket) => STEPS[ticket.step]?.stage ?? STEPS[ticket.returnTo]?.stage ?? null;
 
 // The one set of acceptance tests, used by nextMove and by placeTicket.

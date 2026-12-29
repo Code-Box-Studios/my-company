@@ -11,10 +11,12 @@ import crypto from 'node:crypto';
 import * as realGit from './git.mjs';
 import { staffedRepos } from './offices.mjs';
 import { worktreeGit, repoGit, movedAt } from './gitrun.mjs';
-import { STEPS, nextMove, placeTicket } from './stages.mjs';
+import { STEPS, nextMove, placeTicket, aboutOf } from './stages.mjs';
+import { inputsOf, changedIn, lastVerdict } from './sessions.mjs';
 import { INSTRUCTIONS_MAX, brief, seatBrief, whileWorking } from './briefs.mjs';
 import { readFacts, ticketDir, FILES, clear, sha, readCapped } from './handoff.mjs';
 import { askFor, actOf, saidOf, upgraded, whyFailed, ACCEPT_WORK, CARD, KEEP_PLAN, TAKE_PICTURES } from './asks.mjs';
+import { wordsFor, answerFor } from './words.mjs';
 import { team, teamFor, settings, bot as staffBot, nameOf, writable } from './staff.mjs';
 import { setStatus, owned } from './status.mjs';
 import { raise, raiseIn, find } from './door.mjs';
@@ -448,7 +450,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const feed = { bot: b.id, ticket, code, step, attempt, startedAt: now(), say: '', think: '', thinking: false, acts: [], refused: [], notes: [], edits: [], model: null, spoke: false, events: 0 };
     const cur = { turn, ticket, attempt, step, feed, injected: [] };
     feeds.set(b.id, feed); turns.set(b.id, cur);
-    let handled = Promise.resolve();
+    let handled = Promise.resolve(); const named = []; // the writes of the conversation's id
     running.set(attempt, { stop: async () => { await turn.stop(); await handled; }, ticket, bot: b.id });
 
     const asked = new Map();   // id → an edit the bot asked for, held back until its result says it happened
@@ -484,7 +486,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       if (e.kind === 'act' && e.id != null) tools.set(e.id, e.tool);
       if (e.kind === 'refused' && e.id != null) { asked.delete(e.id); closed(e.id, false); }
       if (e.kind === 'session') {
-        feed.model = e.model ?? feed.model; if (e.sessionId) Promise.resolve(onSession(e.sessionId)).catch(log);
+        feed.model = e.model ?? feed.model; if (e.sessionId) named.push(Promise.resolve(onSession(e.sessionId)).catch(log));
         // A name such as "opus" stands for the newest model of its family the CLI knows. The first line of a turn
         // says which one that is; it is written down for the office to show beside the choice.
         const key = `${b.engine}:${askedModel}`;
@@ -500,6 +502,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     handled = turn.done.then((res) => {
       const writing = (async () => {
         const release = await gate; release();
+        await Promise.all(named); // a turn has ended only when the conversation it was in is written down
         try { look(); } catch (err) { log(err); } // before the Dispatcher's own commit takes the changes out of the tree
         feed.endedAt = now(); feed.ok = res.ok;
         // A message written into the turn that the bot did nothing after has not been seen.
@@ -526,25 +529,34 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     await settle(t);
     let clickupDir = null; try { clickupDir = context.usable(wt, t.code) ? `.superpowers/company/${t.code}/clickup` : null; } catch (e) { log(e); }
     const headAtStart = git.head(wt); const planShaAtStart = sha(path.join(ticketDir(wt, t.code), FILES.plan)); const treeAtStart = treePrint(wt);
-    const sess = t.sessions?.[role]; const resume = Boolean(sess?.live && sess.id);
+    // A TA/QA goes on in its conversation only for the same step and the same plan or commit: a check of new work starts
+    // small. The Senior and the Junior keep one conversation for the ticket, and a chat goes on in the newest one.
+    const sess = t.sessions?.[role]; const about = aboutOf(step, { planSha: planShaAtStart, head: headAtStart }); const inputs = inputsOf(tk(t.id) ?? t, { planSha: planShaAtStart, head: headAtStart, tree: treeAtStart });
+    const resume = Boolean(sess?.live && sess.id) && (role !== 'taqa' || step === 'chat' || sess.about === about);
+    const judges = role === 'taqa' && step !== 'chat';
+    const goesOn = judges && resume ? { changed: changedIn(sess.inputs, inputs) } : null; const before = judges && !resume ? lastVerdict(wt, t.code, step, { planSha: planShaAtStart, head: headAtStart }) : null;
     const sessionId = resume ? sess.id : (b.engine === 'claude' ? crypto.randomUUID() : null);
-    const s = settings(store.get(), cfg, b.id);
+    const s = settings(store.get(), cfg, b.id); let jb = { words: [], answer: null };
     const messages = due?.messages ?? []; const ids = messages.map((m) => m.id);
     let admitted; const gate = new Promise((r) => { admitted = r; }); let attemptId = null;
 
-    const r = await admission.start({ kind: 'turn', ticket: t.id, bot: b.id, worktree: wt, messages: ids, turn: { bot: b.id, role, step, headAtStart, planShaAtStart, treeAtStart } }, async (attempt) => {
+    const r = await admission.start({ kind: 'turn', ticket: t.id, bot: b.id, worktree: wt, messages: ids, turn: { bot: b.id, role, step, headAtStart, planShaAtStart, treeAtStart, session: sessionId, inputs } }, async (attempt) => {
       attemptId = attempt;
       clear(wt, t.code, `${step}.json`); // a result file is only ever this attempt's
       await store.update((st) => {
         const x = st.tickets[t.id];
-        if (b.engine === 'claude' && !resume) x.sessions = { ...x.sessions, [role]: { id: sessionId, live: false } };
+        if (b.engine === 'claude' && !resume) x.sessions = { ...x.sessions, [role]: { id: sessionId, live: false, about, inputs, had: [], attempt } };
         take(st, ids, attempt, { ticket: t.id, to: b.id });
+        // What JB said and this conversation has not had. It counts as had when the bot has answered this brief.
+        const at = { planSha: planShaAtStart, head: headAtStart }; const present = answerFor(st, x, at);
+        jb = { answer: present.answer, words: wordsFor(st, t.id, { ...at, attempt, skip: present.id, had: resume ? sess.had ?? [] : [] }) };
+        if (x.turn?.attempt === attempt) x.turn.words = [...jb.words.map((w) => w.id), ...(present.id ? [present.id] : [])];
       });
       const prompt = brief(step, {
         code: t.code, title: t.title, ticketText: t.text, worktree: wt, repoName: repo.name, memoryPreamble: memory?.preamble(repo) ?? '', attempt, planSha: planShaAtStart, head: headAtStart, base: t.base,
         round: step === 'revise-plan' ? t.rounds?.plan : step === 'correct' ? t.rounds?.code : t.rounds?.check, reworkNote: step === 'plan' ? t.reworkNote : null, run: repo.run, role,
-        answer: t.answer ?? null, question: t.question ?? null, answered: Boolean(t.answered), messages: messages.map((m) => m.text), nickname: nameOf(store.get(), b.id), clickupDir, instructions: tk(t.id)?.instructions?.text ?? null,
-        lastTry: t.failures && !due ? t.lastTry ?? null : null, noPictures: Boolean(headAtStart) && t.taken?.pictures === headAtStart,
+        answer: jb.answer, words: jb.words, question: t.question ?? null, answered: Boolean(t.answered), messages: messages.map((m) => m.text), nickname: nameOf(store.get(), b.id), clickupDir, instructions: tk(t.id)?.instructions?.text ?? null,
+        again: goesOn, before, cut: Boolean(t.cut) && !due, lastTry: t.failures && !due ? t.lastTry ?? null : null, noPictures: Boolean(headAtStart) && t.taken?.pictures === headAtStart,
       });
       const turn = runner.startTurn({
         bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', ctx: ctxOf(t, repo), cwd: wt, prompt, attempt, sessionId, resume, model: s.model, effort: s.effort,
@@ -553,7 +565,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       });
       wire(turn, {
         b, attempt, step, gate, ticket: t.id, code: t.code, dir: wt, project: true, askedModel: s.model ?? null,
-        onSession: (id) => patch(t.id, (x) => { x.sessions = { ...x.sessions, [role]: { id, live: true } }; }),
+        // What a conversation has had goes with it: the one that was resumed, or the one that got its id before the start.
+        onSession: (id) => patch(t.id, (x) => { const was = x.sessions?.[role]; const same = resume || was?.id === id; x.sessions = { ...x.sessions, [role]: { ...(same ? was : { about, inputs }), id, live: true, had: (same ? was?.had : null) ?? [], attempt } }; }),
         onEnd: (res) => { ended.set(attempt, res); },
       });
       return turn;
@@ -608,7 +621,15 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const rec = store.get().attempts[a]; const res = ended.get(a);
     const settle = async (fn) => { await store.update((st) => { delete st.attempts[a]; const x = st.tickets[t.id]; if (x) { if (x.turn?.attempt === a) x.turn = null; fn?.(x, st); } }); ended.delete(a); emit({ type: 'ticket', id: t.id }); };
     const role = t.turn.role ?? def?.bot ?? 'senior';
-    const cutOff = (x, st) => { unsend(st, a, false); }; // not the bot's failure, so not a try of its messages
+    // Inside the update that settles the turn: the conversation has had JB's words of this brief, and the messages the
+    // turn took, once the bot has answered it. A turn that was cut off before a word was said leaves them to be sent again.
+    // The conversation of this turn: the one it went on in, or the one that named itself in it.
+    const own = (x) => { const s = x.sessions?.[role]; return s && (s.attempt === a || (t.turn.session != null && s.id === t.turn.session)) ? s : null; };
+    const heard = (x, st, end) => {
+      const s = own(x); if (!s || !(end?.ok || end?.spoke)) return;
+      s.had = [...new Set([...(s.had ?? []), ...(t.turn.words ?? []), ...(st.chat ?? []).filter((m) => m.attempt === a && m.state === 'acked').map((m) => m.id)])];
+    };
+    const cutOff = (x, st) => { unsend(st, a, false); heard(x, st, res); }; // not the bot's failure, so not a try of its messages
 
     if (!rec?.receipt) {
       if (!res) {
@@ -648,8 +669,9 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       let failed = [];
       await settle((x, st) => {
         x.costUsd = Number(((x.costUsd ?? 0) + (receipt.costUsd ?? 0)).toFixed(4));
-        if (!receipt.ok && !receipt.spoke && x.sessions?.[role]) x.sessions[role].live = false;
+        if (!receipt.ok && !receipt.spoke && own(x)) own(x).live = false;
         if (ok) ack(st, a, unseen); else failed = unsend(st, a, true);
+        heard(x, st, receipt);
         if (at) Object.assign(x, at === 'finish' ? { stage: 'finish', step: null } : { stage: 'steps', step: at }, { failures: 0, asks: 0, returnTo: null, returning: null, answered: false, question: null });
       });
       for (const m of failed) await chatFailed(m);
@@ -687,10 +709,13 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const common = (x, st) => {
       x.costUsd = Number(((x.costUsd ?? 0) + (receipt.costUsd ?? 0)).toFixed(4));
       if (proof) x.attempts = { ...x.attempts, ...proof };
+      if (proof && own(x)) own(x).inputs = t.turn.inputs ?? null; // from this verdict on, the results in the conversation are about these
+      x.cut = receipt.error === 'timeout';
       // A turn that failed before the bot said anything left no conversation to pick up.
-      if (!receipt.ok && !receipt.spoke && x.sessions?.[role]) x.sessions[role].live = false;
+      if (!receipt.ok && !receipt.spoke && own(x)) own(x).live = false;
       // A message JB wrote into this turn while it ran: taken when the turn ended ok, else it waits again.
       if (receipt.ok) ack(st, a, unseen); else unsend(st, a, false);
+      heard(x, st, receipt);
     };
 
     if (move.escalate) {
@@ -752,6 +777,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     // the ticket is placed again by its facts with that decision among them.
     // It counts for the plan or the commit the card was about, whatever is in the folder by now.
     const act = actOf(item); const of = item.ask?.of ?? {};
+    // His words for the next turn, with the item and what it was about: src/words.mjs looks whether they still count.
+    const answerOf = (text, question = item.question) => (text ? { item: item.id, question, text, of: item.ask?.of ?? null } : null);
     let taken = act === 'skip-pictures' ? { pictures: of.work ?? null } : act === 'keep-plan' ? { plan: of.plan ?? null } : act === 'accept-work' ? { work: of.work ?? null } : null;
     // A choice about a plan or a check that JB has since overtaken by hand: the ticket goes on from what is there now.
     const stale = outdated(t, item) && ['deadlock', 'pictures'].includes(item.kind);
@@ -760,7 +787,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       record('decided', { ticket: t.id, choice });
       await patch(t.id, (x) => {
         x.waiting = past(x, item); x.pending = null; x.taken = taken; if (stale) x.rounds = {}; x.failures = 0; x.lastTry = null; x.asks = 0; x.returnTo = null;
-        x.answer = words ? { question: item.question, text: said } : null;
+        x.answer = words ? answerOf(said) : null;
         Object.assign(x, at === 'finish' ? { stage: 'finish', step: null, answer: null } : { step: at });
       });
       emit({ type: 'ticket', id: t.id });
@@ -768,13 +795,13 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     }
     await patch(t.id, (x) => {
       x.waiting = past(x, item); x.pending = null;
-      if (item.kind === 'question') { x.answer = { question: x.question ?? item.question, text: said }; x.contextDue = item.id; } // JB may have added to the ticket: it is read again first
-      else if (item.kind === 'failed') { x.failures = 0; if (words) x.answer = { question: item.question, text: words }; }
-      else if (item.kind === 'pictures') { x.failures = 0; x.askedPictures = true; x.answer = { question: item.question, text: choice === TAKE_PICTURES ? said : words }; } // the check runs again, with his words
+      if (item.kind === 'question') { x.answer = answerOf(said, x.question ?? item.question); x.contextDue = item.id; } // JB may have added to the ticket: it is read again first
+      else if (item.kind === 'failed') { x.failures = 0; if (words) x.answer = answerOf(words); }
+      else if (item.kind === 'pictures') { x.failures = 0; x.askedPictures = true; x.answer = answerOf(choice === TAKE_PICTURES ? said : words); } // the check runs again, with his words
       else if (item.kind === 'deadlock') {
         // JB's word goes to the Senior, and the rounds start again.
         if (x.step === 'review-plan') { x.step = 'revise-plan'; x.rounds = { ...x.rounds, plan: 0 }; } else if (x.step === 'double-check') { x.step = 'fix-instructions'; x.rounds = { ...x.rounds, check: 0 }; }
-        x.failures = 0; x.answer = { question: item.question, text: said };
+        x.failures = 0; x.answer = answerOf(said);
       } else if (item.kind === 'setup') { if (choice === REPLACE) x.replace = true; }
       else if (item.kind === 'status') { if (choice === 'I moved it myself' && x.stage === 'finish') Object.assign(x, { stage: 'built', team: null, step: null, builtAt: now() }); }
       // every other kind is a hold: the answer lets the ticket go on from where it stood
@@ -1062,7 +1089,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   // For an item of the first form: what it was about, 'plan' or 'work', or null when it is about neither. And whether
   // that is beyond doubt the one of then: the TA/QA's verdict that led to it names this very plan, or git's log says
   // that the worktree has stood at this commit since before the item was raised.
-  const aboutOf = (t, d) => { const has = (label) => (d.choices ?? []).includes(label);
+  const boundTo = (t, d) => { const has = (label) => (d.choices ?? []).includes(label);
     return d.kind === 'deadlock' ? (has(KEEP_PLAN) || (!has(ACCEPT_WORK) && t.step === 'review-plan') ? 'plan' : 'work') : d.kind === 'pictures' || (d.kind === 'question' && (has(ACCEPT_WORK) || t.step === 'double-check')) ? 'work' : null; };
   function sameSince(t, about, at) {
     if (t.step !== (about === 'plan' ? 'review-plan' : 'double-check')) return false; // JB gave it back since, and it was placed anew
@@ -1108,7 +1135,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         // The second form did say it, and only its options could bear the same name twice.
         const said = d.ask?.v === 2; const twice = new Set((d.choices ?? []).map((c) => c.toLowerCase())).size !== (d.choices ?? []).length;
         if (said && (d.answer || !twice)) { await store.update((st) => { st.door.find((y) => y.id === d.id).ask.v = CARD; }); continue; }
-        const about = said ? null : aboutOf(t, d); const sure = about && sameSince(t, about, d.raisedAt);
+        const about = said ? null : boundTo(t, d); const sure = about && sameSince(t, about, d.raisedAt);
         const of = about ? { [about]: !sure ? null : about === 'plan' ? sha(path.join(ticketDir(t.worktree, t.code), FILES.plan)) : git.head(t.worktree) } : null;
         if (d.answer) { await store.update((st) => { const x = st.door.find((y) => y.id === d.id); x.ask = upgraded(x.ask, x.kind, of); }); continue; }
         if (about && !sure) { await patch(t.id, (x, st) => { leave(x, st, d); }); record('door-gone', { ticket: t.id, door: d.id }); continue; }

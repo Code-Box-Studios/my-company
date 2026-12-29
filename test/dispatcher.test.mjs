@@ -105,9 +105,9 @@ test('a process that only shares a recorded pid is left alone', async () => {
   await w.store.update((st) => { st.tickets.t1 = { id: 't1', code: 'OE-1', team: 1, stage: 'steps', step: 'plan', turn: { attempt: id, step: 'plan', bot: 'senior-1', pid: other.pid }, repo: 'oxygenrx-frontend', waiting: { jb: true } }; st.attempts[id] = { kind: 'turn', bot: 'senior-1', ticket: 't1', messages: [], startedAt: 1, pid: other.pid }; });
   await w.d.recover(); assert.equal(alive(other.pid), true); other.kill();
 });
-test('a Codex turn with no session recorded starts a fresh conversation, and its next turn resumes it', async () => {
+test('a Codex turn with no session recorded starts a fresh conversation, and so does its check of something else', async () => {
   const w = await world(); await w.go(); const taqa = w.runner.calls.filter((c) => c.bot.id === 'taqa-1');
-  assert.deepEqual([taqa[0].resume, taqa[0].sessionId], [false, null]); assert.equal(taqa[1].resume, true); assert.equal(taqa[1].sessionId, w.t().sessions.taqa.id);
+  assert.deepEqual([taqa[0].resume, taqa[0].sessionId], [false, null]); assert.deepEqual([taqa[1].step, taqa[1].resume, taqa[1].sessionId], ['double-check', false, null]);
   const senior = w.runner.calls.filter((c) => c.bot.id === 'senior-1'); assert.equal(senior[0].resume, false); assert.equal(senior[1].resume, true); assert.equal(senior[1].sessionId, senior[0].sessionId);
 });
 test('hold stops the turn and waits at the door', async () => {
@@ -182,7 +182,7 @@ test('an answered question resumes the same step with the answer', async () => {
   const w = await world({ script: plays({ plan: [{ result: 'blocked', question: 'Blue or green?', noProof: true }] }) }); await w.go(); const item = open(w.store.get())[0];
   assert.equal(item.kind, 'question'); assert.match(item.question, /Blue or green\?/); assert.equal(item.bot, 'senior-1'); assert.equal(w.runner.calls.length, 1);
   await answer(w.store, item.id, { text: 'Use the blue one' }); await w.drain(); const next = w.runner.calls[1];
-  assert.equal(next.step, 'plan'); assert.ok(next.prompt.includes('Use the blue one')); assert.equal(next.resume, true); assert.equal(w.t().stage, 'built'); assert.ok(!w.runner.calls[2].prompt.includes('Use the blue one')); // the answer is for that step only
+  assert.equal(next.step, 'plan'); assert.ok(next.prompt.includes('Use the blue one')); assert.equal(next.resume, true); assert.equal(w.t().stage, 'built'); const other = w.runner.calls[2].prompt; assert.ok(!other.includes('<jb-answer>')); assert.equal(other.split('Use the blue one').length, 2, 'the answer is for that step, and the next bot is told once what JB said');
 });
 // "opus" is a name of the CLI for the newest Opus it knows. Which model that is, only a real turn says: its first
 // line names it. The company writes that down, so that the office can say it beside the choice.

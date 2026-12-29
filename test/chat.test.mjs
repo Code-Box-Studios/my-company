@@ -70,7 +70,7 @@ test('a message the bot never got to in that turn is delivered again', async () 
 test('a working Codex bot gets its messages when the turn ends, in order', async () => {
   const w = await world({ script: plays({ 'review-plan': ['hang'] }) }); await w.go(); assert.equal(w.t().turn.bot, 'taqa-1');
   const a = await say(w.d, w.store, { bot: 'taqa-1', text: 'MSG-ALPHA' }); const b = await say(w.d, w.store, { bot: 'taqa-1', text: 'MSG-BRAVO' }); assert.deepEqual([a.how, b.how], ['queued', 'queued']); assert.match(a.why, /taqa-1 is working/); assert.equal(w.runner.calls.length, 2);
-  w.runner.finish(); await w.step(); const p = chats(w)[0].prompt; assert.ok(p.indexOf('MSG-ALPHA') > 0 && p.indexOf('MSG-ALPHA') < p.indexOf('MSG-BRAVO')); assert.equal(chats(w)[0].bot.id, 'taqa-1'); assert.equal(chats(w)[0].resume, true);
+  w.runner.finish(); await w.drain(); const p = chats(w)[0].prompt; assert.ok(p.indexOf('MSG-ALPHA') > 0 && p.indexOf('MSG-ALPHA') < p.indexOf('MSG-BRAVO')); assert.equal(chats(w)[0].bot.id, 'taqa-1'); assert.equal(chats(w)[0].resume, true);
   await w.drain(); assert.ok(w.store.get().chat.every((m) => m.state === 'acked')); assert.equal(chats(w).length, 1); assert.equal(w.t().stage, 'built');
 });
 test('a message to one bot of a team waits while another bot of it works, and says so', async () => {

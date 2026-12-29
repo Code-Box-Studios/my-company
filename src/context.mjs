@@ -285,6 +285,23 @@ export function publish({ worktree, code, staging, swap, ops = fs }) {
   return { ok: true };
 }
 
+// One hash of what a snapshot says, equal when ClickUp was read again with nothing new. Two lines are left out: when it
+// was read, and the ticket's own status, which the company moves itself. → null when there is no whole snapshot
+export function print(worktree, code) {
+  const dir = usable(worktree, code); if (!dir) return null;
+  const h = crypto.createHash('sha256'); const files = fs.readdirSync(dir).sort(); const more = lst(path.join(dir, 'attachments'));
+  if (more?.isDirectory() && !more.isSymbolicLink()) files.push(...fs.readdirSync(path.join(dir, 'attachments')).sort().map((n) => path.join('attachments', n)));
+  for (const name of files) {
+    const st = lst(path.join(dir, name)); if (st?.isDirectory()) continue;
+    if (!st?.isFile() || st.size > LIMITS.allBytes) { h.update(`${name}\0${st?.size ?? 'gone'}\0${st?.mtimeMs ?? ''}\0`); continue; }
+    let data = fs.readFileSync(path.join(dir, name));
+    if (name === 'README.md') data = Buffer.from(data.toString('utf8').replace(/^.*\n/, ''));
+    if (name === 'ticket.md') data = Buffer.from(data.toString('utf8').replace(/^Status: .*$/m, ''));
+    h.update(`${name}\0${data.length}\0`).update(data);
+  }
+  return h.digest('hex');
+}
+
 // The folder a brief may name: the checked ticket folder holds a real `clickup` folder with a regular README.md.
 export function usable(worktree, code) {
   let c; try { c = checked(worktree, code, { make: false }); } catch { return null; }

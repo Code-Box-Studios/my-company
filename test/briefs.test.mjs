@@ -68,3 +68,11 @@ test('JB\'s instructions for a ticket are in every brief of it, as his own words
     for (const none of [undefined, null, '']) assert.ok(!brief(s, { ...ctx, instructions: none }).includes('jb-instructions'), s);
   }
 });
+
+test('every step but the chat is told how to work without waste, and nothing else in its brief says the opposite', () => {
+  for (const s of Object.keys(STEPS)) {
+    const b = brief(s, { ...ctx, run: { test: 'node_modules/.bin/vitest run' }, messages: ['hi'] }); if (s === 'chat') { assert.ok(!b.includes('Work without waste')); continue; }
+    assert.match(b, /Work without waste: every command sends this whole conversation again\./, s); assert.match(b, /Run the whole suite at most once in a turn\./); assert.match(b, /never the whole suite a second time/); assert.match(b, /do not trace it again while the base commit is the same/); assert.match(b, /Start a long command once/);
+    assert.ok(!/run (all|every) (the )?(checks?|tests?) again|run the (whole|full) suite again/i.test(b), s);
+  }
+});

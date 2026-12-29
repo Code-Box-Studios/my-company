@@ -1,6 +1,7 @@
 // A runner for tests and for the demo: turns that play a script and start no process.
 // The script is a list of entries used in order, or a function (opts, n) → entry. An entry is
-// { events?, afterHang?, effect?: (opts) => Promise<void>, ok?: boolean, hang?: boolean, error?, sessionId?, throw? }.
+// { events?, afterHang?, effect?: (opts) => Promise<void>, ok?: boolean, hang?: boolean, error?, sessionId?, silent?, throw? }.
+// `silent`: the CLI ends before it has named its conversation.
 // An event can be a function (opts) → event | nothing: it runs in its place, so a test can change a file between
 // two events.
 // A turn with `hang` waits until it is stopped or until finish() lets it go on; its `afterHang` events and its
@@ -20,7 +21,7 @@ export function fakeRunner(script = []) {
       await null; // listeners attached right after startTurn get every event
       const emit = (e) => { for (const fn of listeners) fn(e); };
       const play = async (list) => { for (const e of list ?? []) { if (stopped) break; const made = typeof e === 'function' ? await e(opts) : e; if (made) emit(made); } };
-      emit({ kind: 'session', sessionId });
+      if (!entry.silent) emit({ kind: 'session', sessionId });
       await play(entry.events);
       if (entry.hang && !stopped) await hung;
       await play(entry.afterHang);
