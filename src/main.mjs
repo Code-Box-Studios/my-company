@@ -63,8 +63,24 @@ export function toolsFor(cfg, home = os.homedir()) {
   };
 }
 
+// The program a repository's install runs must be where a bot can run it. A bot's PATH is the config's tools.path
+// and the system's folders, and a bot does not see JB's home folder: a program there, and what it links to, must lie
+// in a folder named under tools.ro. (A launcher script that starts a file somewhere else is only found out by the
+// install itself, whose failure says the same.)
+export function installProblem(repo, tools = {}, { home = os.homedir() } = {}) {
+  const prog = repo.setup?.install?.[0]; if (!prog) return null;
+  const item = (what, fix) => ({ id: `install:${repo.name}`, repo: repo.name, what, fix, blocks: 'repo' });
+  const named = prog.includes('/');
+  const at = named ? prog : onPath(prog, [...(tools.path ?? []), '/usr/local/bin', '/usr/bin', '/bin'].join(':'));
+  if (!named && at === prog) return item(`\`${prog}\`, which installs the dependencies of ${repo.name}, is on no path of a bot`, 'name its folder in the config file under tools.path, and under tools.ro as well when it is in your home folder (docs/setup.md), then start the company again');
+  const inside = (p, dir) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+  const hidden = [at, real(at)].filter(Boolean).find((p) => inside(p, home) && !(tools.ro ?? []).some((d) => inside(p, d)));
+  if (hidden) return item(`\`${prog}\`, which installs the dependencies of ${repo.name}, is in your home folder, which a bot does not see: ${hidden}`, 'name its folder in the config file under tools.ro (docs/setup.md), then start the company again');
+  return null;
+}
+
 // What is missing before a bot can work, in words for JB. `blocks`: true stops every ticket, 'codex' only those of
-// a repository whose plan and code a TA/QA reviews.
+// a repository whose plan and code a TA/QA reviews, 'repo' only those of the repository it names.
 export function setupOf(cfg, { home = os.homedir(), system = (name) => onPath(name) !== name } = {}) {
   const t = cfg.tools ?? {}; const codexHome = path.join(cfg.stateDir, 'codex-home'); const missing = [];
   for (const [name, fix] of [['bwrap', 'sudo dnf install bubblewrap'], ['flock', 'sudo dnf install util-linux'], ['setpriv', 'sudo dnf install util-linux']]) {
@@ -75,6 +91,7 @@ export function setupOf(cfg, { home = os.homedir(), system = (name) => onPath(na
   if (!t.codex) missing.push({ id: 'codex', what: 'the codex program was not found, so no TA/QA can work', fix: 'install Codex, or name it in the config file under tools.codex', blocks: 'codex' });
   else if (!fs.existsSync(path.join(codexHome, 'auth.json'))) missing.push({ id: 'codex-login', what: 'the company has no Codex login of its own, so no TA/QA can work', fix: `mkdir -p -m 700 ${codexHome} && CODEX_HOME=${codexHome} codex login`, blocks: 'codex' });
   if (!staffedRepos(cfg, officesOf({}, cfg, home)).length) missing.push({ id: 'repos', what: 'no repository is configured, so there is nowhere for a bot to work', fix: 'see docs/setup.md', blocks: false });
+  for (const r of cfg.repos ?? []) { const x = installProblem(r, t, { home }); if (x) missing.push(x); }
   return missing;
 }
 
@@ -96,7 +113,7 @@ export async function realParts(given) {
   };
   const blockers = (repoName) => {
     const repo = (cfg.repos ?? []).find((r) => r.name === repoName);
-    return setup().filter((x) => x.blocks === true || (x.blocks === 'codex' && repo?.codexReview !== false)).map((x) => `${x.what} (${x.fix})`);
+    return setup().filter((x) => x.blocks === true || (x.blocks === 'codex' && repo?.codexReview !== false) || (x.blocks === 'repo' && x.repo === repoName)).map((x) => `${x.what} (${x.fix})`);
   };
 
   // A ClickUp run is a turn of its own kind: one short headless run, whose whole stream is what the caller reads.

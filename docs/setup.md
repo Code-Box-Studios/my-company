@@ -69,3 +69,39 @@ The sandbox needs `socat`. The company uses its own signature-checked copy from 
 ```sh
 sudo dnf install socat
 ```
+
+## 5. The programs a repository's install runs
+
+A bot works inside limits: its `PATH` is the folders named under `tools.path` in the config file, then
+`/usr/local/bin`, `/usr/bin` and `/bin`, and it does not see your home folder. A program that lives in your home
+folder, such as a `pnpm` installed by its own installer, is therefore not there for a bot until the config names it:
+
+```json
+"tools": {
+  "path": ["~/.local/share/pnpm/bin"],
+  "ro": [
+    "~/.local/share/pnpm/bin",
+    "~/.local/share/pnpm/global",
+    "~/.local/share/pnpm/store/v11/links/@/pnpm"
+  ]
+}
+```
+
+- `tools.path`: the folder that holds the program.
+- `tools.ro`: every folder the program needs to read, and nothing more. Bots read these folders and cannot write
+  in them. Do not name your whole home folder, nor a folder that holds a login or a token.
+
+`pnpm` is a small launcher that starts a file in another folder, which is itself a link into pnpm's store. To find
+the folders for your own install:
+
+```sh
+tail -1 "$(command -v pnpm)"                          # the file the launcher starts
+readlink -f "<that file>"                             # where it really is
+```
+
+Name the folder of each of the two. The store's `files` folder, which holds every package of every project, is not
+needed and stays hidden.
+
+The company reads the config file when it starts, so start it again after a change. Until the program can be found,
+the office lists it under what is missing and holds the tickets of that repository; a ticket that had already failed
+waits at your door with "Try again".

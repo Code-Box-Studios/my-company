@@ -158,6 +158,13 @@ test('a .git folder a bot put in the worktree is never read', async () => {
   const c = commitAll(r.worktree, msg); assert.equal(c.ok, true, c.output); assert.equal(git(w.repo, 'rev-parse', 'OE-28/g'), c.sha); assert.deepEqual(fs.readdirSync(marks), []);
 });
 test('git refuses a folder nobody said is a worktree', () => { const w = world(); assert.throws(() => isClean(path.join(w.root, 'nowhere')), /not a known worktree/); assert.throws(() => trust(w.root, w.repo), /not a worktree/); });
+// What JB saw on the first real ticket: "bwrap: execvp pnpm: No such file or directory". The door says what to do.
+test('an install whose program a bot cannot run says where to name it', async () => {
+  const w = world(); w.cfg.setup = { ...w.cfg.setup, install: ['sh', '-c', 'echo "bwrap: execvp pnpm: No such file or directory"; exit 1'] };
+  const why = (await w.setup('OE-41', 'p')).why; assert.match(why, /could not be started inside a bot's limits/); assert.match(why, /tools\.path/); assert.match(why, /tools\.ro/); assert.match(why, /execvp pnpm/);
+  const x = world(); x.cfg.setup = { ...x.cfg.setup, install: ['sh', '-c', 'echo "/h/pnpm: line 39: /h/global/pnpm: No such file or directory"; exit 127'] };
+  assert.match((await x.setup('OE-42', 'q')).why, /could not be started inside a bot's limits/);
+});
 test('a failing install stops setup with its output', async () => { const w = world(); w.cfg.setup = { ...w.cfg.setup, install: ['sh', '-c', 'echo boom; exit 1'] }; assert.match((await w.setup('OE-4', 'b')).why, /boom/); });
 test('a failing check stops setup with its output and keeps the worktree', async () => { const w = world(); w.cfg.setup = { ...w.cfg.setup, check: ['sh', '-c', 'echo nope; exit 3'] }; const r = await w.setup('OE-29', 'h'); assert.match(r.why, /nope/); assert.ok(fs.existsSync(r.worktree)); });
 test('the Dispatcher commits and removes trailers', async () => {

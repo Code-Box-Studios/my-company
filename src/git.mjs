@@ -182,7 +182,14 @@ async function dependencies({ repoCfg, repo, worktree, base, cdir, deps }) {
         XDG_DATA_HOME: path.join(toolHome, 'data'), XDG_STATE_HOME: path.join(toolHome, 'state'),
       };
       const r = await deps.sandboxed(install.map((a) => a.replaceAll('{toolHome}', toolHome)), { cwd: staging, rw: [toolHome], ro: tools.ro, network: true, env });
-      if (r.code !== 0) return fail(`the install failed:\n${tail(r.out)}`);
+      if (r.code !== 0) {
+        // The sandbox could not start the program, or its launcher could not reach the file it starts: both lie
+        // outside what a bot sees. JB gets the way out, not only the sandbox's own words.
+        const lost = r.code === 127 || /execvp [^\n]*: No such file or directory/.test(String(r.out ?? ''));
+        return fail(lost
+          ? `the install could not be started inside a bot's limits: \`${install[0]}\`, or a file it starts, is not where a bot can run it. Name its folders in the config file under tools.path and tools.ro (docs/setup.md), start the company again, then try again.\n${tail(r.out)}`
+          : `the install failed:\n${tail(r.out)}`);
+      }
       const modules = path.join(staging, 'node_modules');
       if (!lst(modules)?.isDirectory()) return fail('the install made no node_modules folder');
       // Publishing is one rename: a folder of this name that holds installed.json is always a finished install.
