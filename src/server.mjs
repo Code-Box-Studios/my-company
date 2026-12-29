@@ -17,7 +17,7 @@ import { TASK_ID } from './clickup.mjs';
 import { resolveTarget } from './listener.mjs';
 import { open as openDoor, find as findDoor, answer as answerDoor } from './door.mjs';
 import { officesOf, officesOfTicket, addCompany, addRepoOffice, renameOffice, removeOffice, hideOffice } from './offices.mjs';
-import { FILES, readCapped, ticketDir } from './handoff.mjs';
+import { FILES, readCapped, sha as fileSha, ticketDir } from './handoff.mjs';
 import { room } from './capacity.mjs';
 import * as realChat from './chat.mjs';
 import { INSTRUCTIONS_MAX } from './briefs.mjs';
@@ -73,7 +73,8 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
         .map((p) => p.trim().slice(0, 2000)).filter(Boolean).slice(0, 30);
       return list.length ? [{ title, points: list }] : [];
     };
-    if (item.kind === 'deadlock' && t.step === 'review-plan') return [...points("The TA/QA's points", FILES.planVerdict), ...whole('The plan', FILES.plan)];
+    const of = item.ask?.of;
+    if (item.kind === 'deadlock' && t.step === 'review-plan') return [...points("The TA/QA's points", FILES.planVerdict), ...whole(of?.plan && fileSha(path.join(dir, FILES.plan)) !== of.plan ? 'The plan as it is now: it was changed after this was asked' : 'The plan', FILES.plan)];
     if (item.kind === 'deadlock' && t.step === 'double-check') return points("The double check's points", FILES.check);
     if (['failed', 'pictures', 'question'].includes(item.kind) && typeof t.step === 'string' && /^[a-z-]+$/.test(t.step)) { const said = parsed(`${t.step}.json`)?.summary; return typeof said === 'string' && said.trim() ? [{ title: 'What the bot reported', text: said.trim().slice(0, 4000), clipped: false }] : []; }
     return [];

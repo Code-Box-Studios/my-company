@@ -29,6 +29,7 @@ export const checkOk = (f, cfg) => !cfg.codexReview || (f.check === 'clean' && (
 // pipeline in order and stops at the first thing that is not accepted. Changes that are not committed are
 // committed by the Dispatcher first; that commit is newer than any review, so the review comes next.
 export function placeTicket(f, ticket, cfg) {
+  if (f.workTaken && !f.changed) return 'finish'; // JB took this very commit: nothing is asked of it any more
   if (!f.planSha) return 'plan';
   if (!planOk(f, cfg)) return f.planVerdict === 'CHANGES' ? 'revise-plan' : 'review-plan';
   if (!f.headMoved && !f.changed) return 'implement';

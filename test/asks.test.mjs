@@ -78,6 +78,26 @@ test('an item from before there were cards gets one when the company starts', as
 test('JB\'s decision counts right after a restart, before any turn has run', async () => {
   const w = await world({ script: plays({ implement: [page], 'double-check': [noShots()] }) }); await w.go(); await w.restart(plays({})); await answer(w, { choice: SKIP_PICTURES }); assert.equal(w.t().stage, 'built'); assert.equal(w.runner.calls.length, 0);
 });
+test('a bot cannot name its own option like an answer of the company', async () => {
+  const c = botAsk({ options: [{ label: 'accept the work AS it is', means: 'Go on with the check.' }, { label: 'Drop it', means: 'Leave the icon out.' }, { label: 'Wait', means: 'x' }], recommended: 'Accept the work as it is', because: 'y' });
+  assert.deepEqual(c.options.map((o) => o.label), ['accept the work AS it is (as the bot means it)', 'Drop it (as the bot means it)', 'Wait']); assert.equal(c.recommended, c.options[0].label); assert.ok(c.options.every((o) => o.act === undefined));
+  const card = { after: (o) => fs.writeFileSync(path.join(dirOf(o), 'double-check.json'), JSON.stringify({ result: 'blocked', summary: 's', question: 'Which layout?', options: [{ label: ACCEPT_WORK, means: 'Continue the check with the current layout.' }, { label: 'Stop', means: 'x' }], recommended: ACCEPT_WORK, because: 'it is close.' })) };
+  const w = await world({ script: plays({ 'double-check': [card, 'hang'] }) }); await w.go(); const item = open(w.store.get())[0]; assert.equal(item.choices.length, 3); assert.equal(item.choices[2], ACCEPT_WORK);
+  await answer(w, { choice: item.ask.recommended }); assert.equal(steps(w, 'double-check').length, 2, 'the check goes on'); assert.notEqual(w.t().stage, 'built');
+});
+test('a decision counts for the plan the card was about, and a plan that JB replaced by hand is reviewed', async () => {
+  const no = { verdict: 'CHANGES' }; const w = await world({ script: plays({ 'review-plan': [no, no, no, 'hang'] }) }); await w.go(); const item = open(w.store.get())[0]; assert.match(item.ask.of.plan, /^[0-9a-f]{64}$/);
+  await w.d.takeOver('t1'); fs.writeFileSync(path.join(w.t().worktree, '.superpowers/company/OE-1/plan.md'), '# another plan\n'); assert.equal(open(w.store.get()).length, 1, 'nothing moves while JB has it');
+  await w.d.giveBack('t1'); await w.drain(); assert.equal(open(w.store.get()).length, 0, 'the card about the old plan is gone'); assert.equal(steps(w, 'review-plan').length, 4); assert.equal(steps(w, 'implement').length, 0);
+});
+test('answered while JB has the ticket, "Keep the plan" does not cover a plan he has replaced', async () => {
+  const no = { verdict: 'CHANGES' }; const w = await world({ script: plays({ 'review-plan': [no, no, no, 'hang'] }) }); await w.go(); await w.d.takeOver('t1'); await answer(w, { choice: KEEP_PLAN });
+  fs.writeFileSync(path.join(w.t().worktree, '.superpowers/company/OE-1/plan.md'), '# another plan\n'); await w.d.giveBack('t1'); await w.drain(); assert.equal(steps(w, 'implement').length, 0); assert.equal(steps(w, 'review-plan').length, 4);
+});
+test('work the Senior finished himself can be taken too, with no review after it', async () => {
+  const no = { verdict: 'corrections' }; const w = await world({ script: plays({ 'review-code': [no, no], 'double-check': [{ verdict: 'issues', result: 'blocked', question: 'Good enough?' }] }) }); await w.go(); assert.equal(steps(w, 'takeover').length, 1);
+  const reviews = steps(w, 'review-code').length; await answer(w, { choice: ACCEPT_WORK }); assert.equal(w.t().stage, 'built'); assert.equal(steps(w, 'review-code').length, reviews); assert.equal(steps(w, 'double-check').length, 1);
+});
 test('a waiver counts for the work it was given for, not for a rework', async () => {
   const w = await world({ script: plays({ implement: [page], 'double-check': [noShots(), noShots()] }) }); await w.go(); await answer(w, { choice: SKIP_PICTURES }); assert.equal(w.t().stage, 'built');
   w.cu.tasks.t1.status = 'qa failed'; await w.d.rework('t1', 'The total is wrong.'); await w.drain(); assert.equal(open(w.store.get())[0]?.kind, 'pictures');

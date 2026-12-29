@@ -14,7 +14,7 @@ import { worktreeGit, repoGit } from './gitrun.mjs';
 import { STEPS, nextMove, placeTicket } from './stages.mjs';
 import { INSTRUCTIONS_MAX, brief, seatBrief, whileWorking } from './briefs.mjs';
 import { readFacts, ticketDir, FILES, clear, sha, readCapped } from './handoff.mjs';
-import { askFor, saidOf, whyFailed, SKIP_PICTURES, TAKE_PICTURES, KEEP_PLAN, ACCEPT_WORK } from './asks.mjs';
+import { askFor, actOf, saidOf, whyFailed, CARD, TAKE_PICTURES } from './asks.mjs';
 import { team, teamFor, settings, bot as staffBot, nameOf, writable } from './staff.mjs';
 import { setStatus, owned } from './status.mjs';
 import { raise, find } from './door.mjs';
@@ -737,10 +737,9 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     }
     // What JB decides himself: finish without screenshots, take the plan, take the work. It is kept on the ticket, and
     // the ticket is placed again by its facts with that decision among them.
-    let taken = null;
-    if (item.kind === 'pictures' && choice === SKIP_PICTURES) taken = { pictures: true };
-    else if (item.kind === 'deadlock' && choice === KEEP_PLAN) taken = { plan: sha(path.join(ticketDir(t.worktree, t.code), FILES.plan)) };
-    else if (choice === ACCEPT_WORK && (item.kind === 'deadlock' || (item.kind === 'question' && t.step === 'double-check'))) taken = { work: git.head(t.worktree) };
+    // It counts for the plan or the commit the card was about, whatever is in the folder by now.
+    const act = actOf(item); const of = item.ask?.of ?? {};
+    let taken = act === 'skip-pictures' ? { pictures: true } : act === 'keep-plan' ? { plan: of.plan ?? null } : act === 'accept-work' ? { work: of.work ?? null } : null;
     if (taken) {
       taken = { ...t.taken, ...taken }; const at = placeTicket(factsOf({ ...t, taken }), t, repoOf(t));
       record('decided', { ticket: t.id, choice });
@@ -769,6 +768,20 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     return 'again';
   }
 
+  // Whether the plan or the commit an item is about is no longer the one in the ticket's folder: JB changed it by hand.
+  function outdated(t, item) {
+    const of = item.ask?.of; if (!of || !t.worktree) return false;
+    return of.plan ? sha(path.join(ticketDir(t.worktree, t.code), FILES.plan)) !== of.plan : of.work ? git.head(t.worktree) !== of.work : false;
+  }
+  // The item goes, and the ticket goes on from where its facts put it, with its rounds counted anew.
+  async function withdraw(t, item) {
+    await store.update((st) => { const x = (st.door ?? []).find((d) => d.id === item.id); if (x && !x.answer) x.answer = { text: null, choice: null, at: now(), gone: 'what it was about has changed' }; });
+    const placed = await replace(t.id); if (!placed.ok) return 'wait';
+    await patch(t.id, (x) => { x.waiting = null; x.pending = null; x.rounds = {}; x.lastTry = null; });
+    record('door-gone', { ticket: t.id, door: item.id }); emit({ type: 'door', id: item.id, ticket: t.id });
+    return 'again';
+  }
+
   // ---------- the loop ----------
 
   // One piece of work for one ticket. → 'again' when there may be more to do right away, 'wait' when not.
@@ -780,7 +793,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     if (t.waiting?.door) {
       const item = find(store.get(), t.waiting.door);
       if (!item) { await patch(id, (x) => { x.waiting = x.waiting?.hold ? { hold: x.waiting.hold } : null; }); return 'again'; }
-      return item.answer ? answered(t, item) : 'wait';
+      if (item.answer) return answered(t, item);
+      return outdated(t, item) ? withdraw(t, item) : 'wait';
     }
     if (t.waiting) return 'wait'; // on hold, or JB has taken it over
     if (t.stage === 'setup') return runSetup(t);
@@ -1037,9 +1051,9 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     // Git runs in a ticket's folder only when the folder is known, and a new process knows none. JB can answer an item
     // before any turn has run there, so every folder that is still a worktree of its repository is made known now.
     for (const t of Object.values(store.get().tickets)) { const repo = repoOf(t); if (repo && t.worktree && fs.existsSync(t.worktree)) try { git.trust(t.worktree, repo.path); } catch (e) { log(e); } }
-    // What waits at the door from before there were cards gets its card now, with its own words kept.
+    // What waits at the door with no card, or with one of an older form, gets its card now, with its own words kept.
     for (const d of store.get().door ?? []) {
-      const t = d.ticket ? store.get().tickets[d.ticket] : null; if (d.answer || d.ask || !d.blocking || !t?.worktree || !fs.existsSync(t.worktree)) continue;
+      const t = d.ticket ? store.get().tickets[d.ticket] : null; if (d.answer || d.ask?.v === CARD || !d.blocking || !t?.worktree || !fs.existsSync(t.worktree)) continue;
       const bare = d.question.startsWith(`${t.code}: `) ? d.question.slice(t.code.length + 2) : d.question;
       try {
         const card = askFor({ kind: d.kind, question: bare, choices: d.choices, step: t.step, facts: factsOf(t, { step: t.step }), who: whoOf(d.bot) });

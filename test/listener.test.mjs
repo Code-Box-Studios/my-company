@@ -114,6 +114,10 @@ test('a kept ticket that left the list is read by itself: past the merge it lets
   await w.run(); assert.equal(w.reads.length, 3, 'not at every round'); await w.store.update((s) => { s.tickets[2].goneReadAt = 5000 - 7 * 3_600_000; }); w.clickup.ticket = async () => ({ ok: false, why: 'x' }); await w.run(); assert.equal(w.releases.length, 2);
   w.clickup.ticket = async () => ({ ok: true, ticket: full('2', { status: 'closed' }) }); await w.run(); assert.deepEqual(w.releases.at(-1), ['2', 'ClickUp shows it as closed']);
 });
+test('kept tickets that cannot be read do not keep the others from their turn', async () => {
+  const kept = (id) => ({ id, team: null, kept: Number(id), stage: 'built' }); const w = await world({ rows: [], next: [], tickets: { 1: kept('1'), 2: kept('2'), 3: kept('3') }, fresh: { 3: full('3', { status: 'done' }) } });
+  await w.run(); assert.deepEqual(w.reads, ['1', '2']); await w.run(); assert.deepEqual(w.reads.slice(2), ['3', '1']); assert.deepEqual(w.releases, [['3', 'ClickUp shows it as done']]);
+});
 test('a finished ticket that ClickUp shows past the development merge lets its bots go', async () => {
   const tickets = { 1: { id: '1', team: null, kept: 1, stage: 'built' }, 2: { id: '2', team: null, kept: 2, stage: 'built' }, 3: { id: '3', team: 3, kept: 3, stage: 'steps' }, 4: { id: '4', team: null, kept: null, stage: 'built' } };
   const rows = [row('1', 'ready for qa'), row('2', 'dev review'), row('3', 'ready for qa'), row('4', 'deployed on qa')];

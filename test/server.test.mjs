@@ -343,6 +343,7 @@ test('the papers of a door item are given as text, capped, and never through a l
   assert.ok((await f.get('/api/state')).json().features.includes('door-details'));
   const dead = (await f.get('/api/door/item?id=door-dead')).json(); assert.deepEqual(dead.ticket, { id: 't1', code: 'OE-1', title: 'A made-up ticket', step: 'review-plan' }); assert.equal(dead.kind, 'deadlock');
   assert.deepEqual(dead.papers, [{ title: "The TA/QA's points", points: ['First made-up point.', 'a.ts — Second point.'] }, { title: 'The plan', text: '# Made-up plan\n\n<script>alert(1)</script>\n', clipped: false }]);
+  await f.store.update((st) => { st.door[0].ask = { of: { plan: 'the plan it was about' } }; }); assert.match((await f.get('/api/door/item?id=door-dead')).json().papers[1].title, /changed after this was asked/); await f.store.update((st) => { delete st.door[0].ask; });
   assert.deepEqual((await f.get('/api/door/item?id=door-ask')).json().papers, []); assert.deepEqual((await f.get('/api/door/item?id=door-fail')).json().papers, []);
   const two = path.join(wt, '.superpowers/company/OE-2'); fs.mkdirSync(two, { recursive: true }); fs.writeFileSync(path.join(two, 'implement.json'), JSON.stringify({ result: 'failed', summary: ' The made-up build did not start. ' })); assert.deepEqual((await f.get('/api/door/item?id=door-fail')).json().papers, [{ title: 'What the bot reported', text: 'The made-up build did not start.', clipped: false }]);
   // a plan that is too long comes cut, a plan that is a link does not come, a verdict that is not JSON gives no points

@@ -136,7 +136,7 @@ export function readFacts(worktree, code, opts = {}) {
     commitMsg: (read(FILES.commitMsg) ?? '').trim().length > 0,
     headMoved: Boolean(head && headAtStart && head !== headAtStart),
     clean: status === '',
-    review, check,
+    review, check, workTaken,
     visible: changedSince(worktree, base).some((f) => globs.some((g) => g.test(f))),
     pictures: Boolean(taken.pictures) || workTaken || picturesNewerThanHead(worktree, path.join(dir, FILES.pictures)),
     // Why the TA/QA took no pictures, when it said so with its verdict; and how many points each verdict lists.

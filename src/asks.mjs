@@ -11,18 +11,32 @@ export const KEEP_PLAN = "Keep the Senior's plan";
 export const ACCEPT_WORK = 'Accept the work as it is';
 export const FIX_WORK = 'Fix what it found';
 
+// What the company does by itself when JB picks one of its own options. The option carries it as `act`; an option a
+// bot wrote never does, so what a bot calls its option decides nothing.
+const ACT = { [SKIP_PICTURES]: 'skip-pictures', [KEEP_PLAN]: 'keep-plan', [ACCEPT_WORK]: 'accept-work' };
+const own = (label, means) => ({ label, means, ...(ACT[label] ? { act: ACT[label] } : {}) });
+// The names the company's options have. A bot's option with such a name is shown as the bot's.
+const OURS = new Set([SKIP_PICTURES, TAKE_PICTURES, FOLLOW_CHECK, KEEP_PLAN, ACCEPT_WORK, FIX_WORK, 'Drop it', 'Drop the ticket', 'Try again'].map((x) => x.toLowerCase()));
+// The card's form. An open item with an older one gets a new card when the company starts.
+export const CARD = 2;
+// What JB's answer to an item does by itself. Only a bot's question can hold options that are not the company's.
+export function actOf(item) {
+  const choice = item?.answer?.choice; if (choice == null) return null;
+  return item.ask?.options?.find((o) => o.label === choice)?.act ?? (item.kind === 'question' ? null : ACT[choice] ?? null);
+}
+
 // The card in a bot's result file. A bot wrote it, so every part is checked and cut to size, and a recommendation
 // counts only when it names one of the options.
 // → { why, options: [{ label, means }], recommended, because } | null when the file holds no more than a question
 export function botAsk(res) {
   if (!res || typeof res !== 'object') return null;
-  const options = []; const seen = new Set();
+  const options = []; const seen = new Set(); const named = (label) => (OURS.has(label.toLowerCase()) ? `${label} (as the bot means it)` : label);
   for (const o of Array.isArray(res.options) ? res.options : []) {
     const label = text(typeof o === 'string' ? o : o?.label, 80); if (!label || seen.has(label.toLowerCase()) || options.length === 4) continue;
-    seen.add(label.toLowerCase()); options.push({ label, means: text(o?.means, 400) });
+    seen.add(label.toLowerCase()); options.push({ label: named(label), means: text(o?.means, 400) });
   }
   if (options.length === 1) options.length = 0; // one option is no choice: JB answers in words
-  const pick = text(res.recommended, 80).toLowerCase(); const recommended = options.find((o) => o.label.toLowerCase() === pick)?.label ?? null;
+  const pick = named(text(res.recommended, 80)).toLowerCase(); const recommended = options.find((o) => o.label.toLowerCase() === pick)?.label ?? null;
   const why = text(res.why, 1500); const because = recommended ? text(res.because, 400) : '';
   return why || options.length ? { why, options, recommended, because } : null;
 }
@@ -66,32 +80,35 @@ const MEANS = {
 
 // kind, question: what the company raises at the door. who: the bot's name as JB knows it ("Kevin", "the Senior").
 // → { question, choices, ask }: ask = { type: 'approve' | 'choose' | 'answer', need, why, options: [{ label, means }],
-//   recommended, because, box: 'answer' | 'note' | null }. box 'answer': JB's own words are an answer by themselves.
+//   recommended, because, box: 'answer' | 'note' | null, v, of }. of: the plan ({ plan }) or the commit ({ work }) the
+//   card is about: JB's decision counts for that one, and the card goes when there is another.
+// box 'answer': JB's own words are an answer by themselves.
 //   box 'note': they go along with the button he presses.
 export function askFor({ kind, question, step = null, facts = null, turn = null, who = 'the bot', choices = null }) {
-  const card = (type, need, why, options, recommended, because, box) => ({ question: need, choices: options.length ? options.map((o) => o.label) : null, ask: { type, need, why, options, recommended, because, box } });
+  const of = kind === 'deadlock' && step !== 'double-check' ? { plan: facts?.planSha ?? null } : step === 'double-check' && ['deadlock', 'pictures', 'question'].includes(kind) ? { work: facts?.head ?? null } : null;
+  const card = (type, need, why, options, recommended, because, box) => ({ question: need, choices: options.length ? options.map((o) => o.label) : null, ask: { v: CARD, type, need, why, options, recommended, because, box, ...(of ? { of } : {}) } });
   const Who = who.charAt(0).toUpperCase() + who.slice(1);
   if (kind === 'question') {
-    const own = facts?.result?.ask ?? null; const q = String(question ?? '').trim();
+    const bots = facts?.result?.ask ?? null; const q = String(question ?? '').trim();
     // A question about finished work can always be ended by taking the work as it is: no further check runs then.
-    const options = [...(own?.options ?? []), ...(step === 'double-check' && !own?.options.some((o) => o.label === ACCEPT_WORK) ? [{ label: ACCEPT_WORK, means: 'No further check runs. The ticket moves to dev review with the work as it is now.' }] : [])];
-    return card(options.length ? 'choose' : 'answer', q, own?.why || (text(facts?.result?.summary, 700) !== text(q, 700) ? text(facts?.result?.summary, 700) : ''), options, own?.recommended ?? null, own?.because ?? '', 'answer');
+    const options = [...(bots?.options ?? []), ...(step === 'double-check' ? [own(ACCEPT_WORK, 'No further check runs. The ticket moves to dev review with the work as it is now.')] : [])];
+    return card(options.length ? 'choose' : 'answer', q, bots?.why || (text(facts?.result?.summary, 700) !== text(q, 700) ? text(facts?.result?.summary, 700) : ''), options, bots?.recommended ?? null, bots?.because ?? '', 'answer');
   }
   if (kind === 'pictures') {
     const reason = text(facts?.noPictures, 500).replace(/[.\s]+$/, '');
     return card('approve', 'OK to finish this ticket without screenshots?',
       `The work was checked and no issue is open. Only the screenshots are missing${reason ? `: ${reason}` : ''}. So nobody has looked yet at how the change appears on screen.`,
-      [{ label: SKIP_PICTURES, means: 'The ticket moves to dev review now, and the bots do not ask for its screenshots again.' }, { label: TAKE_PICTURES, means: `${Who} runs the whole check again and tries the screenshots once more. What you write below goes with it.` }, DROP],
+      [own(SKIP_PICTURES, 'The ticket moves to dev review now, and the bots do not ask for its screenshots again.'), { label: TAKE_PICTURES, means: `${Who} runs the whole check again and tries the screenshots once more. What you write below goes with it.` }, DROP],
       SKIP_PICTURES, 'the check itself is done, and you can look at the screens yourself at dev review.', 'note');
   }
   if (kind === 'deadlock') {
     const onPlan = step !== 'double-check'; const n = (onPlan ? facts?.planPoints : facts?.checkPoints) ?? 0; const open = n ? `${n} point${n === 1 ? '' : 's'}` : 'some points';
     return onPlan
       ? card('choose', 'Whose plan do we follow? The Senior and the TA/QA do not agree.', `After three rounds the TA/QA still wants ${open} changed in the plan. No code is written yet. The points are listed under Details.`,
-        [{ label: FOLLOW_CHECK, means: 'The Senior changes the plan to every point that is listed, and the TA/QA checks it again.' }, { label: KEEP_PLAN, means: 'The plan is taken as it is, and the Junior starts on the code.' }, DROP],
+        [{ label: FOLLOW_CHECK, means: 'The Senior changes the plan to every point that is listed, and the TA/QA checks it again.' }, own(KEEP_PLAN, 'The plan is taken as it is, and the Junior starts on the code.'), DROP],
         FOLLOW_CHECK, 'a change to the plan costs little now, and more once the code is written.', 'answer')
       : card('choose', 'Fix it once more, or accept it? The check still finds issues.', `The work was fixed twice, and the TA/QA still finds ${open}. They are listed under Details.`,
-        [{ label: FIX_WORK, means: 'The Senior and the Junior fix every point that is listed, and the TA/QA checks it again.' }, { label: ACCEPT_WORK, means: 'The ticket moves to dev review with these issues still in it.' }, DROP],
+        [{ label: FIX_WORK, means: 'The Senior and the Junior fix every point that is listed, and the TA/QA checks it again.' }, own(ACCEPT_WORK, 'The ticket moves to dev review with these issues still in it.'), DROP],
         FIX_WORK, 'the issues would otherwise reach your tester.', 'answer');
   }
   if (kind === 'failed' && step && STEP[step]) {
@@ -103,7 +120,7 @@ export function askFor({ kind, question, step = null, facts = null, turn = null,
   // Everything else is a sentence of the company with fixed choices.
   const options = (choices ?? []).map((label) => (label === DROP.label ? DROP : { label, means: MEANS[kind]?.[label] ?? '' }));
   const need = String(question ?? '').trim();
-  return { question: need, choices, ask: options.length ? { type: 'choose', need, why: '', options, recommended: options[0].label === 'Try again' ? 'Try again' : null, because: '', box: kind === 'failed' ? 'note' : null } : null };
+  return { question: need, choices, ask: options.length ? { v: CARD, type: 'choose', need, why: '', options, recommended: options[0].label === 'Try again' ? 'Try again' : null, because: '', box: kind === 'failed' ? 'note' : null } : null };
 }
 
 // What JB answered, as the words a bot gets: the option he pressed, with what he wrote. An option of the company's

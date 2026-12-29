@@ -98,19 +98,24 @@ export async function listenOnce({ store, clickup, dispatcher, cfg = { repos: []
 
   // A finished ticket that ClickUp shows past the development merge lets its bots go. The list is asked, not the
   // change, so a merge that happened while the company was off is seen too.
-  let reads = 0;
+  const gone = [];
   for (const t of Object.values(store.get().tickets ?? {})) {
     if (t.kept == null || t.team != null || t.stage !== 'built') continue;
     const row = r.rows.find((y) => y.id === t.id);
     if (row) {
-      if (t.goneReadAt) await store.update((st) => { delete st.tickets[t.id]?.goneReadAt; });
+      if (t.goneReadAt || t.goneTurn) await store.update((st) => { const x = st.tickets[t.id]; if (x) { delete x.goneReadAt; delete x.goneTurn; } });
       if (MERGED.includes(norm(row.status))) await dispatcher.release?.(t.id, `ClickUp shows it as ${norm(row.status)}`);
       continue;
     }
-    // It left the list: the list holds no closed ticket and not every status after the merge. It is read by itself,
-    // at most every six hours for one ticket and two in a round (a read that fails is tried at the next round).
-    if (now() - (t.goneReadAt ?? -Infinity) < GONE_EVERY || reads >= 2) continue;
-    reads += 1; const read = await clickup.ticket(t.id, t.id); if (!read.ok) continue;
+    if (now() - (t.goneReadAt ?? -Infinity) >= GONE_EVERY) gone.push(t);
+  }
+  // Those that left the list: it holds no closed ticket and not every status after the merge. They are read one by
+  // one, each at most every six hours and two in a round, the one that was tried longest ago first: a ticket that
+  // cannot be read does not keep the others from their turn.
+  let round = Math.max(0, ...gone.map((t) => t.goneTurn ?? 0));
+  for (const t of gone.sort((a, b) => (a.goneTurn ?? 0) - (b.goneTurn ?? 0)).slice(0, 2)) {
+    round += 1; const tried = round; await store.update((st) => { const x = st.tickets[t.id]; if (x) x.goneTurn = tried; });
+    const read = await clickup.ticket(t.id, t.id); if (!read.ok) continue;
     const status = norm(read.ticket.status);
     if (MERGED.includes(status) || (read.ticket.closedStatuses ?? []).map(norm).includes(status)) await dispatcher.release?.(t.id, `ClickUp shows it as ${status}`);
     await store.update((st) => { const x = st.tickets[t.id]; if (x) { x.goneReadAt = now(); x.clickupStatus = read.ticket.status; } });
