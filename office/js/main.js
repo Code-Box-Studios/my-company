@@ -18,6 +18,8 @@ import { avatar } from './avatar.js';
 const $ = (id) => document.getElementById(id);
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const narrow = () => window.matchMedia('(max-width: 1150px)').matches;
+// The focus is given without a jump of the page, and the control is brought on the screen where a bar or a list scrolls.
+const focusOn = (el) => { if (!el) return; el.focus({ preventScroll: true }); el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); };
 
 const app = { state: null, tickets: null, limits: null, view: { at: 'campus' }, selected: null, ticketId: null };
 let floor = null; let pov = { of: null }; let tab = 'tickets'; let connected = true; let limitsAt = 0; let lastFocus = null; let footKey = '';
@@ -42,7 +44,7 @@ function drawersReach() { for (const side of ['left', 'right']) $(side).inert = 
 function drawer(side, open) {
   const other = side === 'left' ? 'right' : 'left'; const lost = [side, other].find((s) => (s === side ? !open : open) && $(s).contains(document.activeElement));
   document.body.classList.toggle(`${side}-open`, open); if (open) document.body.classList.remove(`${other}-open`);
-  drawersReach(); if (lost && narrowQuery.matches) $(`open-${open ? side : lost}`).focus({ preventScroll: true });
+  drawersReach(); if (lost && narrowQuery.matches) focusOn($(`open-${open ? side : lost}`));
   $('open-left').setAttribute('aria-expanded', String(document.body.classList.contains('left-open'))); $('open-right').setAttribute('aria-expanded', String(document.body.classList.contains('right-open')));
 }
 narrowQuery.addEventListener('change', drawersReach); drawersReach();
@@ -90,6 +92,7 @@ function census(st) {
   return { co, repo };
 }
 
+let barAt = null; // the place the views bar was last scrolled to
 function renderViews() {
   const st = app.state; const cos = st?.offices?.companies ?? []; const v = app.view; const held = pov.of;
   const inCo = v.at === 'company' ? v.id : v.at === 'repo' ? cos.find((c) => c.repos.some((r) => r.id === v.id))?.id : null;
@@ -119,8 +122,11 @@ function renderViews() {
   }
   box.replaceChildren(...all);
   if (had) [...box.querySelectorAll('button')].find((b) => b.dataset.v === had)?.focus({ preventScroll: true });
-  // on a narrow window the bar scrolls: keep the place JB is in on the screen
-  if (narrow()) box.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  // On a narrow window the bar scrolls sideways. When JB goes to another place the bar follows him there. It does not
+  // move otherwise: it stays where he scrolled it, and a control that has the focus stays on the screen.
+  const here = box.querySelector('[aria-pressed="true"]'); const place = here?.dataset.v ?? null;
+  if (narrow() && here && place !== barAt) here.scrollIntoView({ block: 'nearest', inline: 'center' });
+  barAt = place;
 }
 function setView(v) {
   app.view = v; floor?.setView(v);
@@ -168,7 +174,7 @@ function release({ toView = false } = {}) {
   app.selected = null; back.hidden = true; renderWho(); renderViews(); if (tab === 'staff') roster.render();
   // The focus goes back to where it was. If that place lies in a drawer that is closed now, it goes to the drawer's button.
   const f = lastFocus; lastFocus = null; const shut = f?.isConnected ? f.closest('[inert]') : null;
-  if (shut) $(`open-${shut.id}`)?.focus({ preventScroll: true }); else if (f?.isConnected) f.focus({ preventScroll: true }); else if (document.activeElement === document.body || document.activeElement === back) $('view-btns').querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+  if (shut) focusOn($(`open-${shut.id}`)); else if (f?.isConnected) focusOn(f); else if (document.activeElement === document.body || document.activeElement === back) focusOn($('view-btns').querySelector('[aria-pressed="true"]'));
 }
 
 function select(id) {
