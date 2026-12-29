@@ -169,16 +169,17 @@ export function askFor({ kind, question, step = null, facts = null, turn = null,
 // The card of a finished ticket. facts: { of, problems, conflicts, gain, proof, commits, why }. lines: why, one fact each.
 // → { kind, question, choices, ask }
 const some = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
-export function landCard(kind, { of = null, problems = [], conflicts = [], gain = null, proof = null, commits = 0, why = '' } = {}) {
+export function landCard(kind, { of = null, problems = [], conflicts = [], gain = null, proof = null, commits = 0, why = '', doubt = false } = {}) {
   const back = { ...own(SEND_BACK, 'Write below what has to change. The same bots change it, check it again, and then ask you again.'), words: true };
   const mine = own(MERGE_MINE, 'The company leaves it alone. Once your merge is on GitHub, the company sees it by itself.');
   const card = (type, question, lines, options, recommended, because, more = {}) => ({ kind, question, choices: options.map((o) => o.label), ask: { v: CARD, type, need: question, why: lines.join(' '), lines, options, recommended, because, box: 'note', of, ...more } });
   if (kind === 'merge-held' && of?.rest) return card('choose', 'It is in development, but something is left. What happens with it?', [why], [{ label: 'Try again', means: 'The company looks at it once more.' }, own(FINISH, 'The ticket is done as it is.')], null, '', { box: null });
   if (kind === 'merge-held') return card('choose', 'This cannot be merged yet.', [why], [{ label: 'Try again', means: 'The company looks at it once more.' }, mine], 'Try again', '', { box: null });
+  const before = doubt ? ['You approved this before, and the company does not know what came of it. It is not in development now.'] : [];
   const checked = proof?.check === 'clean' ? 'The check found nothing open.' : proof?.check === 'accepted' ? `You took it with ${some(proof.points?.length ?? 0, 'open point')}.` : 'There is no proof of a check for this version.';
-  if (kind === 'conflict') return card('choose', `This conflicts with development in ${some(conflicts.length, 'file')}. Who merges it?`, [...problems, checked, 'Both sides changed the same places. Nothing was sent.'], [mine, back], MERGE_MINE, 'the company does not solve conflicts yet, and somebody has to decide what both sides meant.', { files: conflicts.slice(0, 50) });
+  if (kind === 'conflict') return card('choose', `This conflicts with development in ${some(conflicts.length, 'file')}. Who merges it?`, [...before, ...problems, checked, 'Both sides changed the same places. Nothing was sent.'], [mine, back], MERGE_MINE, 'the company does not solve conflicts yet, and somebody has to decide what both sides meant.', { files: conflicts.slice(0, 50) });
   const unseen = proof?.pictures === 'waived'; const clean = proof?.check === 'clean';
-  const lines = [...problems, checked,
+  const lines = [...before, ...problems, checked,
     ...(gain ? [`It changes ${some(gain.files.length, 'file')} in development: ${gain.added} lines added, ${gain.removed} removed.${gain.more ? ` It also brings ${some(gain.more, 'commit')} from main that development does not have yet.` : ''}`] : []),
     unseen ? 'There are no screenshots, so nobody has seen it on a screen yet.' : proof?.pictures === 'taken' ? `There ${proof.names.length === 1 ? 'is' : 'are'} ${some(proof.names.length, 'screenshot')}.` : proof ? 'Nothing changes on screen.' : '',
     'It merges without conflicts.'].filter(Boolean);

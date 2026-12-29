@@ -20,7 +20,7 @@ import { createLimits } from './limits.mjs';
 import { createServer } from './server.mjs';
 import { listenOnce } from './listener.mjs';
 import { handSessions } from './hand.mjs';
-import { notify as desktopNote, raise } from './door.mjs';
+import { notify as desktopNote, raiseIn } from './door.mjs';
 import { settings } from './staff.mjs';
 import { staffedRepos, officesOf } from './offices.mjs';
 import { startTurn, stopAttempt as realStopAttempt, onPath } from './runner/turn.mjs';
@@ -29,7 +29,7 @@ import { hiddenDirs } from './sandbox.mjs';
 import { createMerge } from './merge.mjs';
 import { createWork } from './work.mjs';
 import { createProof } from './proof.mjs';
-import { createLanding } from './landing.mjs';
+import { createLanding, doubted } from './landing.mjs';
 import { createReview } from './review.mjs';
 
 const TICK_MS = 3000;
@@ -119,7 +119,7 @@ export function setupOf(cfg, { home = os.homedir(), system = (name) => onPath(na
 export async function realParts(given) {
   const home = os.homedir();
   const cfg = { ...given, tools: toolsFor(given, home) };
-  const store = await openState(cfg.stateDir);
+  const store = await openState(cfg.stateDir, { mend: mended });
   const admission = createAdmission({ store, readPc, floors: cfg.floors });
   const bin = { claude: cfg.tools.claude ?? 'claude', codex: cfg.tools.codex ?? 'codex' };
   const runner = { startTurn: (opts) => startTurn(opts, { stateDir: cfg.stateDir, bin }) };
@@ -178,8 +178,10 @@ export async function realParts(given) {
   };
 }
 
-// The state was damaged, as when the PC went off in the middle of a save, and the company went on from its copy.
-export const restoredNote = (at) => ({ ticket: null, bot: null, kind: 'restored', key: String(at), blocking: false, choices: ['OK'], question: `The file with what the company knows was damaged, most likely because the PC went off suddenly. The company went on from its copy of ${new Date(at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}. Look through your cards and messages: what you pressed or wrote after that time is not known any more, and has to be given again.` });
+// The state was damaged, as when the PC went off in the middle of a save, and the company goes on from its copy.
+const restoredNote = (at) => ({ ticket: null, bot: null, kind: 'restored', key: String(at), blocking: false, choices: ['OK'], question: `The file with what the company knows was damaged, most likely because the PC went off suddenly. The company went on from its copy of ${new Date(at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}. Look through your cards and messages: what you pressed or wrote after that time is not known any more, and has to be given again. A merge you approved before is asked again, unless it is in development already.` });
+// What such a copy is not believed about, and the note that says it. Inside the update that puts it in its place.
+export function mended(st, at) { doubted(st); raiseIn(st, restoredNote(at), Date.now()); }
 
 // Puts the parts together and opens the office. → { server, dispatcher, port, link, stop() }
 export async function startCompany(parts, { log = () => {} } = {}) {
@@ -232,7 +234,6 @@ export async function startCompany(parts, { log = () => {} } = {}) {
   const port = server.address().port;
 
   await dispatcher.recover();
-  if (store.restored) await raise(store, restoredNote(store.restored.at));
   if (!stopped) {
     timers.push(setInterval(tick, parts.tickMs ?? TICK_MS));
     planListen(parts.firstListenMs ?? 2000);

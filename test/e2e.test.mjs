@@ -7,10 +7,10 @@ import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
 import { demoParts } from '../src/demo.mjs';
-import { startCompany } from '../src/main.mjs';
+import { mended, startCompany } from '../src/main.mjs';
 
 const demo = await demoParts({ turnMs: 120, port: 0 });
-demo.store.restored = { at: Date.UTC(2026, 0, 5, 9, 30) }; // as if the state had come from its copy
+await demo.store.update((st) => mended(st, Date.UTC(2026, 0, 5, 9, 30))); // as if the state had come from its copy
 const company = await startCompany(demo, { log: (e) => { console.error(e?.stack ?? e); } });
 const origin = `http://localhost:${company.port}`; const cookie = `office_key_${company.port}=${company.key}`;
 test.after(async () => { await company.stop(); await demo.cleanup(); });
@@ -53,7 +53,7 @@ test('a question stops at the CEO door and an answer carries on', async () => {
 });
 test('a finished ticket waits for JB, who sees what it changes and merges it; one in conflict says so', async () => {
   const card = async (id) => until(async () => (await state()).door.find((d) => !d.answer && d.ticket === id && ['review', 'conflict'].includes(d.kind)), 60000);
-  const c = await card('demo-happy'); assert.equal(c.kind, 'review'); const { papers } = await (await get(`/api/door/item?id=${c.id}`)).json(); const files = papers.find((p) => p.files).files; assert.deepEqual(files.map((f) => f.name).sort(), ['src/Greeting.tsx', 'src/time.ts']); assert.equal(papers.find((p) => p.pictures).pictures.length, 6);
+  const c = await card('demo-happy'); assert.equal(c.kind, 'review'); const { papers } = await (await get(`/api/door/item?id=${c.id}`)).json(); const now = (await state()).door.filter((d) => d.ticket === 'demo-happy'); assert.ok(papers.find((p) => p.files), JSON.stringify([papers, c.id, now])); const files = papers.find((p) => p.files).files; assert.deepEqual(files.map((f) => f.name).sort(), ['src/Greeting.tsx', 'src/time.ts']); assert.equal(papers.find((p) => p.pictures).pictures.length, 6);
   assert.match((await (await get(`/api/ticket/diff?card=${c.id}&file=src/time.ts`)).json()).text, /partOfDay/); assert.equal((await get(`/api/ticket/proof-picture?card=${c.id}&name=phone-light.png`)).status, 200);
   assert.equal((await post('/api/door/answer', { id: c.id, choice: 'Merge into development' })).status, 200); const t = await until(async () => { const x = (await state()).tickets['demo-happy']; return x.land.state === 'done' ? x : null; }, 60000); assert.deepEqual([t.kept != null, t.merged.by], [true, 'company']); await letGo('demo-happy'); assert.equal((await state()).tickets['demo-happy'].kept, null);
 });

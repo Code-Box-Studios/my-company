@@ -7,17 +7,23 @@ import crypto from 'node:crypto';
 
 const initial = () => ({ tickets: {}, attempts: {}, worktrees: {}, queue: [], bots: {}, door: [], paused: false, chat: [], listener: null, proposals: [], me: null });
 
-// A state is an object. → throws, with the reason, when the file holds anything else.
+// What the parts of a state are. A part that is missing comes from an older version; one this version does not know stays.
+const map = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v); const mapOf = (v) => map(v) && Object.values(v).every(map); const listOf = (v) => Array.isArray(v) && v.every(map);
+const PARTS = { tickets: mapOf, attempts: mapOf, worktrees: map, queue: Array.isArray, bots: map, door: listOf, chat: listOf, proposals: Array.isArray, paused: (v) => typeof v === 'boolean', listener: (v) => v === null || map(v), me: (v) => v === null || map(v) };
+
+// A state is an object with those parts. → throws, with the reason, when the file holds anything else.
 function read(file) {
   let saved;
   try { saved = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw new Error(`${file} cannot be read (${e.message}). It was left as it is`); }
-  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error(`${file} does not hold a state. It was left as it is`);
+  const bad = map(saved) ? Object.keys(PARTS).filter((k) => k in saved && !PARTS[k](saved[k])) : ['all of it'];
+  if (bad.length) throw new Error(`${file} does not hold a state (${bad.join(', ')}). It was left as it is`);
   return saved;
 }
 
 // copyMs: how old the copy may get while the state changes. → { …, restored: null | { at } }: the state came from the
-// copy of that time, because the file itself was damaged or gone.
-export async function openState(dir, { copyMs = 60_000 } = {}) {
+// copy of that time, because the file itself was damaged or gone. mend(state, at) changes what such a copy must not be
+// believed about. It has run when the copy takes the place of the state, so a stop in between cannot skip it.
+export async function openState(dir, { copyMs = 60_000, mend = () => {} } = {}) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dir, 0o700);
   const file = path.join(dir, 'state.json'); const spare = `${file}.bak`; const events = path.join(dir, 'events.jsonl');
@@ -41,18 +47,21 @@ export async function openState(dir, { copyMs = 60_000 } = {}) {
     clearTimeout(later); later = null; copied = Date.now(); const tmp = `${spare}.${process.pid}.tmp`;
     try { const fd = fs.openSync(tmp, 'w', 0o600); try { fs.writeFileSync(fd, text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } fs.renameSync(tmp, spare); } catch { /* the next change tries again */ }
   };
-  const save = (next) => {
-    const tmp = `${file}.${process.pid}.tmp`; text = `${JSON.stringify(next, null, 1)}\n`;
-    fs.writeFileSync(tmp, text, { mode: 0o600 });
-    fs.renameSync(tmp, file);
+  // sure: it is on the disk when this returns. Without it a power cut can bring back the state of half a minute before.
+  const save = (next, sure = false) => {
+    const tmp = `${file}.${process.pid}.tmp`; const words = `${JSON.stringify(next, null, 1)}\n`;
+    const fd = fs.openSync(tmp, 'w', 0o600); try { fs.writeFileSync(fd, words); if (sure) fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, file); text = words;
+    if (sure) { const d = fs.openSync(dir, 'r'); try { fs.fsyncSync(d); } finally { fs.closeSync(d); } }
     const rest = copied + copyMs - Date.now(); if (rest <= 0) copy(); else later ??= setTimeout(copy, rest).unref();
   };
-  if (restored) save(state);
+  if (restored) { mend(state, restored.at); save(state, true); }
 
   return {
     dir, restored,
     get: () => state,
-    update: (fn) => inTurn(async () => { const draft = structuredClone(state); await fn(draft); save(draft); state = draft; return state; }),
+    // sure: a power cut right after it cannot undo it. For what has to be known before something leaves this PC.
+    update: (fn, { sure = false } = {}) => inTurn(async () => { const draft = structuredClone(state); await fn(draft); save(draft, sure); state = draft; return state; }),
     log: (event) => inTurn(() => { fs.appendFileSync(events, `${JSON.stringify({ at: new Date().toISOString(), ...event })}\n`, { mode: 0o600 }); }),
   };
 }

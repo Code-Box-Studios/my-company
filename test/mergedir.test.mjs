@@ -80,6 +80,26 @@ test('a marker left behind is found, also with another label, and a line that st
   write(dir, { 'a.txt': `${rule}BOTH\n` }); r = await w.collect(dir); assert.equal(r.ok, true, JSON.stringify(r.wrong)); write(dir, { 'c.txt': 'c\n=======\n' }); r = await w.collect(dir, ['c.txt']); assert.match(r.wrong[0], /c\.txt.*marker/);
 });
 
+test('a marker is as long as development says, also when that is not seven signs', async (t) => {
+  const w = await world(t, { start: { ...START, '.gitattributes': 'a.txt conflict-marker-size=5\nc.txt conflict-marker-size=20\n' } }); const dir = await laid(w); assert.match(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), /^<{5} /m); let r = await w.collect(dir); assert.equal(r.ok, false, 'as git left it'); assert.match(r.wrong[0], /a\.txt.*conflict marker in line 2/);
+  write(dir, { 'a.txt': 'one\nBOTH\n=====\n' }); assert.match((await w.collect(dir)).wrong[0], /marker in line 3/); write(dir, { 'a.txt': 'one\nBOTH\n=======\n===== x\n', 'c.txt': 'c\n<<<<<<< an example\n=======\n' }); r = await w.collect(dir, ['c.txt']); assert.equal(r.ok, true, JSON.stringify(r.wrong));
+  write(dir, { 'c.txt': `c\n${'>'.repeat(20)} x\n` }); assert.match((await w.collect(dir, ['c.txt'])).wrong[0], /c\.txt.*line 2/);
+});
+
+test('settings that development holds itself are not handed to a bot: the merge is left to JB', async (t) => {
+  const w = await world(t); git(w.repo, 'switch', '-q', 'development'); const held = commit(w.repo, { '.env.local': 'VITE_API=x\nTOKEN=made-up\n' }, 'settings in git'); git(w.repo, 'push', '-q', 'origin', 'development'); await w.m.fetchTips(w.at, BRANCH);
+  const r = await w.d.lay(w.at, { solve: 's9', code: 'OE-1', development: held, tip: w.tip, repoCfg: w.repoCfg, attempt: 'a' }); assert.deepEqual([r.ok, r.retry, r.clean], [false, undefined, undefined]); assert.match(r.why, /\.env\.local is in git there/); assert.ok(!fs.existsSync(path.join(w.stateDir, 'merges/s9'))); assert.equal(w.ran.length, 0);
+  const tree = git(w.repo, 'rev-parse', `${held}^{tree}`); const c = await w.check(tree, ['a.txt'], { development: held }); assert.deepEqual(c.list.map((x) => x.ok), [null, null]); assert.match(c.list[0].said, /in git there/); assert.equal(w.ran.length, 0);
+});
+
+test('a file may have any name, also one that every object in a program knows', async (t) => {
+  for (const name of ['constructor', '__proto__', 'toString']) {
+    const w = await world(t); const dir = await laid(w); write(dir, { 'a.txt': 'solved\n', [name]: 'new\n' }); const r = await w.collect(dir, [name]); assert.equal(r.ok, true, `${name}: ${JSON.stringify(r.wrong)}`); assert.deepEqual(Object.keys(r.solution.extra), [name]);
+    const kept = JSON.parse(JSON.stringify(structuredClone(r.solution))); assert.equal((await w.m.applied(w.at, { development: w.development, tip: w.tip, solution: kept })).tree, r.tree); assert.equal(solutionId(kept), solutionId(r.solution));
+  }
+  const two = (v) => ({ 'a.txt': `one\n${v}\nthree\n`, constructor: `${v}\n` }); const w = await world(t, { start: { ...START, constructor: 'x\n' }, theirs: two('THEIRS'), mine: two('MINE') }); const dir = await laid(w); write(dir, { 'a.txt': 'solved\n', constructor: 'solved\n' }); const r = await w.collect(dir); assert.equal(r.ok, true, JSON.stringify(r.wrong)); assert.deepEqual(Object.keys(r.solution.files).sort(), ['a.txt', 'constructor']);
+});
+
 test('a hook, a filter or a setting the bot wrote into the folder\'s own .git does not run when the company reads it back', async (t) => {
   const w = await world(t); const dir = await laid(w); const ran = path.join(w.root, 'ran'); const sh = `sh -c 'echo x >> ${ran}; cat'`;
   git(dir, 'config', 'filter.f.clean', sh); git(dir, 'config', 'core.fsmonitor', sh); git(dir, 'config', 'core.hooksPath', path.join(w.root, 'hooks')); write(dir, { '.gitattributes': '*.txt filter=f text\n', 'a.txt': 'solved\r\n', '.git/hooks/post-index-change': `#!/bin/sh\necho x >> ${ran}\n` });

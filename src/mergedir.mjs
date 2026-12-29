@@ -22,7 +22,8 @@ const tail = (text, n = 20) => String(text ?? '').trim().split('\n').slice(-n).j
 const no = (why, more = {}) => ({ ok: false, why, ...more });
 const lst = (p) => { try { return fs.lstatSync(p); } catch { return null; } };
 const gb = (bytes) => `${(bytes / GB).toFixed(1).replace(/\.0$/, '')} GB`;
-const isMarker = (line) => /^(<{7}|\|{7}|>{7})/.test(line) || line === '=======';
+// size: how many signs a marker has in that file.
+const isMarker = (line, size) => { const n = /^(?:<+|\|+|>+|=+)/.exec(line)?.[0].length ?? 0; return line[0] === '=' ? n === size && line.length === n : n >= size; };
 const entry = (mode, blob) => (NONE.test(mode) ? null : { mode, blob });
 
 // What the disk says about the folder the merges lie in.
@@ -59,6 +60,13 @@ export function createMergeDir({ cfg, merge, sandboxed = realSandboxed, env: giv
     const index = path.join(at.dir, `index.${crypto.randomUUID()}`);
     try { return await fn(index); } finally { for (const f of [index, `${index}.lock`]) fs.rmSync(f, { force: true }); }
   }
+  // How long git makes a conflict marker in each of these files: `development` may say something else than seven.
+  async function markers(at, attrs, names) {
+    const r = await merge.git(at, [`--attr-source=${attrs}`, 'check-attr', '-z', 'conflict-marker-size', '--', ...names]); if (!r.ok) return null;
+    const f = r.out.split('\0'); const sizes = new Map(); for (let i = 0; i + 2 < f.length; i += 3) sizes.set(f[i], Number.parseInt(f[i + 2], 10) > 0 ? Number.parseInt(f[i + 2], 10) : 7); return sizes;
+  }
+  // The settings file with all its keys, held by git itself: a folder with that tree would show it to a bot whole.
+  async function open(at, tree, repoCfg) { const from = settingsOf(repoCfg); const there = from ? await merge.entriesOf(at, tree, [from]) : [null]; return !there ? 'The files of the merge could not be read.' : there[0] ? `${from} is in git there, with every key in it. A bot sees only the keys the settings allow, so this merge is not for a bot.` : null; }
   // The files of a tree in a folder that is made for them. → null | why not
   const checkout = (at, { dir, tree, attrs }) => withIndex(at, async (index) => {
     fs.mkdirSync(dir, { mode: 0o700 });
@@ -94,7 +102,7 @@ export function createMergeDir({ cfg, merge, sandboxed = realSandboxed, env: giv
     const top = home(solve); const dir = path.join(top, 'work'); const file = path.join(top, 'laid.json'); const want = JSON.stringify({ code, development, tip });
     let laid = null; try { laid = fs.readFileSync(file, 'utf8'); } catch { /* none, or one that was cut */ }
     if (laid === want && lst(top)?.isDirectory() && lst(dir)?.isDirectory()) return { ok: true, dir };
-    rmNoFollow(top); const p = await merge.preview(at, { development, tip }); if (!p.ok) return no(p.why, { retry: true }); if (p.clean) return no('it merges without conflicts', { clean: true });
+    rmNoFollow(top); const p = await merge.preview(at, { development, tip }); if (!p.ok) return no(p.why, { retry: true }); if (p.clean) return no('it merges without conflicts', { clean: true }); const seen = await open(at, p.tree, repoCfg); if (seen) return no(seen);
     fs.mkdirSync(top, { recursive: true, mode: 0o700 }); const g = (...args) => merge.git(at, ['-C', dir, ...args]);
     let bad = await checkout(at, { dir, tree: p.tree, attrs: development });
     if (!bad) {
@@ -124,7 +132,7 @@ export function createMergeDir({ cfg, merge, sandboxed = realSandboxed, env: giv
     if (!read.ok) return { ok: false, wrong: [...wrong, read.why] };
     const d = await merge.git(at, ['diff-tree', '-r', '-z', '--raw', '--no-renames', '--no-abbrev', p.tree, read.tree]); if (!d.ok) return { ok: false, wrong: [`git cannot compare the files: ${tail(d.err, 4)}`] };
     const f = d.out.split('\0'); const changed = new Map(); for (let i = 0; i + 1 < f.length; i += 2) { const [was, is, before, after] = f[i].slice(1).split(' '); changed.set(f[i + 1], { from: entry(was, before), to: entry(is, after) }); }
-    const solution = { files: {}, extra: {} }; const locks = new Set(repoCfg.setup.depFiles ?? []);
+    const files = new Map(); const extra = new Map(); const sizes = await markers(at, development, [...new Set([...p.conflicts, ...changed.keys()])]); if (!sizes) return { ok: false, wrong: ['git cannot say how it marks a conflict.'] }; const locks = new Set(repoCfg.setup.depFiles ?? []);
     const text = async (e) => (e && FILE.includes(e.mode) ? (await merge.git(at, ['cat-file', 'blob', e.blob])).out.split('\n') : []);
     // One sentence for each file, the one that matters most.
     const look = async (name, to, sides, conflicts) => {
@@ -134,12 +142,12 @@ export function createMergeDir({ cfg, merge, sandboxed = realSandboxed, env: giv
       if (!to && conflicts && !said.has(name)) return `${name} is gone, and it is one of the files that conflict. If that is meant, name it.`;
       if (to && sides.filter(Boolean).length && !sides.some((e) => e?.mode === to.mode)) return `${name} changed in whether it may be run as a program. Set that back.`;
       if (!conflicts && !said.has(name)) return `${name} was changed, and you did not name it. Name it with a reason, or set it back.`;
-      const known = new Set(); for (const e of sides) for (const l of await text(e)) known.add(l); const at7 = (await text(to)).findIndex((l) => { const x = l.replace(/\r$/, ''); return isMarker(x) && !known.has(l) && !known.has(x); });
+      const known = new Set(); for (const e of sides) for (const l of await text(e)) known.add(l); const at7 = (await text(to)).findIndex((l) => { const x = l.replace(/\r$/, ''); return isMarker(x, sizes.get(name) ?? 7) && !known.has(l) && !known.has(x); });
       return at7 < 0 ? null : `${name} still has a conflict marker in line ${at7 + 1}.`;
     };
-    for (const name of p.conflicts) { const now = changed.has(name) ? changed.get(name).to : (await merge.entriesOf(at, read.tree, [name]))?.[0] ?? null; const to = Array.isArray(now) ? entry(...now) : now; const bad = await look(name, to, p.stages[name].slice(1), true); if (bad) wrong.push(bad); solution.files[name] = { from: p.stages[name], to }; }
-    for (const [name, c] of changed) if (!(name in solution.files)) { const bad = await look(name, c.to, [c.from], false); if (bad) wrong.push(bad); solution.extra[name] = c; }
-    if (wrong.length) return { ok: false, wrong };
+    for (const name of p.conflicts) { const now = changed.has(name) ? changed.get(name).to : (await merge.entriesOf(at, read.tree, [name]))?.[0] ?? null; const to = Array.isArray(now) ? entry(...now) : now; const bad = await look(name, to, p.stages[name].slice(1), true); if (bad) wrong.push(bad); files.set(name, { from: p.stages[name], to }); }
+    for (const [name, c] of changed) if (!files.has(name)) { const bad = await look(name, c.to, [c.from], false); if (bad) wrong.push(bad); extra.set(name, c); }
+    if (wrong.length) return { ok: false, wrong }; const solution = { files: Object.fromEntries(files), extra: Object.fromEntries(extra) };
     // Built again the way it will be built for the merge: only what comes out of that is the result.
     const a = await merge.applied(at, { development, tip, solution }); return a.ok && a.tree === read.tree ? { ok: true, solution, tree: a.tree } : { ok: false, wrong: [a.ok ? 'The files do not fit into the merge.' : `${a.why}.`] };
   }
@@ -162,7 +170,7 @@ export function createMergeDir({ cfg, merge, sandboxed = realSandboxed, env: giv
     const dir = path.join(home(solve), 'check'); const failed = (why) => ({ tree, list: checks.map((c) => ({ name: c.name, ok: null, said: why })) });
     return withFlock(cfg.heavyLock, async () => {
       try {
-        rmNoFollow(dir); fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
+        const seen = await open(at, tree, repoCfg); if (seen) return failed(seen); rmNoFollow(dir); fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
         const bad = await checkout(at, { dir, tree, attrs: development }) ?? await furnish(at, { dir, development, repoCfg, attempt }); if (bad) return failed(bad);
         const there = await merge.entriesOf(at, tree, files); if (!there) return failed('The files of the merge could not be read.'); const args = files.filter((n, i) => there[i]).map((n) => `./${n}`); const list = [];
         for (const c of checks) {

@@ -155,6 +155,9 @@ itself when you log in.
 - When the PC went off in the middle of a save and `state.json` is damaged, the company goes on from the copy. A card
   says so, with the time of the copy: what you pressed after it has to be pressed again. The damaged file is kept as
   `state.damaged-….json`.
+- A merge you approved before is then asked again, unless the commit is in `development` already: the copy cannot tell
+  whether your approval was used. Before anything goes to GitHub the company writes it down and waits until the disk has
+  it, so one approval never makes two merges.
 
 ## 8. A second repository
 

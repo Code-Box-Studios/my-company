@@ -69,6 +69,22 @@ test('a state that a power cut left damaged is taken from its copy, once, and th
   }
   const old = fs.readdirSync(dir).filter((f) => f.startsWith('state.damaged-')); assert.equal(old.length, 4); assert.ok(old.some((f) => fs.readFileSync(path.join(dir, f), 'utf8') === '{"queue":["ke'));
 });
+test('a state whose parts are not what they should be is damaged too, and one from a later version is not', async () => {
+  for (const bad of [{ tickets: null }, { queue: 'x' }, { tickets: [] }, { door: {} }, { attempts: { a: 1 } }, { door: [null] }, { chat: 3 }, { paused: 'yes' }, { listener: [] }, { me: 'x' }, { bots: 4 }]) {
+    const dir = newDir(); const file = path.join(dir, 'state.json'); await (await openState(dir)).update((st) => { st.queue = ['kept']; }); fs.writeFileSync(file, JSON.stringify({ tickets: {}, queue: ['damaged'], ...bad })); const b = await openState(dir); assert.ok(b.restored, JSON.stringify(bad)); assert.deepEqual([b.get().queue, b.get().tickets], [['kept'], {}]);
+    const alone = newDir(); fs.mkdirSync(alone, { mode: 0o700 }); fs.writeFileSync(path.join(alone, 'state.json'), JSON.stringify(bad)); await assert.rejects(openState(alone), /does not hold a state/);
+  }
+  const dir = newDir(); fs.mkdirSync(dir, { mode: 0o700 }); fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ me: null, listener: null, tickets: { t: {} }, unknown: 7, seats: {} })); const s = await openState(dir); assert.equal(s.restored, null); assert.equal(s.get().unknown, 7);
+});
+test('what has to be put right in a copy is put right before the copy takes the place of the state', async () => {
+  const dir = newDir(); const file = path.join(dir, 'state.json'); await (await openState(dir)).update((st) => { st.queue = ['old']; }); fs.writeFileSync(file, '{'); const seen = []; const b = await openState(dir, { mend: (st, at) => { seen.push([at, fs.existsSync(file)]); st.queue = ['mended']; } });
+  assert.deepEqual(seen, [[b.restored.at, false]]); assert.deepEqual(b.get().queue, ['mended']); assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).queue, ['mended']); await openState(dir, { mend: () => { throw new Error('not again'); } });
+});
+test('a change that must not be lost is on the disk before the update returns', async (t) => {
+  const dir = newDir(); const s = await openState(dir); const done = []; const real = fs.fsyncSync; const at = () => JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).queue; await s.update((st) => { st.queue = [0]; });
+  t.mock.method(fs, 'fsyncSync', (fd) => { done.push(fs.readlinkSync(`/proc/self/fd/${fd}`)); return real(fd); }); await s.update((st) => { st.queue = [1]; }); assert.deepEqual(done, []); await s.update((st) => { st.queue = [2]; }, { sure: true }); assert.deepEqual(at(), [2]); assert.equal(done.length, 2); assert.match(done[0], /state\.json\..*tmp$/); assert.equal(done[1], fs.realpathSync(dir));
+  t.mock.method(fs, 'fsyncSync', () => { throw new Error('the disk is full'); }); await assert.rejects(s.update((st) => { st.queue = [3]; }, { sure: true }), /disk is full/); assert.deepEqual(s.get().queue, [2]);
+});
 test('a damaged state with a damaged copy stops the start, and both are left as they are', async () => {
   const dir = newDir(); fs.mkdirSync(dir, { mode: 0o700 }); for (const f of ['state.json', 'state.json.bak']) fs.writeFileSync(path.join(dir, f), '{"queue":'); await assert.rejects(openState(dir), /state\.json cannot be read/); assert.deepEqual(fs.readdirSync(dir).sort(), ['state.json', 'state.json.bak']);
 });

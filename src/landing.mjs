@@ -10,6 +10,7 @@ import { TARGET, solutionId } from './merge.mjs';
 import { MERGED } from './status.mjs';
 
 const WAITS = [1, 2, 5, 15].map((m) => m * 60_000); // after GitHub or ClickUp did not answer
+const LOST = 60 * 60_000; // so long after a write nobody heard the end of, an address without it proves nothing any more
 const MOVES = 3; // how often development may move under the merge before JB is told
 const OPEN_FOR = ['dev review', 'ready for qa']; // the statuses in which a ticket may be merged
 const norm = (s) => String(s ?? '').trim().toLowerCase();
@@ -23,7 +24,7 @@ export const landOf = (cfg, t) => cfg.repos.find((r) => r.name === t?.repo)?.lan
 // ---------- inside an update of the state ----------
 
 function away(st, x, why, at) { const d = (st.door ?? []).find((y) => y.id === x.land?.card); if (d && !d.answer) d.answer = { text: null, choice: null, at, gone: why }; }
-const blank = (l, more) => ({ gen: crypto.randomUUID(), state: 'look', tip: null, approved: null, card: null, why: null, moves: 0, tries: 0, nextAt: null, writing: l?.writing ?? null, written: l?.written ?? [], at: l?.at ?? null, may: l?.may ?? null, ...more });
+const blank = (l, more) => ({ gen: crypto.randomUUID(), state: 'look', tip: null, approved: null, card: null, why: null, moves: 0, tries: 0, nextAt: null, writing: l?.writing ?? null, written: l?.written ?? [], at: l?.at ?? null, may: l?.may ?? null, ...(l?.doubt ? { doubt: true } : {}), ...more });
 // The ticket is built, with this commit. A card about that very commit that is still open stays: a talk without changes
 // does not cost JB the card, and an answer nobody has read yet is not lost with it. What he wrote with "Send it back"
 // holds for a later commit too. Anything else is looked at anew.
@@ -32,7 +33,12 @@ export function landed(st, x, tip, at) {
   away(st, x, 'what it was about has changed', at); x.land = blank(x.land, { tip });
 }
 // The ticket goes back to work. What was sent, and the address it was read at, are remembered.
-export function unland(st, x, at) { away(st, x, 'the ticket went back to its bots', at); x.land = x.land?.writing || x.land?.written?.length || x.land?.at ? blank(x.land, { state: 'away' }) : null; }
+export function unland(st, x, at) { away(st, x, 'the ticket went back to its bots', at); x.land = x.land?.writing || x.land?.written?.length || x.land?.at ? blank({ ...x.land, doubt: false }, { state: 'away' }) : null; }
+// The state came from an older copy of it. A press it holds may have been used after that copy was made, so it counts no
+// more: JB is asked again, unless the commit is in development. What was on its way is still asked for at the address.
+export function doubted(st) {
+  for (const x of Object.values(st.tickets)) { const l = x.land; const card = l?.card ? find(st, l.card) : null; if (l?.state === 'go' || (l?.state === 'ask' && card?.answer && !card.answer.gone && actOf(card) === 'merge')) x.land = blank(l, { doubt: true }); }
+}
 
 // Why a ticket may not be merged now, from a fresh read of it. → null | a sentence
 export function whyNot(ticket, me, repo) {
@@ -50,7 +56,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
   const readAt = () => store.get().listener?.at ?? 0;
 
   const later = async (t, why) => { await patch(t.id, t.land.gen, (x, st, l) => { l.why = why; l.nextAt = now() + WAITS[Math.min(l.tries, WAITS.length - 1)]; l.tries += 1; }); return 'wait'; };
-  const anew = async (t) => { await patch(t.id, t.land.gen, (x, st) => { away(st, x, 'what it was about has changed', now()); x.land = blank(x.land); }); return 'again'; };
+  const anew = async (t, more = {}) => { await patch(t.id, t.land.gen, (x, st) => { away(st, x, 'what it was about has changed', now()); x.land = blank(x.land, more); }); return 'again'; };
   const inside = async (at, development, tip) => { const r = await merge.git(at, ['merge-base', '--is-ancestor', tip, development]); if (r.code > 1) throw new Error(`git merge-base: ${r.err.trim().split('\n').at(-1)}`); return r.ok; };
 
   // Puts the card at the door and the ticket behind it, in one update.
@@ -132,12 +138,12 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     const commits = based ? await work.ownLine(at, { base: t.base, tip }) : []; const gain = based && v.kind === 'review' ? await work.gainOf(at, { base: t.base, against: f.development, tip }) : null;
     const known = proof.proofOf(t.id, tip) ?? dispatcher.prove?.(t.id) ?? null; // a ticket from before the company kept proofs gets it now, while its files are there
     const of = { repo: at.repo, url: at.url, branch: t.branch, work: tip, commits, gen: t.land.gen, base: t.base, against: f.development, trunk: f.trunk };
-    return ask(t, landCard(v.kind, { of, problems: v.problems, conflicts: v.conflicts, gain, proof: known, commits: commits.length }), { tip, seen: f.development, print: v.print });
+    return ask(t, landCard(v.kind, { of, problems: v.problems, conflicts: v.conflicts, gain, proof: known, commits: commits.length, doubt: Boolean(t.land.doubt) }), { tip, seen: f.development, print: v.print });
   }
 
   async function answered(t, card) {
     const act = card.answer.gone ? null : actOf(card); const gen = t.land.gen; const of = card.ask?.of;
-    if (act === 'merge' && of?.gen === gen && of.work === t.land.tip) { await patch(t.id, gen, (x, st, l) => { l.state = 'go'; l.approved = approvedOf(of); l.why = null; l.nextAt = null; l.tries = 0; }); record('land-approved', { ticket: t.id, work: of.work }); return 'again'; }
+    if (act === 'merge' && of?.gen === gen && of.work === t.land.tip) { await patch(t.id, gen, (x, st, l) => { l.state = 'go'; delete l.doubt; l.approved = approvedOf(of); l.why = null; l.nextAt = null; l.tries = 0; }); record('land-approved', { ticket: t.id, work: of.work }); return 'again'; }
     if (act === 'finish' && of?.gen === gen && of.rest && of.work === t.land.tip) { await patch(t.id, gen, (x, st, l) => { Object.assign(l, { state: 'end', card: null, why: null, nextAt: null, tries: 0 }); }); return 'again'; }
     if (of?.moved && of.gen === gen && card.answer.choice && !card.answer.gone) await patch(t.id, gen, (x, st, l) => { l.may = of.moved; });
     if (act === 'mine') { await patch(t.id, gen, (x, st, l) => { Object.assign(l, { state: 'mine', card: null, approved: null, readAt: readAt() }); }); return 'wait'; }
@@ -175,7 +181,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
       if (landOf(cfg, x)?.url !== plan.approved.url || x.branch !== plan.approved.branch) { r = { held: 'The repository, its address or the branch is not the one you approved.' }; return; }
       if (git.head(x.worktree) !== plan.approved.work) { r = { newer: true }; return; }
       l.writing = { name: plan.name, sha: plan.sha, expected: plan.expected, work: plan.approved.work, repo: plan.approved.repo, url: plan.approved.url, at: now() }; r = { ok: true };
-    });
+    }, { sure: true }); // on the disk before it is sent: a power cut must not make the company forget that it was
     return r;
   }
   // unknown: the write stays where it is, and nothing else happens before it is settled.
@@ -207,6 +213,8 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     const w = t.land.writing; const p = await merge.reach({ repo: w.repo, url: w.url }); if (!p.ok) return later(t, p.why);
     const r = await merge.settle(p.at, w); if (r.outcome === 'unknown') return later(t, `It is not known yet whether GitHub took it: ${r.why}`);
     await end(t.id, w, r.outcome); if (!landOf(cfg, t)) return withdrawn(tk(t.id));
+    // It may have been there and been taken back while nobody looked. One press is one merge: JB says it again.
+    if (r.outcome === 'not written' && w.name === TARGET && t.land.state === 'go' && now() - (w.at ?? 0) > LOST) return anew(tk(t.id), { doubt: true });
     await patch(t.id, t.land.gen, (x, st, l) => { l.why = null; l.nextAt = null; l.tries = 0; }); poke();
     return 'again';
   }
