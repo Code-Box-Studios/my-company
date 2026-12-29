@@ -1,0 +1,53 @@
+// What stands behind a finished commit, kept outside the worktree: what the check said, what the bot reported and the
+// pictures it took. The bots' own files are replaced by the next turn; a proof belongs to its commit for good.
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { FILES, insideWorktree, readCapped, ticketDir } from './handoff.mjs';
+import { worktreeGit } from './gitrun.mjs';
+import { rmNoFollow } from './git.mjs';
+
+export const PICTURE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.(png|jpe?g|webp)$/;
+const SHA = /^[0-9a-f]{40}$/; const ID = /^[A-Za-z0-9_-]{1,64}$/;
+const MOST = 60; const BYTES = 20_000_000; const ALL = 200_000_000; const KEEP = 2;
+const words = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const object = (r) => { if (!r || r.clipped) return null; try { const v = JSON.parse(r.text); return v && typeof v === 'object' ? v : null; } catch { return null; } };
+// A point of a verdict, as a bot may have written it: a sentence, or an object with sentences in it.
+export const pointsOf = (list) => (Array.isArray(list) ? list : []).map((p) => (typeof p === 'string' ? p : p && typeof p === 'object' ? Object.values(p).filter((x) => typeof x === 'string').join(' — ') : '')).map((p) => p.trim().slice(0, 2000)).filter(Boolean).slice(0, 30);
+
+export function createProof({ stateDir, now = Date.now }) {
+  const root = path.join(stateDir, 'proof'); const dirOf = (id, work) => (ID.test(id ?? '') && SHA.test(work ?? '') ? path.join(root, id, work) : null);
+  const proofOf = (id, work) => { const dir = dirOf(id, work); if (!dir) return null; try { return JSON.parse(fs.readFileSync(path.join(dir, 'proof.json'), 'utf8')); } catch { return null; } };
+
+  // facts: readFacts of the ticket as it stands now (visible). Made once for a commit: a later turn changes nothing in it.
+  function keepProof(t, facts = {}) {
+    const g = worktreeGit(t.worktree, ['log', '-1', '--format=%H %ct']); const [work, ct] = g.ok ? g.out.split(' ') : []; const dir = dirOf(t.id, work); if (!dir) return null;
+    const there = proofOf(t.id, work); if (there) return there;
+    const from = ticketDir(t.worktree, t.code); const read = (name, max = 400_000) => readCapped(t.worktree, path.join(from, name), max);
+    const cv = object(read(FILES.check)); const about = cv?.head === work; const recorded = t.attempts?.check ?? null;
+    const check = about && cv.verdict === 'clean' && recorded && cv.attempt === recorded ? 'clean' : t.taken?.work === work ? 'accepted' : 'missing';
+    fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 }); for (const n of fs.readdirSync(path.dirname(dir))) if (n.endsWith('.new')) rmNoFollow(path.join(path.dirname(dir), n)); // what a stop left half done
+    const fresh = `${dir}.${crypto.randomUUID()}.new`; fs.mkdirSync(path.join(fresh, 'pictures'), { recursive: true, mode: 0o700 });
+    const names = []; let size = 0; const shots = path.join(from, FILES.pictures); let list = []; if (insideWorktree(t.worktree, shots)) try { list = fs.readdirSync(shots).filter((n) => PICTURE.test(n)).sort(); } catch { /* it took none */ }
+    for (const n of list) {
+      if (names.length === MOST || size > ALL) break; let fd = null;
+      try {
+        fd = fs.openSync(path.join(shots, n), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); const st = fs.fstatSync(fd); if (!st.isFile() || st.size > BYTES || st.mtimeMs < Number(ct) * 1000 + 1000) continue; // git keeps whole seconds
+        fs.writeFileSync(path.join(fresh, 'pictures', n), fs.readFileSync(fd), { mode: 0o600 }); names.push(n); size += st.size;
+      } catch { /* a link, or gone */ } finally { if (fd != null) fs.closeSync(fd); }
+    }
+    const proof = { work, attempt: check === 'clean' ? recorded : null, check, points: about ? pointsOf(cv.points) : [], summary: words(object(read('double-check.json'))?.summary, 4000), pictures: names.length ? 'taken' : facts.visible ? 'waived' : 'not needed', why: about ? words(cv.noPictures, 500) : '', names, at: now() };
+    fs.writeFileSync(path.join(fresh, 'proof.json'), JSON.stringify(proof), { mode: 0o600 }); fs.renameSync(fresh, dir); keep(t.id, KEEP);
+    return proof;
+  }
+
+  // Only the newest n commits of a ticket keep their proof.
+  function keep(id, n) {
+    if (!ID.test(id ?? '')) return; let all = []; try { all = fs.readdirSync(path.join(root, id)).filter((x) => SHA.test(x)); } catch { return; }
+    for (const { work } of all.map((work) => ({ work, at: proofOf(id, work)?.at ?? 0 })).sort((a, b) => b.at - a.at).slice(n)) rmNoFollow(path.join(root, id, work));
+  }
+
+  // → the file of a picture the proof names, or null
+  const pictureOf = (id, work, name) => (proofOf(id, work)?.names.includes(name) && PICTURE.test(name) ? path.join(dirOf(id, work), 'pictures', name) : null);
+  return { keepProof, proofOf, pictureOf, keep };
+}
