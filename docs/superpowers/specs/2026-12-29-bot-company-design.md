@@ -50,6 +50,8 @@ Found on the machine, not proposed:
 - **The point of view comes with a panel of what the bot is thinking, doing and coding** (2026-12-28): "it will be a pov like im directly have the eyes of the bot and show a panel where i see what its thinking, doing and coding".
 - **JB's own point of view shows his screen** (2026-12-28): "when i click my pov i would see whats on my screen in the office like what i need to approve and what my agents are asking me".
 - **JB approves the plan before it is built** (2026-12-29): "let me see the final plan but summarize before it will be implemented so i should be able to approve and add comments and chat with the agent with some changes i would like to add. I should be able to see what are the problem and how you are going to solve it and also see design changes. Whats left to decide also if you dont know what to do."
+- **Every bot name shows its role** (2026-12-29): "in the bot name everywhere in anything always add a badge on what is there role", "for example Kevien (QA)". Built: a badge beside the name, and "Kevin (TA/QA)" where only plain words fit.
+- **JB has an assistant he can ask anything** (2026-12-29): "also add mi a floating assistant where i can ask anything like anything".
 - **The bots must not all look the same, and the office must look better** (2026-12-28): "improve the looks of our bots. They have the same look. Be more creative and also the office improve it more".
 
 ## Changed at the plan review (2026-12-29)
@@ -233,6 +235,18 @@ The summary names the plan it is for (the hash of the plan file). The Dispatcher
 **The switch.** `planApproval` of a repository, on by default, beside `codexReview`. Off: a plan the TA/QA approved goes to the Junior as before.
 
 **What it is not.** It shows no pictures: nothing is built yet, so "What will look different" is words. Pictures come at the Double check. It is not the CEO review of the finished work, which stays where it is in the table.
+
+### The assistant
+
+A bot of the staff that works on no ticket and answers JB. It is one more Claude session (the fourteenth bot), reserved like the Ticket listener: no team, never given a ticket.
+
+**Where it is.** A round button floats over the office, always in reach. It opens a small window: the conversation, a line that shows what the assistant is doing while it answers, and a box to write in (Enter sends, Shift+Enter makes a new line). The window can be dragged and remembers where JB left it. A dot on the button says an answer came while the window was closed. "New conversation" starts with a clean memory. On a phone the window fills the screen.
+
+**What it knows.** Each turn it is given, as data, what the office shows at that moment: the tickets the bots have and where each stands, who works on what, what waits at JB's door, the queue, JB's ticket list (code, title, status, priority), the offices, the PC's load and the subscription limits. So it can answer "what is Kevin doing", "which tickets failed QA", "why is nothing moving". Beyond that it answers from what the model knows, like any Claude.
+
+**What it cannot do.** It runs from an empty seat folder like every bot without a ticket: no project, no ClickUp, no git, no network. It changes nothing in the company: it does not queue a ticket, answer the door or write to a bot. When JB asks for one of these it says where the button is. It says so plainly when a question needs something it cannot see (the code of a repository, today's web).
+
+**Cost.** A turn of the assistant is a turn like any other: it waits when the PC has no room, and the window says why. Its model and effort are set in its panel like every bot's; the default is a fast model.
 
 ### Shared memory
 
@@ -429,6 +443,8 @@ Each phase gets its own plan and is usable alone.
 JB has not confirmed any of these:
 
 - Only the Dispatcher pushes; bots merge locally.
+- The assistant (2026-12-29): it only answers and only sees the office's data, until JB says more (open questions 9 and 10). It is a fourteenth bot, outside the count JB gave for the teams.
+- Role badges (2026-12-29): the TA/QA's badge reads "TA/QA", not "QA": a QA branch engineer and JB's human QA exist too.
 - Plan approval (2026-12-29): JB reads the plan after the TA/QA approved it, not before. A plan he had changed is reviewed by the TA/QA again before it returns to him.
 - Plan approval: the summary is a turn of its own by the Senior, so it is always of the plan as approved. It costs one short turn for a ticket, and one more after each change.
 - Plan approval: approving with something left to decide means the Senior's choice stands. The plan was already written with that choice.
@@ -488,6 +504,8 @@ JB has not confirmed any of these:
 6. **Later commits.** A CodeRabbit fix or a `qa failed` rework adds a commit after JB confirmed. Does it go into `development` by itself, or does it wait for his review again? The design takes the careful reading until he says: it waits.
 7. **Plans that need no review.** Every plan waits for JB while `planApproval` is on. Should "Put a bot on it" get a box "build without my plan review" for a small ticket?
 8. **Talk while the plan waits.** JB writes to the Senior in the plan view. A message written in the bot's own chat while its ticket stands at the door waits until the door is answered, as for every other item. Should chat with that Senior be answered while its plan waits?
+9. **What the assistant may read.** As designed it sees the office's own data and nothing else. Should it read the repositories (read-only, still no network), so it can answer questions about the code? Should it search the web?
+10. **What the assistant may do.** As designed it only answers. Should it act for JB (put a bot on a ticket, write to a bot, pause the company) when he asks in words?
 
 ## Left to the builder
 
