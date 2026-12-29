@@ -44,9 +44,14 @@ export function worksHtml(state, view, following) {
 const SEEN = 'office.seen-tickets';
 function seenSet() { try { const v = JSON.parse(localStorage.getItem(SEEN) ?? 'null'); return Array.isArray(v) ? new Set(v) : null; } catch { return null; } }
 function keep(set) { try { localStorage.setItem(SEEN, JSON.stringify([...set].slice(-2000))); } catch { /* the marks last for this visit only */ } }
+// Which groups JB has folded, and which tickets he has opened to see their subtasks: kept in this browser, so the
+// list looks after a reload as he left it.
+const SHUT = 'office.tickets.folded'; const OPEN = 'office.tickets.opened';
+function savedSet(name) { try { const v = JSON.parse(localStorage.getItem(name) ?? 'null'); return new Set(Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []); } catch { return new Set(); } }
+function saveSet(name, set) { try { localStorage.setItem(name, JSON.stringify([...set].slice(-500))); } catch { /* it lasts for this visit only */ } }
 
 export function createTickets({ head, list, app }) {
-  let seen = seenSet(); let busy = false; let said = ''; let key = ''; const shut = new Set(); const open = new Set();
+  let seen = seenSet(); let busy = false; let said = ''; let key = ''; const shut = savedSet(SHUT); const open = savedSet(OPEN);
 
   function row(t, kids, kid) {
     const code = codeOf(t.name); const mine = app.state?.tickets?.[t.id]; const says = companyWords(mine);
@@ -105,12 +110,12 @@ export function createTickets({ head, list, app }) {
   function act(e) {
     if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
     const more = e.target.closest('[data-parent]');
-    if (more) { if (e.type === 'keydown') return; const p = more.dataset.parent; if (!open.delete(p)) open.add(p); return render(); }
+    if (more) { if (e.type === 'keydown') return; const p = more.dataset.parent; if (!open.delete(p)) open.add(p); saveSet(OPEN, open); return render(); }
     if (e.target.closest('[data-refresh]')) { if (e.type === 'keydown') return; return refresh(); }
     const fw = e.target.closest('[data-follow]');
     if (fw) { if (e.type === 'keydown') return; return app.followTicket(fw.dataset.follow); } // a button: the keys press it by themselves
     const h5 = e.target.closest('.tg[data-g] h5');
-    if (h5) { e.preventDefault(); const g = h5.parentElement.dataset.g; if (!shut.delete(g)) shut.add(g); return render(); }
+    if (h5) { e.preventDefault(); const g = h5.parentElement.dataset.g; if (!shut.delete(g)) shut.add(g); saveSet(SHUT, shut); return render(); }
     const hand = e.target.closest('[data-hand]');
     if (hand) { e.preventDefault(); return app.select(`hand-${hand.dataset.hand}`); }
     const r = e.target.closest('.tr[data-t]');
