@@ -178,6 +178,12 @@ export async function startCompany(parts, { log = () => {} } = {}) {
   const { cfg, store, admission, runner, clickup, git, memory = null, home = os.homedir(), hand = () => [], setup = () => [], blockers = () => [], lists = () => [], notify = () => {}, stopAttempt = realStopAttempt } = parts;
   const key = parts.key ?? officeKey(cfg.stateDir);
   let stopped = false; let ticking = false; let wanted = false; let soon = null; let listening = false;
+  // The ticket list is read every `listenerMinutes`, counted from the last read, whoever asked for it: a read JB
+  // asks for with Refresh puts the next one a whole round later. A read that could not be made because the PC or
+  // the company was busy is tried again after a minute.
+  const EVERY_MS = Math.max(0.05, Number(cfg.listenerMinutes) || 15) * 60_000; const SOON_MS = Math.min(60_000, EVERY_MS);
+  let listenTimer = null; let nextListenAt = null;
+  const planListen = (ms) => { clearTimeout(listenTimer); if (stopped) { nextListenAt = null; return; } nextListenAt = Date.now() + ms; listenTimer = setTimeout(() => { listen(); }, ms); };
   const timers = [];
 
   // One tick at a time. A poke while one runs asks for one more after it.
@@ -196,29 +202,28 @@ export async function startCompany(parts, { log = () => {} } = {}) {
   // One read of the ticket list at a time, and none when no list is configured: the company then has no ticket to
   // look for, and a read would bring every ticket of the workspace.
   const listen = async () => {
-    if (!lists().length) return { ok: false, busy: true, why: 'no ClickUp list is configured yet (docs/setup.md)' };
+    if (!lists().length) { planListen(EVERY_MS); return { ok: false, busy: true, why: 'no ClickUp list is configured yet (docs/setup.md)' }; } // looked at again next round: an office may get a list
     if (listening) return { ok: false, busy: true, why: 'the list is being read right now' };
-    listening = true;
+    listening = true; let waits = false;
     try {
       const before = store.get().listener?.at ?? null; const from = Date.now();
       const r = await listenOnce({ store, clickup, dispatcher, cfg, notify });
       const l = store.get().listener ?? {};
       if (l.error && l.error.at >= from) return { ok: false, why: l.error.why };
-      if ((l.at ?? null) === before) return { ok: false, busy: true, why: 'the company is busy: the list is read on the next round' };
-      server.announce({ type: 'tickets' });
+      if ((l.at ?? null) === before) { waits = true; return { ok: false, busy: true, why: 'the company is busy: the list is read again in a minute' }; }
       return { ok: true, events: r.events };
-    } catch (e) { log(e); return { ok: false, why: String(e?.message ?? e) }; } finally { listening = false; }
+    } catch (e) { log(e); return { ok: false, why: String(e?.message ?? e) }; }
+    finally { listening = false; planListen(waits ? SOON_MS : EVERY_MS); server.announce({ type: 'tickets' }); } // the page learns the list and when it is read next
   };
 
-  const server = createServer({ cfg, store, dispatcher, clickup, memory, limits, key, keyFile: parts.key ? null : path.join(cfg.stateDir, 'office.key'), deps: { home, readPc: parts.readPc ?? readPc, hand, listen, poke, setup, blockers, tracking: parts.tracking ?? parts.makeTracking?.(() => server.announce({ type: 'tracking' })) ?? (() => null), ...(parts.now ? { now: parts.now } : {}) } });
+  const server = createServer({ cfg, store, dispatcher, clickup, memory, limits, key, keyFile: parts.key ? null : path.join(cfg.stateDir, 'office.key'), deps: { home, readPc: parts.readPc ?? readPc, hand, listen, nextListen: () => ({ at: nextListenAt, everyMs: EVERY_MS }), poke, setup, blockers, tracking: parts.tracking ?? parts.makeTracking?.(() => server.announce({ type: 'tracking' })) ?? (() => null), ...(parts.now ? { now: parts.now } : {}) } });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(parts.port ?? cfg.port, '127.0.0.1', resolve); });
   const port = server.address().port;
 
   await dispatcher.recover();
   if (!stopped) {
     timers.push(setInterval(tick, parts.tickMs ?? TICK_MS));
-    timers.push(setInterval(() => { listen(); }, Math.max(0.05, Number(cfg.listenerMinutes) || 5) * 60_000));
-    timers.push(setTimeout(() => { listen(); }, parts.firstListenMs ?? 2000));
+    planListen(parts.firstListenMs ?? 2000);
     if (limits) { const read = () => { limits.refresh().catch(log); }; read(); timers.push(setInterval(read, LIMITS_MS)); }
     poke();
   }
@@ -227,6 +232,7 @@ export async function startCompany(parts, { log = () => {} } = {}) {
     if (stopped) return;
     stopped = true;
     for (const t of timers) { clearInterval(t); clearTimeout(t); }
+    clearTimeout(listenTimer); nextListenAt = null;
     clearTimeout(soon);
     // What this Dispatcher started ends with it: a bot nobody writes down the end of must not go on working.
     await Promise.all(Object.keys(store.get().attempts ?? {}).map((id) => Promise.resolve(stopAttempt(id)).catch(() => {})));

@@ -82,3 +82,9 @@ test('JB writes to a bot with no ticket and gets an answer', async () => {
   const said = await until(async () => (await (await get('/api/bot?id=junior-3')).json()).events.find((e) => e.kind === 'say'), 20000); assert.match(said.text, /demo/); assert.ok(said.at > 0);
   const b = await (await get('/api/bot?id=junior-3')).json(); assert.deepEqual(b.chat.map((m) => m.text), ['Are you there?']); assert.equal(b.ticket, null);
 });
+
+test('a read of the list that JB asks for puts the next read by itself a whole round later', async () => {
+  const before = Date.now(); const r = await post('/api/tickets/refresh'); assert.equal(r.status, 200);
+  const t = await tickets(); assert.equal(t.everyMs, 12_000); // the demo reads every 12 seconds
+  assert.ok(t.next > before + 10_000 && t.next <= Date.now() + 12_000, `next read in ${t.next - Date.now()} ms`);
+});

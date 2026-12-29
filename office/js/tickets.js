@@ -14,6 +14,15 @@ const ORDER = ['in progress', 'qa failed', 'to do', 'open', 'dev review', 'ready
 const TONE = { 'in progress': '#7aa2ff', 'qa failed': '#ff5d5d', 'to do': '#a3a9c2', open: '#a3a9c2', 'dev review': '#ffb84d', 'ready for qa': '#4fd69c', approved: '#4fd69c', 'deployed on qa': '#8e6ad8' };
 const rank = (s) => { const i = ORDER.indexOf(s); return i < 0 ? ORDER.length : i; };
 const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
+// How long until the list is read again by itself: "next read in 12:34". next: a time, or null when unknown.
+export function untilNext(next, now) {
+  if (typeof next !== 'number' || !Number.isFinite(next)) return '';
+  const s = Math.ceil((next - now) / 1000);
+  if (s <= 0) return 'next read is due now';
+  const two = (n) => String(n).padStart(2, '0');
+  return s >= 3600 ? `next read in ${Math.floor(s / 3600)} h ${two(Math.floor((s % 3600) / 60))} min` : `next read in ${Math.floor(s / 60)}:${two(s % 60)}`;
+}
+const everyWords = (ms) => { const min = ms / 60_000; return min >= 1 ? `${Math.round(min)} minute${Math.round(min) === 1 ? '' : 's'}` : `${Math.round(ms / 1000)} seconds`; };
 
 // What the company is doing with a ticket, in two or three words.
 export function companyWords(t) {
@@ -89,16 +98,22 @@ export function createTickets({ head, list, app }) {
       const n = side.groups.reduce((sum, g) => sum + g.tickets.length, 0);
       const age = tk?.at ? Math.floor((Date.now() - tk.at) / 60000) : null;
       const src = busy ? 'Reading the list from ClickUp…' : said ? said : tk?.error ? `The last read failed: ${tk.error}` : tk?.at ? `ClickUp · read ${clock(tk.at)}${age >= 2 ? ` · ${age >= 120 ? `${Math.floor(age / 60)} h` : `${age} min`} ago` : ''}` : 'The list has not been read yet.';
-      h = `<h4>${esc(side.title)}<span class="n">${n}</span><button data-refresh${busy ? ' disabled' : ''}>Refresh</button></h4><div class="src${said || tk?.error || age > 90 ? ' stale' : ''}" role="status">${esc(src)}</div>`;
+      h = `<h4>${esc(side.title)}<span class="n">${n}</span><button data-refresh${busy ? ' disabled' : ''} title="Read the list from ClickUp now">Refresh</button></h4><div class="src${said || tk?.error || age > 90 ? ' stale' : ''}" role="status">${esc(src)}</div>`
+        // The countdown is filled in every second by drawNext(), outside the line above: that one is announced.
+        + (tk?.next != null && !busy ? `<div class="nx" data-next title="The list is read from ClickUp every ${esc(everyWords(tk.everyMs ?? 900_000))}. Refresh reads it now and starts the count again."></div>` : '');
       body = side.groups.map((g) => group(g, side.groups.length === 1 && app.view.at !== 'campus' && app.view.at !== 'ceo')).join('') || `<p class="none">${tk?.at ? 'No ticket of yours is in this list.' : 'No tickets yet.'}</p>`;
     }
     h += worksHtml(app.state, app.view, app.follow);
     const next = h + body; if (next === key) return; key = next;
     const had = document.activeElement?.closest?.('#tix-list [data-t]')?.dataset.t; const hadFollow = document.activeElement?.closest?.('#tix-head [data-follow]')?.dataset.follow;
-    head.innerHTML = h; list.innerHTML = body;
+    head.innerHTML = h; list.innerHTML = body; drawNext();
     if (had) list.querySelector(`[data-t="${CSS.escape(had)}"]`)?.focus({ preventScroll: true });
     if (hadFollow) head.querySelector(`[data-follow="${CSS.escape(hadFollow)}"]`)?.focus({ preventScroll: true });
   }
+
+  // The countdown to the next read, written without drawing the list again.
+  function drawNext() { const el = head.querySelector('[data-next]'); if (!el) return; const words = untilNext(app.tickets?.next, Date.now()); if (el.textContent !== words) el.textContent = words; }
+  setInterval(() => { if (!document.hidden) drawNext(); }, 1000);
 
   async function refresh() {
     if (busy) return; busy = true; said = ''; render();

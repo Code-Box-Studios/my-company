@@ -16,7 +16,7 @@ test('defaults apply and ~ is expanded', () => {
   assert.equal(c.repos[0].path, path.join(os.homedir(), 'x')); assert.equal(c.repos[0].codexReview, true);
   assert.equal(c.heavyLock, path.join(os.homedir(), '.cache/oxygenrx-heavy.lock'));
 });
-test('a missing file gives the defaults', () => assert.equal(loadConfig('/nope.json').listenerMinutes, 5));
+test('a missing file gives the defaults', () => assert.equal(loadConfig('/nope.json').listenerMinutes, 15));
 test('every default of the plan is there', () => {
   const c = loadConfig('/nope.json');
   assert.equal(c.stateDir, path.join(os.homedir(), '.local/state/my-company')); assert.deepEqual(c.repos, []);

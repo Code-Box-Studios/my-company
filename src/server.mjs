@@ -36,7 +36,7 @@ const refuse = (status, why, more) => { throw new Refusal(status, why, more); };
 const sameText = (a, b) => { const x = Buffer.from(String(a)); const y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 export function createServer({ cfg, store, dispatcher, clickup, memory = null, limits = null, key, keyFile = null, deps = {} }) {
-  const { home = os.homedir(), readPc = async () => null, hand = () => [], now = Date.now, listen = async () => ({ ok: false, why: 'the listener is not running' }), poke = () => {}, chat = realChat, officeDir = OFFICE, setup = () => [], blockers = () => [], tracking = () => null } = deps;
+  const { home = os.homedir(), readPc = async () => null, hand = () => [], now = Date.now, listen = async () => ({ ok: false, why: 'the listener is not running' }), poke = () => {}, chat = realChat, officeDir = OFFICE, setup = () => [], blockers = () => [], tracking = () => null, nextListen = () => null } = deps;
   if (typeof key !== 'string' || key.length < 32) throw new Error('the office key must be at least 32 characters');
   const env = { cfg, home };
   const streams = new Set();           // open event streams
@@ -104,7 +104,9 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
 
   function ticketsOf() {
     const l = store.get().listener ?? {}; const all = offices();
-    return { rows: (l.rows ?? []).map((r) => ({ ...r, offices: officesOfTicket(r, all) })), at: l.at ?? null, error: l.error ?? null };
+    // next: when the list is read again by itself, and how often that is.
+    let plan = null; try { plan = nextListen(); } catch { /* the page shows no countdown */ }
+    return { rows: (l.rows ?? []).map((r) => ({ ...r, offices: officesOfTicket(r, all) })), at: l.at ?? null, error: l.error ?? null, next: typeof plan?.at === 'number' ? plan.at : null, everyMs: typeof plan?.everyMs === 'number' ? plan.everyMs : null };
   }
 
   // The cache of fresh ticket reads: one file a ticket, written only by a read JB asked for.

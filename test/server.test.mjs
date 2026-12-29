@@ -44,7 +44,7 @@ async function office(o = {}) {
   };
   f.key = 'k'.repeat(40);
   f.server = createServer({ cfg, store, dispatcher: f.dispatcher, clickup: cu.clickup, memory: f.memory, limits: f.limits, key: f.key,
-    deps: { home, chat, readPc: async () => ({ availGb: 20, memPct: 30, pressure: 0, load1: 1, cores: 16 }), hand: () => [{ pid: 9, kind: 'claude', cwd: path.join(home, 'Documents/cbs/x'), office: 'cbs', repo: null, working: true }], ...(o.tracking ? { tracking: o.tracking } : {}), setup: () => o.missing ?? [], blockers: () => (o.missing ?? []).map((x) => `${x.what} (${x.fix})`), listen: async () => { f.listens += 1; return o.listenBusy ? { ok: false, busy: true, why: 'a ClickUp run is already going' } : { ok: true, events: 0 }; }, poke: () => { f.pokes += 1; }, now: () => 5000 } });
+    deps: { home, chat, readPc: async () => ({ availGb: 20, memPct: 30, pressure: 0, load1: 1, cores: 16 }), hand: () => [{ pid: 9, kind: 'claude', cwd: path.join(home, 'Documents/cbs/x'), office: 'cbs', repo: null, working: true }], ...(o.tracking ? { tracking: o.tracking } : {}), ...(o.nextListen ? { nextListen: o.nextListen } : {}), setup: () => o.missing ?? [], blockers: () => (o.missing ?? []).map((x) => `${x.what} (${x.fix})`), listen: async () => { f.listens += 1; return o.listenBusy ? { ok: false, busy: true, why: 'a ClickUp run is already going' } : { ok: true, events: 0 }; }, poke: () => { f.pokes += 1; }, now: () => 5000 } });
   servers.push(f.server); await new Promise((r) => f.server.listen(0, '127.0.0.1', r)); f.port = f.server.address().port; f.origin = `http://localhost:${f.port}`;
 
   // A request as a browser on the office's own page would send it, unless the test says otherwise. A header set to
@@ -293,4 +293,10 @@ test('the state carries what JB tracks in Hubstaff when this PC has it, and noth
   const f = await office({ tracking: () => reading }); assert.deepEqual((await f.get('/api/state')).json().hubstaff, reading);
   const g = await office(); assert.equal((await g.get('/api/state')).json().hubstaff, null);
   const h = await office({ tracking: () => { throw new Error('the reader broke'); } }); const r = await h.get('/api/state'); assert.equal(r.status, 200); assert.equal(r.json().hubstaff, null);
+});
+
+test('the ticket list says when it is read next and how often, and says nothing when that is not known', async () => {
+  const f = await office({ nextListen: () => ({ at: 1_800_000_000_000, everyMs: 900_000 }) }); const t = (await f.get('/api/tickets')).json(); assert.deepEqual([t.next, t.everyMs], [1_800_000_000_000, 900_000]);
+  const g = await office(); const u = (await g.get('/api/tickets')).json(); assert.deepEqual([u.next, u.everyMs], [null, null]);
+  const h = await office({ nextListen: () => { throw new Error('no timer'); } }); const r = await h.get('/api/tickets'); assert.equal(r.status, 200); assert.equal(r.json().next, null);
 });

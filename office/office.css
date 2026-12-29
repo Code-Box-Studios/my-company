@@ -634,3 +634,9 @@ button.busy::before { content:''; width:11px; height:11px; border-radius:50%; bo
 #brand .trk .tw .tt { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #brand .trk.none .tw .tt { white-space:normal; }
 #brand .trk .tp { margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* a ticket that could not be read because the PC is busy: a wait, not an error */
+#tdetail .none.busy { color:var(--amber); line-height:1.5; }
+
+/* the countdown to the next read of the ticket list */
+.nx { font-size:10.5px; color:var(--dim); margin:-6px 0 8px; font-variant-numeric:tabular-nums; }

@@ -11,7 +11,7 @@ const DEFAULTS = {
   port: 4517,
   repos: [],
   floors: { availGb: 4, pressure: 10, estGb: 0.6 },
-  listenerMinutes: 5,
+  listenerMinutes: 15, // how often the ticket list is read from ClickUp by itself; Refresh in the office reads it at once
   limits: { minutes: 45, usd: 10 },
   heavyLock: '~/.cache/oxygenrx-heavy.lock',
   skillsDir: '~/.claude/skills',

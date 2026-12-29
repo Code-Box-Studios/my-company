@@ -26,22 +26,35 @@ const clickup = (t, id) => (/^https:\/\/app\.clickup\.com\//.test(t?.url ?? '') 
 
 export function createTicketDetail({ el, app }) {
   let id = null; let data = null; let reading = false; let failed = ''; let hint = null; let older = false; let pics = []; let asked = null; let note = ''; let from = null; let doing = null; let did = '';
+  // noRoom: why the PC had no room to read the ticket from ClickUp. Such a read is tried again by itself.
+  let noRoom = ''; let retry = null; const RETRY_MS = 15000;
+  const stopRetry = () => { clearTimeout(retry); retry = null; };
+  function retryLater() { stopRetry(); const want = id; retry = setTimeout(() => { retry = null; if (id !== want || data) return; if (reading || document.hidden) retryLater(); else read(); }, RETRY_MS); }
   // doing: what JB pressed in the foot and the company has not answered yet ('queue' | 'unqueue'). did: what came of it.
 
   const rowOf = () => app.tickets?.rows?.find((r) => r.id === id) ?? null;
 
-  function close() { if (!id) return; id = null; data = null; el.hidden = true; app.ticketChanged(null); from?.focus?.({ preventScroll: true }); from = null; }
+  function close() { if (!id) return; stopRetry(); noRoom = ''; id = null; data = null; el.hidden = true; app.ticketChanged(null); from?.focus?.({ preventScroll: true }); from = null; }
 
   async function read() {
-    const want = id; reading = true; failed = ''; render();
+    if (reading) return;
+    // the focus stays on the button that reads, also when the office itself tries again
+    const onIt = () => el.contains(document.activeElement) && document.activeElement.matches('[data-fresh]'); const back = (had) => { if (had) el.querySelector('[data-fresh]')?.focus({ preventScroll: true }); };
+    const want = id; let had = onIt(); reading = true; failed = ''; render(); back(had);
     const r = await post(`/api/ticket/read?${q({ id: want })}`);
-    if (id !== want) return; reading = false;
-    if (r.ok) data = r.data; else failed = r.status === 404 ? 'This ticket is not in your list, so the company does not read it. Open it in ClickUp.' : `ClickUp did not give this ticket: ${r.why}`;
-    render();
+    if (id !== want) return; // another ticket was opened meanwhile: its own read is under way
+    reading = false; had = onIt();
+    // 409: ClickUp was not asked at all, because the PC has no room for the run that reads it. That is not an
+    // error of ClickUp's, and it passes: the read is tried again by itself while the ticket stays open.
+    if (r.ok) { data = r.data; noRoom = ''; stopRetry(); }
+    else if (r.status === 409) { if (data) failed = `Not read again, the PC is too busy right now: ${r.why}`; else { noRoom = r.why; retryLater(); } }
+    else { noRoom = ''; failed = r.status === 404 ? 'This ticket is not in your list, so the company does not read it. Open it in ClickUp.' : `ClickUp did not give this ticket: ${r.why}`; }
+    render(); back(had);
   }
 
   async function open(next, more = null) {
     if (next !== id) { older = false; asked = null; note = ''; did = ''; doing = null; pics = []; from = from ?? document.activeElement; }
+    stopRetry(); noRoom = '';
     id = next; hint = more; data = null; failed = ''; reading = false; el.hidden = false; app.ticketChanged(id); render();
     const want = id; const [saved, shots] = await Promise.all([get(`/api/ticket?${q({ id })}`), get(`/api/ticket/pictures?${q({ id })}`)]);
     if (id !== want) return;
@@ -94,7 +107,8 @@ export function createTicketDetail({ el, app }) {
 
     let body = '';
     if (reading && !d) body = '<div class="wait" role="status">Reading this ticket from ClickUp. The first read takes about 10 seconds.</div>';
-    else if (!d) body = failed ? `<p class="none" role="alert">${esc(failed)}</p>${rowOf() ? '<div class="read"><button data-fresh>Try again</button></div>' : ''}` : '<div class="wait" role="status">Opening…</div>';
+    else if (!d) body = noRoom ? `<p class="none busy" role="status">The PC is too busy to read this ticket from ClickUp right now: ${esc(noRoom)}. Nothing is wrong with the ticket. The office tries again by itself every ${RETRY_MS / 1000} seconds.</p><div class="read"><button data-fresh${reading ? ' aria-busy="true"' : ''}>${reading ? 'Trying…' : 'Try now'}</button></div>`
+      : failed ? `<p class="none" role="alert">${esc(failed)}</p>${rowOf() ? '<div class="read"><button data-fresh>Try again</button></div>' : ''}` : '<div class="wait" role="status">Opening…</div>';
     else {
       const fact = (k, v, cls) => (v ? `<dt>${k}</dt><dd${cls ? ` class="${cls}"` : ''}>${v}</dd>` : '');
       const when = (ms, by) => (ms ? `${fmtDate(ms)}${by ? ` by ${esc(by)}` : ''}<small>${ago(ms)}</small>` : '');
