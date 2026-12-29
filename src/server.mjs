@@ -50,7 +50,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     if (!e || typeof e !== 'object') return;
     if (e.type === 'turn') {
       if (!e.event || e.event.kind === 'code' || e.event.kind === 'result') return;
-      if (e.bot) { const list = recent.get(e.bot) ?? []; list.push({ ...e.event, at: now() }); if (list.length > 200) list.splice(0, list.length - 200); recent.set(e.bot, list); }
+      if (e.bot) { const list = recent.get(e.bot) ?? []; list.push({ ...e.event, ticket: e.ticket ?? null, at: now() }); if (list.length > 200) list.splice(0, list.length - 200); recent.set(e.bot, list); }
     }
     const line = `data: ${JSON.stringify(e)}\n\n`;
     for (const res of streams) { try { res.write(line); } catch { streams.delete(res); } }
@@ -75,7 +75,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     };
     if (item.kind === 'deadlock' && t.step === 'review-plan') return [...points("The TA/QA's points", FILES.planVerdict), ...whole('The plan', FILES.plan)];
     if (item.kind === 'deadlock' && t.step === 'double-check') return points("The double check's points", FILES.check);
-    if (item.kind === 'failed' && typeof t.step === 'string' && /^[a-z-]+$/.test(t.step)) { const said = parsed(`${t.step}.json`)?.summary; return typeof said === 'string' && said.trim() ? [{ title: 'What the bot reported', text: said.trim().slice(0, 4000), clipped: false }] : []; }
+    if (['failed', 'pictures', 'question'].includes(item.kind) && typeof t.step === 'string' && /^[a-z-]+$/.test(t.step)) { const said = parsed(`${t.step}.json`)?.summary; return typeof said === 'string' && said.trim() ? [{ title: 'What the bot reported', text: said.trim().slice(0, 4000), clipped: false }] : []; }
     return [];
   }
 

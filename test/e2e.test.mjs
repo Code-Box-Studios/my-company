@@ -60,7 +60,7 @@ test('the door holds an approval, a question and a note, each of its own kind', 
   await post('/api/queue?id=demo-fails'); await post('/api/queue?id=demo-ask');
   const of = async (id) => (await state()).door.find((d) => !d.answer && d.ticket === id);
   const failed = await until(() => of('demo-fails'), 60000); const asked = await until(() => of('demo-ask'), 60000); const note = (await state()).door.find((d) => !d.answer && !d.blocking);
-  assert.deepEqual([failed.kind, failed.blocking, failed.choices], ['failed', true, ['Try again', 'Drop it']]); assert.deepEqual([asked.kind, asked.blocking, asked.choices], ['question', true, null]); assert.ok(note, 'the note the demo starts with');
+  assert.deepEqual([failed.kind, failed.blocking, failed.choices], ['failed', true, ['Try again', 'Drop it']]); assert.deepEqual([asked.kind, asked.blocking, asked.choices], ['question', true, null]); assert.equal(asked.ask.type, 'answer'); assert.deepEqual([failed.ask.type, failed.ask.recommended], ['choose', 'Try again']); assert.ok(note, 'the note the demo starts with');
   await post('/api/door/answer', { id: failed.id, choice: 'Drop it' }); await post('/api/door/answer', { id: asked.id, text: 'Yes.' });
   await until(async () => { const t = (await state()).tickets; return t['demo-fails'].stage === 'dropped' && t['demo-ask'].stage === 'built'; }, 60000);
 });

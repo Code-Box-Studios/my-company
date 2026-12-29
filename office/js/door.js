@@ -1,5 +1,6 @@
-// "Needs you": what waits at JB's door, and where he answers it. A fixed choice is a button; a bot's question gets
-// a box to answer in; work the bots could not agree on, and a step that failed, get both. "Details" brings JB to his
+// "Needs you": what waits at JB's door, and where he answers it. An item is a card: what is wanted of him, why, each
+// way to answer with what it does, and the one that is recommended. An item without a card (raised before there were
+// cards, or a note) gets its buttons and its box from its kind. "Details" brings JB to his
 // own desk and opens what the item is about: the ticket, the papers the bots left, and what they last said.
 import { get, post } from './api.js';
 import { kindOf, titleOf, nameWithRole, displayName, answerWays, lastSaid, sidesOf } from './ceo-screen.js';
@@ -23,18 +24,30 @@ export function createDoor({ el, app }) {
     const st = app.state; const node = document.createElement('div'); node.className = 'item'; node.dataset.id = d.id;
     const bot = d.bot ? st.staff.find((b) => b.id === d.bot) : null; const t = d.ticket ? st.tickets?.[d.ticket] : null;
     const from = document.createElement('div'); from.className = 'from';
-    const chip = document.createElement('span'); chip.className = `kind ${kind}`; chip.textContent = KIND[kind]; chip.dataset.word = KIND[kind];
+    const ways = answerWays(d); const word = ways.word ?? KIND[kind];
+    const chip = document.createElement('span'); chip.className = `kind ${kind}`; chip.textContent = word; chip.dataset.word = word;
     const badge = bot ? roleBadge(bot) : null;
     from.append(chip, bot?.nickname || titleOf(d.bot) || 'Dispatcher', ...(badge ? [badge] : []), ...(t?.code ? [` · ${t.code}`] : []));
     if (bot) { const see = document.createElement('button'); see.type = 'button'; see.dataset.bot = bot.id; see.textContent = 'Show'; see.style.cssText = 'margin-left:8px;padding:0 8px;font-size:10.5px'; see.title = 'See the office from its eyes'; see.setAttribute('aria-label', `Show ${nameWithRole(bot, bot.nickname || bot.title)}`); from.append(see); }
-    const text = document.createElement('div'); text.className = 'q'; text.textContent = d.question;
+    const text = document.createElement('div'); text.className = ways.word ? 'q need' : 'q'; text.textContent = d.ask?.need || d.question;
     node.append(from, text);
+    if (ways.why) { const why = document.createElement('div'); why.className = 'why'; why.textContent = ways.why; node.append(why); }
     if (d.blocking) {
       const more = document.createElement('button'); more.type = 'button'; more.dataset.details = '1'; more.textContent = 'Details'; more.style.cssText = 'margin-left:6px;padding:0 8px;font-size:10.5px'; more.setAttribute('aria-expanded', 'false'); more.setAttribute('aria-controls', `door-info-${d.id}`);
       from.append(more);
       const box = document.createElement('div'); box.className = 'info'; box.id = `door-info-${d.id}`; box.hidden = true; node.append(box);
     }
-    const ways = answerWays(d);
+    if (ways.options?.length) {
+      const opts = document.createElement('div'); opts.className = 'opts';
+      for (const o of ways.options) {
+        const b = document.createElement('button'); b.type = 'button'; b.className = o.recommended ? 'opt rec' : 'opt'; b.dataset.choice = o.choice; if (o.withText) b.dataset.withText = '1'; if (o.enter) b.dataset.enter = '1';
+        const line = (cls, words) => { const s = document.createElement('span'); s.className = cls; s.textContent = words; return s; };
+        const top = document.createElement('span'); top.className = 'top'; top.append(line('lab', o.label), ...(o.recommended ? [line('best', 'Recommended')] : [])); b.append(top);
+        if (o.means) b.append(line('means', o.means)); if (o.because) b.append(line('because', `Why: ${o.because}`));
+        opts.append(b);
+      }
+      node.append(opts);
+    }
     if (ways.help) { const help = document.createElement('div'); help.className = 'help'; help.textContent = ways.help; node.append(help); }
     if (ways.box) {
       const label = document.createElement('label'); label.className = 'sr'; label.htmlFor = `door-${d.id}`; label.textContent = 'Your answer';
@@ -48,7 +61,7 @@ export function createDoor({ el, app }) {
       btns.append(b);
     }
     const err = document.createElement('div'); err.className = 'err'; err.setAttribute('role', 'alert');
-    node.append(btns, err);
+    if (btns.childElementCount) node.append(btns); node.append(err);
     return node;
   }
 
@@ -84,7 +97,7 @@ export function createDoor({ el, app }) {
     ]);
     if (info.get(d.id) !== rec) return;
     rec.papers = papers?.ok && Array.isArray(papers.data?.papers) ? papers.data.papers : [];
-    rec.sides = sides.map((b, i) => ({ bot: b.id, said: said[i]?.ok ? lastSaid(said[i].data) : null })).filter((x) => x.said);
+    rec.sides = sides.map((b, i) => ({ bot: b.id, said: said[i]?.ok ? lastSaid(said[i].data, d.ticket ?? null) : null })).filter((x) => x.said);
     rec.err = papers && !papers.ok ? papers.why : ''; rec.state = 'read';
     render();
   }
@@ -129,7 +142,7 @@ export function createDoor({ el, app }) {
     let prev = null;
     for (const { d, kind } of open) {
       const bot = d.bot ? st.staff.find((b) => b.id === d.bot) : null;
-      const sig = JSON.stringify([d.question, d.choices, d.blocking, d.kind, bot?.nickname, st.tickets?.[d.ticket]?.code]);
+      const sig = JSON.stringify([d.question, d.choices, d.ask, d.blocking, d.kind, bot?.nickname, st.tickets?.[d.ticket]?.code]);
       let m = made.get(d.id);
       if (!m || m.sig !== sig) { const node = build(d, kind); const typed = m?.node.querySelector('textarea')?.value; if (typed) { const box = node.querySelector('textarea'); if (box) box.value = typed; } if (m) m.node.replaceWith(node); m = { node, sig }; made.set(d.id, m); }
       if (prev ? prev.nextSibling !== m.node : items.firstChild !== m.node) items.insertBefore(m.node, prev ? prev.nextSibling : items.firstChild);
@@ -146,7 +159,7 @@ export function createDoor({ el, app }) {
       // caret where he answers. Shutting them leaves him where he is.
       const row = det.closest('.item'); const id = row.dataset.id; const d = (app.state?.door ?? []).find((x) => x.id === id); if (!d) return;
       if (shown(d)) { shut.add(id); opened.delete(id); render(); return; }
-      shut.delete(id); opened.add(id); info.delete(id); app.toDesk?.(); render();
+      shut.delete(id); opened.add(id); info.delete(id); app.toDesk?.(d); render();
       (row.isConnected ? row : made.get(id)?.node)?.querySelector('textarea')?.focus({ preventScroll: true });
       return;
     }
@@ -158,9 +171,10 @@ export function createDoor({ el, app }) {
     else if (b.dataset.send) { body.text = node.querySelector('textarea').value.trim(); if (!body.text) { err.textContent = 'Write your answer first.'; return; } }
     else if (b.dataset.seen) body.text = 'seen';
     else return;
-    for (const x of node.querySelectorAll('.btns button')) x.disabled = true; err.textContent = ''; // the ways to the bot, the ticket and the details stay open
+    const ways = () => node.querySelectorAll('.btns button, .opts button');
+    for (const x of ways()) x.disabled = true; err.textContent = ''; // the ways to the bot, the ticket and the details stay open
     const r = await post('/api/door/answer', body);
-    if (!r.ok) { for (const x of node.querySelectorAll('.btns button')) x.disabled = false; err.textContent = `Not answered: ${r.why}`; return; }
+    if (!r.ok) { for (const x of ways()) x.disabled = false; err.textContent = `Not answered: ${r.why}`; return; }
     await app.refresh();
   });
 
@@ -169,7 +183,10 @@ export function createDoor({ el, app }) {
   el.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.isComposing || e.keyCode === 229 || !e.target.matches('.item textarea')) return;
     e.preventDefault(); if (e.repeat) return;
-    const send = e.target.closest('.item').querySelector('[data-send], [data-enter]'); if (send && !send.disabled) send.click();
+    // Where every button means something else, Enter picks none of them.
+    const row = e.target.closest('.item'); const send = row.querySelector('[data-send], [data-enter]');
+    if (!send) { row.querySelector('.err').textContent = 'Press one of the buttons. Your note goes with it.'; return; }
+    if (!send.disabled) send.click();
   });
 
   // open(id): the details of that item are open from now on, also away from JB's desk.

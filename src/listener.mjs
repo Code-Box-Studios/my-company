@@ -23,6 +23,7 @@ export function diffTickets(prev, next) {
 
 const STOPS = ['paused', 'backlog'];
 // A status a ticket has only after it was merged to development: its bots are free of it then.
+const GONE_EVERY = 6 * 3_600_000;
 export const MERGED = ['ready for qa', 'approved', 'deployed on qa', 'ready for release', 'done', 'closed'];
 const held = (state, id) => state.tickets?.[id]?.team != null;
 
@@ -97,10 +98,22 @@ export async function listenOnce({ store, clickup, dispatcher, cfg = { repos: []
 
   // A finished ticket that ClickUp shows past the development merge lets its bots go. The list is asked, not the
   // change, so a merge that happened while the company was off is seen too.
+  let reads = 0;
   for (const t of Object.values(store.get().tickets ?? {})) {
     if (t.kept == null || t.team != null || t.stage !== 'built') continue;
     const row = r.rows.find((y) => y.id === t.id);
-    if (row && MERGED.includes(norm(row.status))) await dispatcher.release?.(t.id, `ClickUp shows it as ${norm(row.status)}`);
+    if (row) {
+      if (t.goneReadAt) await store.update((st) => { delete st.tickets[t.id]?.goneReadAt; });
+      if (MERGED.includes(norm(row.status))) await dispatcher.release?.(t.id, `ClickUp shows it as ${norm(row.status)}`);
+      continue;
+    }
+    // It left the list: the list holds no closed ticket and not every status after the merge. It is read by itself,
+    // at most every six hours for one ticket and two in a round (a read that fails is tried at the next round).
+    if (now() - (t.goneReadAt ?? -Infinity) < GONE_EVERY || reads >= 2) continue;
+    reads += 1; const read = await clickup.ticket(t.id, t.id); if (!read.ok) continue;
+    const status = norm(read.ticket.status);
+    if (MERGED.includes(status) || (read.ticket.closedStatuses ?? []).map(norm).includes(status)) await dispatcher.release?.(t.id, `ClickUp shows it as ${status}`);
+    await store.update((st) => { const x = st.tickets[t.id]; if (x) { x.goneReadAt = now(); x.clickupStatus = read.ticket.status; } });
   }
 
   // A rework whose read failed is tried again from the pending list.

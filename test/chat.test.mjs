@@ -224,6 +224,9 @@ test('a bot at its seat is told what its team has taken, so it can say what it w
   assert.equal(mine.cwd, path.join(w.stateDir, 'seats', 'senior-1')); assert.match(mine.prompt, /The tickets your team has taken, newest first/);
   assert.match(mine.prompt, /- OE-1, "[^"]+": you are its Senior\. Its work was finished on \d{4}-\d\d-\d\d\. It waits for JB's review and the merge to development, and your team keeps it until then\./); assert.match(mine.prompt, /\(plan\) A made-up plan in three tasks\./);
   await w.drain(); await say(w.d, w.store, { bot: 'taqa-1', text: 'and you?' }); assert.match(w.runner.calls.at(-1).prompt, /you are its TA\/QA\./); assert.doesNotMatch(w.runner.calls.at(-1).prompt, /A made-up plan in three tasks/); // each bot its own report
+  // a report that is no text is no report: the older one that is stays
+  fs.writeFileSync(path.join(w.t().worktree, '.superpowers/company/OE-1/review-code.json'), JSON.stringify({ result: 'done', summary: { a: 1 } }));
+  await w.drain(); await say(w.d, w.store, { bot: 'senior-1', text: 'and before?' }); assert.doesNotMatch(w.runner.calls.at(-1).prompt, /object Object/);
   await w.drain(); await say(w.d, w.store, { bot: 'junior-3', text: 'and you?' }); assert.match(w.runner.calls.at(-1).prompt, /shows no ticket that your team has taken yet/);
   await w.drain(); await say(w.d, w.store, { bot: 'dev-branch', text: 'and you?' }); assert.doesNotMatch(w.runner.calls.at(-1).prompt, /your team has taken/); // it is never given a ticket
 });

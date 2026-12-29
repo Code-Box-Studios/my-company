@@ -1,0 +1,110 @@
+// What JB is asked at his door, as a card that stands on its own: what is needed from him, why, what each answer
+// does, and which one is recommended. A bot writes the card for its own question; the company writes it for
+// everything else. Nothing here reads a file or changes the state.
+
+const text = (v, max) => { const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : ''; return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
+
+export const SKIP_PICTURES = 'Finish without screenshots';
+export const TAKE_PICTURES = 'Take the screenshots';
+export const FOLLOW_CHECK = 'Follow the TA/QA';
+export const KEEP_PLAN = "Keep the Senior's plan";
+export const ACCEPT_WORK = 'Accept the work as it is';
+export const FIX_WORK = 'Fix what it found';
+
+// The card in a bot's result file. A bot wrote it, so every part is checked and cut to size, and a recommendation
+// counts only when it names one of the options.
+// → { why, options: [{ label, means }], recommended, because } | null when the file holds no more than a question
+export function botAsk(res) {
+  if (!res || typeof res !== 'object') return null;
+  const options = []; const seen = new Set();
+  for (const o of Array.isArray(res.options) ? res.options : []) {
+    const label = text(typeof o === 'string' ? o : o?.label, 80); if (!label || seen.has(label.toLowerCase()) || options.length === 4) continue;
+    seen.add(label.toLowerCase()); options.push({ label, means: text(o?.means, 400) });
+  }
+  if (options.length === 1) options.length = 0; // one option is no choice: JB answers in words
+  const pick = text(res.recommended, 80).toLowerCase(); const recommended = options.find((o) => o.label.toLowerCase() === pick)?.label ?? null;
+  const why = text(res.why, 1500); const because = recommended ? text(res.because, 400) : '';
+  return why || options.length ? { why, options, recommended, because } : null;
+}
+
+// What a step is for, and what was missing when it ended without its proof.
+const STEP = {
+  plan: ['write the plan', 'It ended without a plan.'],
+  'review-plan': ['check the plan', 'It ended without saying whether the plan is good.'],
+  'revise-plan': ['change the plan', 'The TA/QA asked for changes, and the plan is the same as before.'],
+  implement: ['write the code', 'It ended without a change to the code.'],
+  'review-code': ['review the code', 'It ended without saying whether the code is accepted.'],
+  correct: ['correct the code', 'It ended without a change to the code.'],
+  takeover: ['finish the code', 'It ended without a change to the code.'],
+  'double-check': ['check the finished work', 'It ended without a result of the check.'],
+  'fix-instructions': ['write down how to fix what the check found', 'It ended without the instructions.'],
+  fix: ['fix what the check found', 'It ended without a change to the code.'],
+  'answer-junior': ["answer the Junior's question", 'It ended without an answer.'],
+};
+export const doing = (step) => STEP[step]?.[0] ?? `do the step ${step}`;
+
+const NO_RESULT = 'the bot left no result file'; // its words end where its work should be: said as what is missing
+// Why a try at a step was not accepted, in a sentence or two. The bot is told this at its next try, and JB when the
+// second try fails too.
+export function whyFailed(step, facts, turn) {
+  const f = facts ?? {}; const said = text(f.result?.summary, 700); const quote = said ? ` Its own words: "${said}"` : '';
+  if (turn?.error === 'timeout') return `It ran out of time before it was done.${quote}`;
+  if (turn?.error && turn.error !== NO_RESULT) return `It stopped with an error: ${text(turn.error, 400).replace(/[.\s]+$/, '')}.${quote}`;
+  if (f.result?.result === 'failed') return `It says it could not do it.${quote}`;
+  if (step === 'double-check' && f.check === 'clean' && f.visible && !f.pictures) return 'The change can be seen on screen, and there are no screenshots of it.';
+  if (['implement', 'correct', 'fix', 'takeover'].includes(step) && f.changed) return `It changed the code, but the change could not be committed.${quote}`;
+  return `${STEP[step]?.[1] ?? 'It left nothing to go on with.'}${quote}`;
+}
+
+const DROP = { label: 'Drop it', means: 'The bots stop working on this ticket. Its branch stays on this PC.' };
+// What the company's own choices do. A choice that is not here is shown without a line under it.
+const MEANS = {
+  setup: { 'Try again': 'The company sets the ticket up once more.', "Replace them with the company's copies": 'The files that are in the way are overwritten with the files of the company.', 'Leave this ticket to me': 'The bots let go of the ticket. Nothing is changed.' },
+  status: { 'Try again': 'The company tries to move the ticket in ClickUp once more.', 'I moved it myself': 'The company leaves ClickUp alone and goes on.' },
+  'taken-away': { 'Carry on with it': 'The bots go on from where they were stopped.' },
+};
+
+// kind, question: what the company raises at the door. who: the bot's name as JB knows it ("Kevin", "the Senior").
+// → { question, choices, ask }: ask = { type: 'approve' | 'choose' | 'answer', need, why, options: [{ label, means }],
+//   recommended, because, box: 'answer' | 'note' | null }. box 'answer': JB's own words are an answer by themselves.
+//   box 'note': they go along with the button he presses.
+export function askFor({ kind, question, step = null, facts = null, turn = null, who = 'the bot', choices = null }) {
+  const card = (type, need, why, options, recommended, because, box) => ({ question: need, choices: options.length ? options.map((o) => o.label) : null, ask: { type, need, why, options, recommended, because, box } });
+  const Who = who.charAt(0).toUpperCase() + who.slice(1);
+  if (kind === 'question') {
+    const own = facts?.result?.ask ?? null; const q = String(question ?? '').trim();
+    return card(own?.options.length ? 'choose' : 'answer', q, own?.why || (text(facts?.result?.summary, 700) !== text(q, 700) ? text(facts?.result?.summary, 700) : ''), own?.options ?? [], own?.recommended ?? null, own?.because ?? '', 'answer');
+  }
+  if (kind === 'pictures') {
+    const reason = text(facts?.noPictures, 500).replace(/[.\s]+$/, '');
+    return card('approve', 'OK to finish this ticket without screenshots?',
+      `The work was checked and no issue is open. Only the screenshots are missing${reason ? `: ${reason}` : ''}. So nobody has looked yet at how the change appears on screen.`,
+      [{ label: SKIP_PICTURES, means: 'The ticket moves to dev review now, and the bots do not ask for its screenshots again.' }, { label: TAKE_PICTURES, means: `${Who} runs the whole check again and tries the screenshots once more. What you write below goes with it.` }, DROP],
+      SKIP_PICTURES, 'the check itself is done, and you can look at the screens yourself at dev review.', 'note');
+  }
+  if (kind === 'deadlock') {
+    const onPlan = step !== 'double-check'; const n = (onPlan ? facts?.planPoints : facts?.checkPoints) ?? 0; const open = n ? `${n} point${n === 1 ? '' : 's'}` : 'some points';
+    return onPlan
+      ? card('choose', 'Whose plan do we follow? The Senior and the TA/QA do not agree.', `After three rounds the TA/QA still wants ${open} changed in the plan. No code is written yet. The points are listed under Details.`,
+        [{ label: FOLLOW_CHECK, means: 'The Senior changes the plan to every point that is listed, and the TA/QA checks it again.' }, { label: KEEP_PLAN, means: 'The plan is taken as it is, and the Junior starts on the code.' }, DROP],
+        FOLLOW_CHECK, 'a change to the plan costs little now, and more once the code is written.', 'answer')
+      : card('choose', 'Fix it once more, or accept it? The check still finds issues.', `The work was fixed twice, and the TA/QA still finds ${open}. They are listed under Details.`,
+        [{ label: FIX_WORK, means: 'The Senior and the Junior fix every point that is listed, and the TA/QA checks it again.' }, { label: ACCEPT_WORK, means: 'The ticket moves to dev review with these issues still in it.' }, DROP],
+        FIX_WORK, 'the issues would otherwise reach your tester.', 'answer');
+  }
+  if (kind === 'failed' && step && STEP[step]) {
+    const error = Boolean(turn?.error) && turn.error !== NO_RESULT;
+    return card('choose', `How should ${who} go on? It failed twice to ${doing(step)}.`, `The last try: ${whyFailed(step, facts, turn)}`,
+      [{ label: 'Try again', means: `${Who} does this step once more. What you write below goes with it.` }, DROP],
+      'Try again', error ? 'an error is often gone at the next try. The work so far is kept.' : 'the work so far is kept. A line from you on what to do differently helps: the same try failed twice.', 'note');
+  }
+  // Everything else is a sentence of the company with fixed choices.
+  const options = (choices ?? []).map((label) => (label === DROP.label ? DROP : { label, means: MEANS[kind]?.[label] ?? '' }));
+  const need = String(question ?? '').trim();
+  return { question: need, choices, ask: options.length ? { type: 'choose', need, why: '', options, recommended: options[0].label === 'Try again' ? 'Try again' : null, because: '', box: kind === 'failed' ? 'note' : null } : null };
+}
+
+// What JB answered, as the words a bot gets: the option he pressed, with what he wrote. An option of the company's
+// own is written out, so that the bot is told what to do and not only what the button said.
+const TOLD = { [FOLLOW_CHECK]: 'Follow the TA/QA: change the plan to every point it lists.', [FIX_WORK]: 'Fix every issue the double check lists.', [TAKE_PICTURES]: 'Take the screenshots.' };
+export const saidOf = (answer) => [answer?.choice ? TOLD[answer.choice] ?? `${answer.choice}${/[.!?]$/.test(answer.choice) ? '' : '.'}` : '', answer?.text ?? ''].filter(Boolean).join(' ');

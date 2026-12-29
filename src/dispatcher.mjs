@@ -14,6 +14,7 @@ import { worktreeGit, repoGit } from './gitrun.mjs';
 import { STEPS, nextMove, placeTicket } from './stages.mjs';
 import { INSTRUCTIONS_MAX, brief, seatBrief, whileWorking } from './briefs.mjs';
 import { readFacts, ticketDir, FILES, clear, sha, readCapped } from './handoff.mjs';
+import { askFor, saidOf, whyFailed, SKIP_PICTURES, TAKE_PICTURES, KEEP_PLAN, ACCEPT_WORK } from './asks.mjs';
 import { team, teamFor, settings, bot as staffBot, nameOf, writable } from './staff.mjs';
 import { setStatus, owned } from './status.mjs';
 import { raise, find } from './door.mjs';
@@ -82,9 +83,14 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   const pend = async (id, what, why) => { await patch(id, (t) => { t.pending = { what, why }; }); return 'wait'; };
   const record = (type, more) => store.log({ type, ...more }).catch(() => {});
 
-  // A blocking item at the CEO door, and the ticket waits behind it.
-  async function toDoor(t, kind, question, { choices = null, bot = null } = {}) {
-    const id = await raise(store, { ticket: t.id, bot, kind, question: `${t.code}: ${question}`, choices, blocking: true }, now());
+  // A bot as JB knows it: its nickname, else its role.
+  const whoOf = (id) => nameOf(store.get(), id) ?? ({ senior: 'the Senior', junior: 'the Junior', taqa: 'the TA/QA' })[staffBot(id)?.role] ?? 'the bot';
+
+  // A blocking item at the CEO door, and the ticket waits behind it. The card says what JB is asked, why, what each
+  // answer does and which one is recommended (src/asks.mjs).
+  async function toDoor(t, kind, question, { choices = null, bot = null, step = null, facts = null, turn = null } = {}) {
+    const card = askFor({ kind, question, choices, step, facts, turn, who: whoOf(bot) });
+    const id = await raise(store, { ticket: t.id, bot, kind, question: `${t.code}: ${card.question}`, choices: card.choices, ask: card.ask, blocking: true }, now());
     // A ticket that is on hold stays behind the hold's own item: answering this one must not let it go.
     await patch(t.id, (x) => { if (!x.waiting?.hold) x.waiting = { ...(x.waiting?.jb ? { jb: true } : {}), door: id }; x.pending = null; });
     emit({ type: 'door', id, ticket: t.id });
@@ -208,7 +214,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     await store.update((st) => {
       const t = st.tickets[id];
       if (!t || t.stage !== 'built' || t.team != null) return;
-      Object.assign(t, { stage: 'queued', returning: 'rework', reworkNote: clip(note, 8000), rounds: {}, asks: 0, failures: 0, attempts: {}, step: null, returnTo: null, why: null, returnedAt: now() });
+      Object.assign(t, { stage: 'queued', returning: 'rework', reworkNote: clip(note, 8000), rounds: {}, asks: 0, failures: 0, taken: null, lastTry: null, askedPictures: false, attempts: {}, step: null, returnTo: null, why: null, returnedAt: now() });
       done = true;
     });
     if (done) { emit({ type: 'ticket', id }); again(); }
@@ -537,6 +543,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         code: t.code, title: t.title, ticketText: t.text, worktree: wt, repoName: repo.name, memoryPreamble: memory?.preamble(repo) ?? '', attempt, planSha: planShaAtStart, head: headAtStart, base: t.base,
         round: step === 'revise-plan' ? t.rounds?.plan : step === 'correct' ? t.rounds?.code : t.rounds?.check, reworkNote: step === 'plan' ? t.reworkNote : null, run: repo.run, role,
         answer: t.answer ?? null, question: t.question ?? null, answered: Boolean(t.answered), messages: messages.map((m) => m.text), nickname: nameOf(store.get(), b.id), clickupDir, instructions: tk(t.id)?.instructions?.text ?? null,
+        lastTry: t.failures && !due ? t.lastTry ?? null : null, noPictures: Boolean(t.taken?.pictures),
       });
       const turn = runner.startTurn({
         bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', ctx: ctxOf(t, repo), cwd: wt, prompt, attempt, sessionId, resume, model: s.model, effort: s.effort,
@@ -564,7 +571,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       if (r.busy) return pend(t.id, `the ${step} step`, r.why);
       // The CLI could not be started at all. That is a failed attempt of the step.
       const fails = (tk(t.id)?.failures ?? 0) + 1;
-      if (fails >= 2) return toDoor(t, 'failed', `The ${step} step could not be started twice (${r.why}). Say how to go on.`, { bot: b.id, choices: ['Try again', 'Drop it'] });
+      if (fails >= 2) return toDoor(t, 'failed', `The ${step} step could not be started twice (${r.why}). Say how to go on.`, { bot: b.id, step, turn: { error: `it could not be started: ${r.why}` }, choices: ['Try again', 'Drop it'] });
       await patch(t.id, (x) => { x.failures = fails; });
       return 'wait';
     }
@@ -583,7 +590,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     try { return git.commitAll(t.worktree, file); } finally { fs.rmSync(file, { force: true }); }
   }
 
-  const factsOf = (t, more = {}) => readFacts(t.worktree, t.code, { proven: t.attempts ?? {}, base: t.base, uiGlobs: repoOf(t)?.uiGlobs ?? [], headAtStart: t.base, ...more });
+  const factsOf = (t, more = {}) => readFacts(t.worktree, t.code, { proven: t.attempts ?? {}, base: t.base, uiGlobs: repoOf(t)?.uiGlobs ?? [], headAtStart: t.base, taken: t.taken ?? {}, ...more });
 
   async function fileNotes(t, repo, attempt, botId) {
     if (!memory) return;
@@ -688,12 +695,12 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     if (move.escalate) {
       const question = move.escalate.question;
       await settle((x, st) => { common(x, st); if (move.escalate.kind === 'question') x.question = question; });
-      return toDoor(tk(t.id), move.escalate.kind, question, { bot: t.turn.bot, choices: move.escalate.kind === 'question' ? null : ['Try again', 'Drop it'] });
+      return toDoor(tk(t.id), move.escalate.kind, question, { bot: t.turn.bot, step, facts, turn: view, choices: move.escalate.kind === 'question' ? null : ['Try again', 'Drop it'] });
     }
     await settle((x, st) => {
       common(x, st);
-      if (move.retry) { x.failures = (x.failures ?? 0) + 1; return; }
-      x.failures = 0;
+      if (move.retry) { x.failures = (x.failures ?? 0) + 1; x.lastTry = whyFailed(step, facts, view); return; } // the next try is told what was missing
+      x.failures = 0; x.lastTry = null;
       if (move.finish) { x.stage = 'finish'; x.step = null; x.answer = null; x.question = null; x.answered = false; return; }
       x.answered = step === 'answer-junior'; // the Junior goes back to its step and finds the answer file
       x.question = move.step === 'answer-junior' ? (facts.result?.question || facts.result?.summary || '') : null;
@@ -718,8 +725,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   // ---------- JB's answers ----------
 
   async function answered(t, item) {
-    const choice = item.answer.choice; const said = item.answer.text || choice || '';
-    if (DROP.has(choice)) {
+    const choice = item.answer.choice; const words = item.answer.text; const said = saidOf(item.answer) || '';
+    if (DROP.has(choice) && item.kind !== 'question') { // a bot's own option may be called anything
       await patch(t.id, (x, st) => {
         Object.assign(x, { stage: 'dropped', team: null, kept: null, step: null, waiting: null, pending: null, why: 'JB dropped it' }); // its bots are free of it
         for (const m of st.chat ?? []) if (m.ticket === t.id && m.state === 'waiting') m.state = 'failed'; // no bot will read them now
@@ -727,10 +734,28 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       emit({ type: 'ticket', id: t.id });
       return 'wait';
     }
+    // What JB decides himself: finish without screenshots, take the plan, take the work. It is kept on the ticket, and
+    // the ticket is placed again by its facts with that decision among them.
+    let taken = null;
+    if (item.kind === 'pictures' && choice === SKIP_PICTURES) taken = { pictures: true };
+    else if (item.kind === 'deadlock' && choice === KEEP_PLAN) taken = { plan: sha(path.join(ticketDir(t.worktree, t.code), FILES.plan)) };
+    else if (item.kind === 'deadlock' && choice === ACCEPT_WORK) taken = { work: git.head(t.worktree) };
+    if (taken) {
+      taken = { ...t.taken, ...taken }; const at = placeTicket(factsOf({ ...t, taken }), t, repoOf(t));
+      record('decided', { ticket: t.id, choice });
+      await patch(t.id, (x) => {
+        x.waiting = x.waiting?.jb ? { jb: true } : null; x.pending = null; x.taken = taken; x.failures = 0; x.lastTry = null; x.asks = 0; x.returnTo = null;
+        x.answer = words ? { question: item.question, text: said } : null;
+        Object.assign(x, at === 'finish' ? { stage: 'finish', step: null, answer: null } : { step: at });
+      });
+      emit({ type: 'ticket', id: t.id });
+      return 'again';
+    }
     await patch(t.id, (x) => {
       x.waiting = x.waiting?.jb ? { jb: true } : null; x.pending = null;
       if (item.kind === 'question') { x.answer = { question: x.question ?? item.question, text: said }; x.contextDue = item.id; } // JB may have added to the ticket: it is read again first
-      else if (item.kind === 'failed') { x.failures = 0; if (item.answer.text) x.answer = { question: item.question, text: item.answer.text }; }
+      else if (item.kind === 'failed') { x.failures = 0; if (words) x.answer = { question: item.question, text: words }; }
+      else if (item.kind === 'pictures') { x.failures = 0; x.askedPictures = true; x.answer = { question: item.question, text: choice === TAKE_PICTURES ? said : words }; } // the check runs again, with his words
       else if (item.kind === 'deadlock') {
         // JB's word goes to the Senior, and the rounds start again.
         if (x.step === 'review-plan') { x.step = 'revise-plan'; x.rounds = { ...x.rounds, plan: 0 }; } else if (x.step === 'double-check') { x.step = 'fix-instructions'; x.rounds = { ...x.rounds, check: 0 }; }
@@ -835,7 +860,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         const file = path.join(dir, `${step}.json`); let at = 0; try { at = fs.lstatSync(file).mtimeMs; } catch { continue; }
         if (best && at <= best.at) continue;
         const r = readCapped(t.worktree, file, 20_000); if (!r || r.clipped) continue;
-        let said = ''; try { said = String(JSON.parse(r.text)?.summary ?? ''); } catch { continue; }
+        let said = ''; try { said = JSON.parse(r.text)?.summary; } catch { continue; } if (typeof said !== 'string') continue;
         if (said.trim()) best = { at, text: `(${step}) ${said.trim().slice(0, 600)}` };
       }
       return best?.text ?? '';

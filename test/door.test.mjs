@@ -53,15 +53,19 @@ test('of two earlier answers the later one is shown, and an answer given after t
   const c = await asks(s, { question: 'C?' }, 500); assert.deepEqual(open(s.get()).find((d) => d.id === c).after, { text: 'second', at: 400 });
   const early = await asks(s, { question: 'D?', key: 'k2' }, 350); assert.deepEqual(open(s.get()).find((d) => d.id === early).after, { text: 'first', at: 200 }); // raised at 350: the answer of 400 came later
 });
-test('only a question answered with words counts: not a failure or a note of the same bot, not another bot, not another ticket, not a button', async () => {
+test('only an answered question counts: not a failure or a note of the same bot, not another bot, not another ticket', async () => {
   const s = await fresh();
   await answer(s, await raise(s, q({ kind: 'failed', question: 'The turn failed' }), 100), { text: 'Try it with less' }, 110);
   await answer(s, await raise(s, q({ kind: 'note', blocking: false, question: 'FYI' }), 120), { text: 'seen' }, 130);
   await answer(s, await asks(s, { bot: 'senior-2' }, 140), { text: 'for another bot' }, 150);
   await answer(s, await asks(s, { ticket: 't2' }, 160), { text: 'for another ticket' }, 170);
-  await answer(s, await asks(s, { choices: ['Blue', 'Green'] }, 180), { choice: 'Blue' }, 190);
   const mine = await asks(s, { question: 'And now?' }, 300); assert.equal('after' in open(s.get()).find((d) => d.id === mine), false);
   const noBot = await raise(s, q({ bot: null, key: 'x', question: 'From the Dispatcher' }), 310); assert.equal('after' in open(s.get()).find((d) => d.id === noBot), false);
+});
+test('a question answered with one of its options counts too, with the words JB added to it', async () => {
+  const s = await fresh(); const pick = { choices: ['Blue', 'Green'] };
+  await answer(s, await asks(s, pick, 100), { choice: 'Blue' }, 110); await asks(s, { question: 'And now?' }, 120); assert.deepEqual(open(s.get())[0].after, { text: 'Blue.', at: 110 });
+  const z = await fresh(); await answer(z, await asks(z, pick, 100), { choice: 'Green', text: 'but darker' }, 110); await asks(z, { question: 'And now?' }, 120); assert.equal(open(z.get())[0].after.text, 'Green. but darker');
 });
 test('an answer of 6000 characters comes whole, and the order of the door is as before', async () => {
   const s = await fresh(); const long = 'word '.repeat(1200).trim(); assert.equal(long.length, 5999); const whole = `${long}!`;

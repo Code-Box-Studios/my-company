@@ -6,7 +6,7 @@ import { botScreen } from './bot-screen.js';
 import { limitRows } from './limits.js';
 import { brandHtml } from './brand.js';
 import { povState } from './pov.js';
-import { followTarget, followWords } from './follow.js';
+import { followTarget, followWords, deskHolds } from './follow.js';
 import { campus, standOf } from './campus.js';
 import { createTickets } from './tickets.js';
 import { createTicketDetail } from './ticket-detail.js';
@@ -259,8 +259,9 @@ function followStep(first = false) {
   const f = app.follow; if (!f) return;
   const st = app.state; const t = st?.tickets?.[f.ticket]; const at = followTarget(t, st?.staff, f.bot); const code = t?.code ?? f.code ?? 'The ticket';
   if (at.over) { app.follow = null; said(`${code} is ${followWords(at.state)[0]}. You no longer follow it.`); renderViews(); if (tab === 'tickets') tickets.redraw(); return; }
-  const moved = Boolean(at.bot) && at.bot !== f.bot; const changed = moved || at.state !== f.state; f.state = at.state; f.code = code;
-  if (at.bot && (moved || app.selected !== at.bot)) {
+  const held = deskHolds(app.selected, f.item, st?.door); if (!held) f.item = null;
+  const moved = !held && Boolean(at.bot) && at.bot !== f.bot; const changed = moved || at.state !== f.state; f.state = at.state; f.code = code;
+  if (!held && at.bot && (moved || app.selected !== at.bot)) {
     const was = f.bot; f.bot = at.bot; const b = st.staff.find((x) => x.id === at.bot);
     if (was && moved) said(`${code} went on to ${nameWithRole(b)}${b?.step ? `: ${b.step}` : ''}. Your view went with it.`);
     select(at.bot, { following: true });
@@ -283,7 +284,11 @@ function openTicket(id) { if (narrow()) { drawer('left', false); drawer('right',
 app.select = select; app.openTicket = openTicket; app.followTicket = followTicket;
 // JB's own desk: his eyes, his screen, and "Needs you" with everything open. On a narrow window the view stays as it
 // is, because taking a view shuts the drawer he answers in.
-app.toDesk = ({ following = false } = {}) => { if (!narrow() && app.selected !== 'ceo') select('ceo', { following }); };
+// item: what he goes there for. When it is about the ticket he follows, he goes on following it after his answer.
+app.toDesk = (item = null) => {
+  if (narrow()) return; const f = app.follow && item?.ticket && app.follow.ticket === item.ticket ? app.follow : null;
+  if (f) f.item = item.id; if (app.selected !== 'ceo') select('ceo', { following: Boolean(f) });
+};
 // A bot that newly needs JB brings him to his desk with that item open. What already waited when the page opened
 // brings him nowhere, and neither does anything while he writes or has a dialog open: then one line says who waits.
 let doorKnown = null;
@@ -295,7 +300,7 @@ function needsYou(st) {
   const b = st.staff?.find((x) => x.id === d.bot); const code = st.tickets?.[d.ticket]?.code; const who = `${b ? nameWithRole(b) : 'The company'} needs you${code ? ` on ${code}` : ''}.`;
   const a = document.activeElement; const writing = Boolean(a && (/^(TEXTAREA|SELECT)$/.test(a.tagName) || (a.tagName === 'INPUT' && !/^(button|checkbox|radio|range)$/.test(a.type)) || a.isContentEditable));
   if (writing || document.querySelector('dialog[open]') || narrow()) return said(`${who} It is in "Needs you".`);
-  door.open(d.id); app.toDesk({ following: Boolean(app.follow && app.follow.ticket === d.ticket) }); door.render();
+  door.open(d.id); app.toDesk(d); door.render();
   said(`${who} You are at your desk: the details and your answer are top right.`);
 }
 app.doingOf = (id) => floor?.doingOf(id) ?? null;

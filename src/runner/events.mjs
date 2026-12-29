@@ -53,14 +53,15 @@ const SHAPES = [
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?/g,
   /\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{16,}|pk_[A-Za-z0-9_]{16,}|xox[abeprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,})/g,
 ];
+const VALUE = `"(?:[^"\\\\]|\\\\[\\s\\S])*(?:"|$)|'[^']*(?:'|$)`; // a quoted value may run over lines, and one that is never closed ends with the text
 export function redact(text) {
   let s = String(text ?? '');
   s = s.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@:'"]*:[^\s/@'"]*@/gi, `$1${MASK}@`);
   s = s.replace(/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{6,}/g, `$1 ${MASK}`);
   for (const shape of SHAPES) s = s.replace(shape, MASK);
-  s = s.replace(new RegExp(`(${NAME}=)("[^"]*"|'[^']*'|[^\\s"'&;|)]+)`, 'gi'), `$1${MASK}`);
-  s = s.replace(new RegExp(`(["']?${NAME}["']?\\s*:\\s+)("[^"]*"|'[^']*'|[^"'\\n,}]+)`, 'gi'), `$1${MASK}`);
-  s = s.replace(new RegExp(`(--?${NAME}\\s+)("[^"]*"|'[^']*'|[^\\s-]\\S*)`, 'gi'), `$1${MASK}`);
+  s = s.replace(new RegExp(`(${NAME}=)(${VALUE}|[^\\s"'&;|)]+)`, 'gi'), `$1${MASK}`);
+  s = s.replace(new RegExp(`(["']?${NAME}["']?\\s*:\\s+)(${VALUE}|[^"'\\n,}]+)`, 'gi'), `$1${MASK}`);
+  s = s.replace(new RegExp(`(--?${NAME}\\s+)(${VALUE}|[^\\s-]\\S*)`, 'gi'), `$1${MASK}`);
   s = s.replace(/(\s(?:-u|--user)\s+["']?[^\s:'"]+:)[^\s'"]+/g, `$1${MASK}`);
   return s.replace(/\b(?=[A-Za-z0-9+=]*[0-9])(?=[A-Za-z0-9+=]*[A-Za-z])[A-Za-z0-9+=]{32,}/g, (run) => (/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(run) ? `${run.slice(0, 7)}…` : MASK));
 }
@@ -69,9 +70,11 @@ export function redact(text) {
 // What a command writes into a file (a here-document) is not part of the line.
 export const COMMAND_MAX = 400;
 export function commandLine(command, max = COMMAND_MAX) {
-  const lines = unwrap(command).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  if (!lines.length) return '';
-  const first = redact(lines[0]).replace(/\s+/g, ' ').trim(); const more = lines.length - 1;
+  // The whole command is masked before it is cut to its first line: a secret that goes on over the next line has its
+  // end there. How many more lines there are is counted in the command itself.
+  const whole = unwrap(command); const count = whole.split(/\r?\n/).filter((l) => l.trim()).length;
+  if (!count) return '';
+  const first = redact(whole).split(/\r?\n/).map((l) => l.trim()).find(Boolean).replace(/\s+/g, ' ').trim(); const more = count - 1;
   return `${first.length > max ? `${first.slice(0, max - 1)}…` : first}${more ? ` … (+${more} ${more === 1 ? 'line' : 'lines'})` : ''}`;
 }
 // → { line } for a call that runs a command, {} for any other call.

@@ -61,6 +61,13 @@ const QUESTIONS = {
   'demo-question': 'The ticket does not say how long a remembered session lasts. Keep the 24 hours of today, or use the 30 days of the v2 sign-in flow?',
   'demo-ask': 'Which file format should the Export button give: CSV, or an Excel file?',
 };
+// The card that goes with a question: why it is asked, the ways to answer, and the one the bot would take. The other
+// questions come without one, so that the demo shows a plain question too.
+const CARDS = {
+  'demo-question': { why: 'The switch works either way. Only the length of the session is open, and it decides how often people sign in again.',
+    options: [{ label: 'Use 30 days', means: 'Whoever switches it on stays signed in for a month, also on a shared computer.' }, { label: 'Keep 24 hours', means: 'The switch changes little: people sign in again the next day.' }],
+    recommended: 'Use 30 days', because: 'the ticket was opened because people sign in every morning, and 24 hours does not change that.' },
+};
 const COMMENTS = {
   'demo-handmade': [{ id: 'c1', comment_text: 'Still month first on the printed receipt, see the second page. Screen is fine.', user: { id: 9, username: 'QA Dana' }, date: String(Date.now() - 3 * 3_600_000) }],
   'demo-guide-be': [{ id: '7001', comment_text: 'The endpoint gives 24-hour times, like "09:00". Show them as the shop writes them: "9 am".', user: { id: 14, username: 'Backend Sam' }, date: String(Date.now() - 2 * DAY) }],
@@ -213,7 +220,7 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
   async function leave(o, { verdict, blocked } = {}) {
     const code = codeOf(o); if (!code) return;
     const dir = ticketDir(o.cwd, code); const head = git(o.cwd, 'rev-parse', 'HEAD'); const title = TICKETS[o.ticket]?.name.replace(/^\[[^\]]+\]\s*/, '') ?? code;
-    if (blocked) { put(dir, `${o.step}.json`, { result: 'blocked', summary: 'A question for JB.', question: blocked }); return; }
+    if (blocked) { put(dir, `${o.step}.json`, { result: 'blocked', summary: 'A question for JB.', question: blocked, ...(blocked === QUESTIONS[o.ticket] ? CARDS[o.ticket] ?? {} : {}) }); return; }
     const planSha = () => crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, FILES.plan))).digest('hex');
     switch (o.step) {
       case 'plan': case 'revise-plan': put(dir, FILES.plan, `# Plan for ${code}: ${title}\n\n1. Read the code the ticket names.\n2. Make the change in ${(EDITS[o.ticket] ?? []).map((e) => `\`${e.file}\``).join(', ') || 'the files it names'}.\n3. Run the tests.\n\nWritten in ${o.step}, attempt ${o.attempt}.\n`); break;

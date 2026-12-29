@@ -1,17 +1,18 @@
 // The CEO door: everything the bots need JB for. One list in the state; an item stays until JB answers it.
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { saidOf } from './asks.mjs';
 
-// item = { ticket, bot, kind, key?, question, choices?, blocking }. Raising again for the same ticket, kind and key
+// item = { ticket, bot, kind, key?, question, choices?, ask?, blocking }. ask: the card JB reads (src/asks.mjs). Raising again for the same ticket, kind and key
 // while the first is unanswered keeps the one item (with the newest words) and gives its id back.
 export async function raise(store, item, now = Date.now()) {
   let id;
   await store.update((s) => {
     s.door ??= [];
     const same = s.door.find((d) => !d.answer && d.ticket === (item.ticket ?? null) && d.kind === item.kind && (d.key ?? null) === (item.key ?? null));
-    if (same) { id = same.id; same.question = item.question; same.choices = item.choices ?? null; same.blocking = Boolean(item.blocking) || same.blocking; return; }
+    if (same) { id = same.id; same.question = item.question; same.choices = item.choices ?? null; if (item.ask) same.ask = item.ask; else delete same.ask; same.blocking = Boolean(item.blocking) || same.blocking; return; }
     id = `door-${crypto.randomUUID()}`;
-    s.door.push({ id, ticket: item.ticket ?? null, bot: item.bot ?? null, kind: item.kind, ...(item.key ? { key: item.key } : {}), question: String(item.question ?? ''), choices: item.choices ?? null, blocking: Boolean(item.blocking), raisedAt: now, answer: null });
+    s.door.push({ id, ticket: item.ticket ?? null, bot: item.bot ?? null, kind: item.kind, ...(item.key ? { key: item.key } : {}), question: String(item.question ?? ''), choices: item.choices ?? null, ...(item.ask ? { ask: item.ask } : {}), blocking: Boolean(item.blocking), raisedAt: now, answer: null });
   });
   return id;
 }
@@ -34,15 +35,15 @@ export async function answer(store, id, { text, choice } = {}, now = Date.now())
 // Unanswered items: the blocking ones first, then the oldest first.
 // A bot's question that comes after words JB already gave the same bot on the same ticket carries them:
 // after = { text, at }, the most recent such answer, whole. With it the page can show a second question as what it
-// is, and not as the first one asked again. Only a question answered with words counts: a button, a note that
-// was seen, or a failure JB answered say nothing the next question follows from.
+// is, and not as the first one asked again. Only a question counts, answered in words or with one of its options: a
+// note that was seen, or a failure JB answered, say nothing the next question follows from.
 export function open(state) {
   const all = state?.door ?? [];
   const after = (d) => {
     if (d.kind !== 'question' || !d.bot || d.ticket == null) return null;
     let last = null;
-    for (const x of all) if (x !== d && x.kind === 'question' && x.ticket === d.ticket && x.bot === d.bot && x.answer?.text && x.answer.at <= d.raisedAt && (!last || x.answer.at > last.answer.at)) last = x;
-    return last ? { text: last.answer.text, at: last.answer.at } : null;
+    for (const x of all) if (x !== d && x.kind === 'question' && x.ticket === d.ticket && x.bot === d.bot && (x.answer?.text || x.answer?.choice) && x.answer.at <= d.raisedAt && (!last || x.answer.at > last.answer.at)) last = x;
+    return last ? { text: saidOf(last.answer), at: last.answer.at } : null;
   };
   return all.map((d, i) => [d, i]).filter(([d]) => !d.answer)
     .sort(([a, i], [b, j]) => Number(b.blocking) - Number(a.blocking) || a.raisedAt - b.raisedAt || i - j)

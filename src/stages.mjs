@@ -58,13 +58,18 @@ export function nextMove(ticket, facts, cfg, turn) {
 
   if (!def) return { escalate: { kind: 'failed', question: `The ticket is at a step the company does not know: ${step}.` } };
   // A turn that ended not ok, or that says it failed, is a failed attempt whatever files it left.
-  if (!turn?.ok || f.result?.result === 'failed') return failed();
-  if (f.result?.result === 'blocked') {
+  // One that says it failed and puts a question asks it: the question is the way on, and a second try is not.
+  const asksJb = f.result?.result === 'blocked' || (f.result?.result === 'failed' && Boolean(f.result.question?.trim()));
+  if (!turn?.ok || (f.result?.result === 'failed' && !asksJb)) return failed();
+  if (asksJb) {
     const question = f.result.question || f.result.summary || 'The bot stopped and gave no question.';
     if (def.bot !== 'junior') return { escalate: { kind: 'question', question } };
     // A Junior asks its Senior. The third question in one step hands the code to the Senior.
     return asks >= 2 ? go('takeover') : go('answer-junior', { asks: asks + 1, returnTo: step });
   }
+  // The work is clean and only its pictures are missing. That is no failed check: when the TA/QA says why there are
+  // none, or left them out twice (once, when JB has been asked before), JB decides whether the ticket finishes without them.
+  if (step === 'double-check' && f.check === 'clean' && f.visible && !f.pictures) return f.noPictures || ticket.askedPictures || (ticket.failures ?? 0) >= 1 ? { escalate: { kind: 'pictures', question: 'OK to finish this ticket without screenshots?' } } : { retry: true };
   if (!def.needs(f)) return failed(); // talk without proof
 
   switch (step) {

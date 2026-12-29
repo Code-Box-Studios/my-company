@@ -30,12 +30,32 @@ export function shortName(bot) {
 
 const ORDER = ['approve', 'ask', 'note'];
 // An item JB decides with a button is an approval, one he answers in words is a question, the rest are notes.
-export const kindOf = (item) => (!item.blocking ? 'note' : Array.isArray(item.choices) && item.choices.length ? 'approve' : 'ask');
+export const kindOf = (item) => (!item.blocking ? 'note' : item.ask?.type === 'answer' ? 'ask' : Array.isArray(item.choices) && item.choices.length ? 'approve' : 'ask');
 // How JB answers one item at his door. A fixed choice is a button; a bot's question gets a box. Two kinds take
 // both, because the company gives JB's words to the bot: a plan or a double check the bots could not agree on
 // (his decision goes to the Senior), and a step that failed (his words go along with the new try).
 // → { help, box: null | { placeholder }, buttons: [{ label, choice?, send?, seen?, pri?, enter?, withText?, title? }] }
+// An item with a card (`ask`) gives more: `word` (what is wanted of JB: his approval, his choice, his answer), `why`,
+// and `options`: the ways to answer, each with what it does, the recommended one with the reason. Dropping the ticket
+// is never one of them: it stands apart, as a small button.
+const ASKS = { approve: 'Approve', choose: 'Choose', answer: 'Answer' };
+function cardWays(d) {
+  const a = d.ask; const withText = Boolean(a.box);
+  const all = Array.isArray(a.options) ? a.options.filter((o) => o && typeof o.label === 'string') : [];
+  const options = all.filter((o) => o.label !== 'Drop it').map((o) => {
+    const rec = o.label === a.recommended;
+    return { label: o.label, choice: o.label, means: o.means || '', recommended: rec, because: rec ? a.because || '' : '', withText, ...(rec && d.kind === 'failed' ? { enter: true } : {}) };
+  });
+  const drop = all.find((o) => o.label === 'Drop it');
+  const enter = options.some((o) => o.enter);
+  const box = a.box === 'answer' ? { placeholder: options.length ? 'Or say it in your own words. Enter sends.' : 'Your answer. Enter sends, Shift+Enter makes a new line.' }
+    : a.box === 'note' ? { placeholder: enter ? 'Optional: what to do differently. Enter tries again.' : 'Optional: a note that goes with the button you press.' } : null;
+  const buttons = [...(a.box === 'answer' ? [{ label: options.length ? 'Send my own words' : 'Send answer', send: true, ...(options.length ? {} : { pri: true }) }] : []),
+    ...(drop ? [{ label: 'Drop the ticket', choice: 'Drop it', withText, title: drop.means || '' }] : [])];
+  return { word: ASKS[a.type] ?? 'Answer', why: a.why || '', options, help: '', box, buttons };
+}
 export function answerWays(d) {
+  if (d?.blocking && d.ask) return cardWays(d);
   const choices = Array.isArray(d?.choices) ? d.choices : []; const has = (c) => choices.includes(c);
   const drop = has('Drop it') ? [{ label: 'Drop the ticket', choice: 'Drop it', title: 'The bots stop working on this ticket. Its branch stays on disk.' }] : [];
   if (d?.kind === 'deadlock') return {
@@ -52,11 +72,13 @@ export function answerWays(d) {
   if (d?.blocking) return { help: '', box: { placeholder: 'Your answer. Enter sends, Shift+Enter makes a new line.' }, buttons: [{ label: 'Send answer', send: true, pri: true }] };
   return { help: '', box: null, buttons: [{ label: 'OK, seen', seen: true }] };
 }
-// The newest words a bot said, from what /api/bot gives. → { text, at } | null
-export function lastSaid(data) {
-  const ev = Array.isArray(data?.events) ? data.events : [];
-  for (let i = ev.length - 1; i >= 0; i -= 1) if (ev[i]?.kind === 'say' && typeof ev[i].text === 'string' && ev[i].text.trim()) return { text: ev[i].text.trim(), at: Number(ev[i].at) || 0 };
-  const say = typeof data?.feed?.say === 'string' ? data.feed.say.trim() : '';
+// The newest words a bot said on a ticket, from what /api/bot gives. What it said on another ticket says nothing about
+// the item JB reads, so it is left out. An item of no ticket takes the words that belong to none.
+// → { text, at } | null
+export function lastSaid(data, ticket = null) {
+  const ev = Array.isArray(data?.events) ? data.events : []; const on = (x) => (x?.ticket ?? null) === (ticket ?? null);
+  for (let i = ev.length - 1; i >= 0; i -= 1) if (ev[i]?.kind === 'say' && on(ev[i]) && typeof ev[i].text === 'string' && ev[i].text.trim()) return { text: ev[i].text.trim(), at: Number(ev[i].at) || 0 };
+  const say = on(data?.feed) && typeof data?.feed?.say === 'string' ? data.feed.say.trim() : '';
   return say ? { text: say, at: Number(data.feed.endedAt ?? data.feed.startedAt) || 0 } : null;
 }
 // Whose last words say what an item is about: the bot that raised it, and for work the bots could not agree on

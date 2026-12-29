@@ -43,6 +43,6 @@ export function brandHtml(st, { connected = true, limits = null, rows = [], now 
     <div class="stats"><span>${dot('var(--green)')}${working} working</span><span>${dot('var(--accent)')}${inWork} ticket${inWork === 1 ? '' : 's'}</span><span>${dot(needs ? 'var(--red)' : 'var(--dim)')}${needs} need${needs === 1 ? 's' : ''} you</span><span title="${room ? 'The PC has room for another bot team.' : esc(`The PC is full: ${(st.room?.why ?? []).join(', ')}. New work waits.`)}">${dot(room ? 'var(--green)' : 'var(--amber)')}${room ? 'PC free' : 'PC full'}</span></div>
     ${tracked(trackingLine(st.hubstaff, rows))}
     <div class="use" aria-label="Usage of the PC and of the two subscriptions">${use.map((u, i) => `${i && use[i - 1].group !== u.group ? '<i class="sep"></i>' : ''}${gauge(u)}`).join('')}</div>
-    ${room ? '' : `<div class="pc">The PC is full: ${esc((st.room?.why ?? []).join(', '))}. New work waits. Your chat with a bot does not.</div>`}
+    ${room ? '' : `<div class="pc">The PC is full: ${esc((st.room?.why ?? []).join(', '))}. New work waits.${(st.room?.why ?? []).length && (st.room.why).every((w) => /^load /.test(w)) ? ' Your chat with a bot does not.' : ' So does a chat with a bot.'}</div>`}
     ${setup ? `<div class="setup"><b>Not ready yet</b>${setup}</div>` : ''}`;
 }

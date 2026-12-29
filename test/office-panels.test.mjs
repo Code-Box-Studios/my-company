@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { sidebarFor, officeRows, placeChoices, placeLabel, shownOffices, hiddenCount, hiddenWords } from '../office/js/sidebar.js';
 import { limitRows, limitsAfter } from '../office/js/limits.js';
 import { codeHtml } from '../office/js/code.js';
-import { ceoScreen, displayName, shortName, dutyOf, roleOf, nameWithRole, saysRole, answerWays, lastSaid, sidesOf } from '../office/js/ceo-screen.js';
+import { ceoScreen, displayName, shortName, dutyOf, roleOf, nameWithRole, saysRole, answerWays, kindOf, lastSaid, sidesOf } from '../office/js/ceo-screen.js';
 
 // added in v7: test/office-panels.test.mjs
 test('the offices dialog lets JB rename every placed office and remove only what he added', () => {
@@ -145,6 +145,31 @@ test('work the bots could not agree on is answered in words, and a failed step t
   assert.deepEqual(answerWays({ kind: 'status', blocking: true, choices: ['Try again', 'I moved it myself', 'Drop it'] }).buttons.map((b) => b.label), ['Try again', 'I moved it myself', 'Drop it']);
   const ask = answerWays({ kind: 'question', blocking: true, choices: null }); assert.match(ask.box.placeholder, /^Your answer\. Enter sends/); assert.deepEqual(ask.buttons, [{ label: 'Send answer', send: true, pri: true }]);
   assert.deepEqual(answerWays({ kind: 'note', blocking: false }), { help: '', box: null, buttons: [{ label: 'OK, seen', seen: true }] }); assert.deepEqual(answerWays(null).buttons, [{ label: 'OK, seen', seen: true }]);
+});
+
+test('a card says what is wanted, what each answer does, and which one is recommended', () => {
+  const opts = [{ label: 'Finish', means: 'It moves on.' }, { label: 'Check again', means: 'One more run.' }, { label: 'Drop it', means: 'The bots stop.' }];
+  const card = (ask, more = {}) => ({ kind: 'pictures', blocking: true, choices: opts.map((o) => o.label), ask: { type: 'approve', need: 'OK?', why: 'One thing is missing.', options: opts, recommended: 'Finish', because: 'it is done.', box: 'note', ...ask }, ...more });
+  const a = answerWays(card()); assert.equal(a.word, 'Approve'); assert.equal(a.why, 'One thing is missing.');
+  assert.deepEqual(a.options.map((o) => [o.label, o.choice, o.recommended, o.because, o.withText, Boolean(o.enter)]), [['Finish', 'Finish', true, 'it is done.', true, false], ['Check again', 'Check again', false, '', true, false]]);
+  assert.deepEqual(a.buttons.map((b) => [b.label, b.choice]), [['Drop the ticket', 'Drop it']], 'dropping stands apart'); assert.match(a.box.placeholder, /goes with the button/);
+  // a failed step: Enter takes the recommended new try
+  const f = answerWays(card({ type: 'choose' }, { kind: 'failed' })); assert.equal(f.word, 'Choose'); assert.equal(f.options[0].enter, true); assert.match(f.box.placeholder, /Enter tries again/);
+  // a question with options takes his own words too, and one without options only them
+  const q = answerWays(card({ type: 'choose', box: 'answer', options: opts.slice(0, 2) }, { kind: 'question' })); assert.deepEqual(q.buttons, [{ label: 'Send my own words', send: true }]); assert.equal(kindOf(card()), 'approve');
+  const plain = { kind: 'question', blocking: true, choices: null, ask: { type: 'answer', need: 'Which name?', why: '', options: [], recommended: null, because: '', box: 'answer' } };
+  assert.deepEqual(answerWays(plain).buttons, [{ label: 'Send answer', send: true, pri: true }]); assert.equal(answerWays(plain).word, 'Answer'); assert.equal(kindOf(plain), 'ask');
+  assert.equal(kindOf({ ...plain, blocking: false }), 'note'); assert.equal(answerWays({ ...plain, blocking: false }).word, undefined);
+});
+
+test('what a bot said on another ticket is not shown for this one', () => {
+  const data = { events: [{ kind: 'say', text: 'about one', ticket: 't1', at: 1 }, { kind: 'say', text: 'about two', ticket: 't2', at: 2 }], feed: { ticket: 't2', say: 'the feed of two', endedAt: 3 } };
+  assert.equal(lastSaid(data, 't1').text, 'about one'); assert.equal(lastSaid(data, 't2').text, 'about two'); assert.equal(lastSaid(data, 't3'), null); assert.equal(lastSaid({ events: [], feed: data.feed }, 't1'), null); assert.equal(lastSaid({ events: [], feed: data.feed }, 't2').text, 'the feed of two');
+});
+
+test('JB stays at his desk while the item that brought him there waits', async () => {
+  const { deskHolds } = await import('../office/js/follow.js'); const door = [{ id: 'd1', answer: null }, { id: 'd2', answer: { text: 'x' } }];
+  assert.equal(deskHolds('ceo', 'd1', door), true); assert.equal(deskHolds('ceo', 'd2', door), false); assert.equal(deskHolds('ceo', 'gone', door), false); assert.equal(deskHolds('taqa-1', 'd1', door), false); assert.equal(deskHolds('ceo', null, door), false); assert.equal(deskHolds('ceo', 'd1', null), false);
 });
 
 test('the details of an item are the last words of the bots it concerns', () => {

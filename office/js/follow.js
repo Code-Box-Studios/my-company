@@ -24,6 +24,10 @@ export function followTarget(ticket, staff, last = null) {
   return { bot, state, over: false };
 }
 
+// An item of the followed ticket brought JB to his desk. While it waits for his answer and he is still at the desk,
+// his view stays there; it goes back to the ticket's bot when the item is answered or gone.
+export const deskHolds = (selected, itemId, door) => selected === 'ceo' && Boolean(itemId) && (door ?? []).some((d) => d?.id === itemId && !d.answer);
+
 // What a state is called where JB reads it: a few words, and the tone of its dot.
 const WORDS = { working: ['works on it', 'green'], door: ['waits for you', 'red'], jb: ['you have it', 'amber'], between: ['waits for its next turn', 'dim'], queue: ['in the queue', 'amber'], built: ['built', 'green'], dropped: ['dropped', 'dim'], gone: ['no longer with the bots', 'dim'] };
 export const followWords = (state) => WORDS[state] ?? [String(state ?? ''), 'dim'];

@@ -106,6 +106,14 @@ test('a name with no ticket code is refused', async () => assert.match((await re
 test('a read that is busy or failed is passed on', async () => { assert.deepEqual(await resolveTarget('a', ctxWith({ read: { ok: false, busy: true, why: 'a ClickUp run is already going' } })), { ok: false, busy: true, why: 'a ClickUp run is already going' }); assert.deepEqual(await resolveTarget('a', ctxWith({ read: { ok: false, why: 'x' } })), { ok: false, why: 'x' }); });
 test('the code and the title come from the name', () => { assert.equal(codeOf('[BR-382] [OXY] Booking page keeps loading'), 'BR-382'); assert.equal(titleOf('[BR-382] [OXY] Booking page keeps loading'), 'Booking page keeps loading'); assert.equal(codeOf('[OE-223-FE-1] Add reminder state'), 'OE-223-FE-1'); assert.equal(codeOf('[OXY] nothing'), null); assert.equal(codeOf('OE-1 no brackets'), null); assert.equal(titleOf('Plain name'), 'Plain name'); });
 
+test('a kept ticket that left the list is read by itself: past the merge it lets its bots go, else it is asked again hours later', async () => {
+  const kept = (id) => ({ id, team: null, kept: Number(id), stage: 'built' });
+  const w = await world({ rows: [], next: [], tickets: { 1: kept('1'), 2: kept('2'), 3: kept('3') }, fresh: { 1: full('1', { status: 'done' }), 2: full('2', { status: 'dev review' }), 3: full('3', { status: 'ready for release' }) } });
+  await w.run(); assert.deepEqual(w.reads, ['1', '2'], 'two in a round'); assert.deepEqual(w.releases, [['1', 'ClickUp shows it as done']]);
+  await w.store.update((s) => { s.tickets[1].kept = null; }); await w.run(); assert.deepEqual(w.reads, ['1', '2', '3']); assert.equal(w.releases.length, 2); await w.store.update((s) => { s.tickets[3].kept = null; });
+  await w.run(); assert.equal(w.reads.length, 3, 'not at every round'); await w.store.update((s) => { s.tickets[2].goneReadAt = 5000 - 7 * 3_600_000; }); w.clickup.ticket = async () => ({ ok: false, why: 'x' }); await w.run(); assert.equal(w.releases.length, 2);
+  w.clickup.ticket = async () => ({ ok: true, ticket: full('2', { status: 'closed' }) }); await w.run(); assert.deepEqual(w.releases.at(-1), ['2', 'ClickUp shows it as closed']);
+});
 test('a finished ticket that ClickUp shows past the development merge lets its bots go', async () => {
   const tickets = { 1: { id: '1', team: null, kept: 1, stage: 'built' }, 2: { id: '2', team: null, kept: 2, stage: 'built' }, 3: { id: '3', team: 3, kept: 3, stage: 'steps' }, 4: { id: '4', team: null, kept: null, stage: 'built' } };
   const rows = [row('1', 'ready for qa'), row('2', 'dev review'), row('3', 'ready for qa'), row('4', 'deployed on qa')];

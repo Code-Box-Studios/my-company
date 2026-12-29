@@ -69,5 +69,7 @@ test('the head card is short: a word for live, one line for Hubstaff, a gauge fo
   const full = brandHtml({ ...st, paused: true, room: { ok: false, why: ['load 18.52 is above 16 threads'] }, hubstaff: null, pc: null }, { limits: null, now: T0 });
   assert.match(full, /<span class="live held" title="Paused: running turns finish, no new one starts\.">paused<\/span>/); assert.match(full, /<div class="s">Paused: running turns finish/); assert.match(full, /PC full<\/span>/);
   assert.match(full, /<div class="pc">The PC is full: load 18\.52 is above 16 threads\. New work waits\. Your chat with a bot does not\.<\/div>/); assert.doesNotMatch(full, /class="trk/); assert.match(full, /<b>–<\/b>.*<span class="k">PC<\/span><span class="n">could not be read<\/span>/s);
+  // a chat still needs memory: the card does not promise that it goes through
+  assert.match(brandHtml({ ...st, room: { ok: false, why: ['only 2 GB of memory free'] } }, { now: T0 }), /only 2 GB of memory free\. New work waits\. So does a chat with a bot\.<\/div>/);
   assert.match(brandHtml(st, { connected: false, now: T0 }), /<span class="live off"[^>]*>offline<\/span>/); assert.match(brandHtml({ ...st, hubstaff: { ok: true, tracking: false, task: { name: '[DM-7] A task' }, project: { name: 'P' } } }, { now: T0 }), /<div class="trk off"[^>]*><i><\/i><span class="hb">Hubstaff<\/span><span class="h">stopped<\/span><span class="tw">/);
 });

@@ -110,6 +110,9 @@ test('a command is shown as it was run, without the shell around it, and only it
   assert.equal(commandLine('bash -c "npm test -- --watch"'), 'npm test -- --watch'); assert.equal(commandLine('zsh -lc pwd'), 'pwd'); assert.equal(commandLine('  ls   -la  '), 'ls -la');
   assert.equal(commandLine('cat > .env <<EOF\nAPI_KEY=abc\nOTHER=1\nEOF'), 'cat > .env <<EOF … (+3 lines)'); // what a command writes into a file is not shown
   assert.equal(commandLine('echo a\necho b'), 'echo a … (+1 line)');
+  // a made-up secret that goes on over the next line, or whose quote is never closed, is masked whole
+  assert.equal(commandLine('TOKEN="made\nup" curl x'), 'TOKEN=*** curl x … (+1 line)'); assert.equal(commandLine("export API_KEY='made\nup' && ls"), 'export API_KEY=*** && ls … (+1 line)');
+  assert.equal(commandLine('deploy --password "made\nup" now'), 'deploy --password *** now … (+1 line)'); assert.equal(commandLine('TOKEN="made up'), 'TOKEN=***'); assert.equal(commandLine('PASSWORD="a\\"b c" run'), 'PASSWORD=*** run');
   assert.equal(commandLine(''), ''); assert.equal(commandLine(undefined), ''); assert.equal(commandLine('\n \n'), '');
   const long = commandLine(`grep ${'word '.repeat(200)}`); assert.equal(long.length, COMMAND_MAX); assert.ok(long.endsWith('…'));
   assert.equal(programOf("/usr/bin/zsh -lc 'TMPDIR=/tmp/qa-x1 pnpm vitest run'"), 'pnpm vitest'); assert.equal(programOf('A=1 B=2 git status'), 'git status'); assert.equal(programOf('TOKEN=hunter2'), ''); // a variable is not the program

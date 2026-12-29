@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { worktreeGit } from './gitrun.mjs';
+import { botAsk } from './asks.mjs';
 
 export const FILES = {
   plan: 'plan.md', planVerdict: 'plan-verdict.json', commitMsg: 'commit-message.txt', review: 'review.json', check: 'check-verdict.json',
@@ -101,8 +102,10 @@ function picturesNewerThanHead(worktree, dir) {
 
 // opts: { step, attempt, proven, headAtStart, planShaAtStart, base, uiGlobs, startedAt }. `attempt` is given only while the turn
 // that wrote the files is being finalized with an ok receipt; `proven` is the ticket's recorded attempts.
+// taken: what JB decided himself: { pictures: true (finish without screenshots), plan: <planSha>, work: <head> }. A plan
+// or a commit he took counts as approved for as long as it is that very plan or commit.
 export function readFacts(worktree, code, opts = {}) {
-  const { step, attempt, proven = {}, headAtStart, planShaAtStart, base, uiGlobs = [], startedAt } = opts;
+  const { step, attempt, proven = {}, headAtStart, planShaAtStart, base, uiGlobs = [], startedAt, taken = {} } = opts;
   const dir = ticketDir(worktree, code);
   const read = (name) => safeRead(worktree, path.join(dir, name));
   const fromAttempt = (a, recorded) => typeof a === 'string' && a.length > 0 && (a === attempt || a === recorded);
@@ -114,15 +117,16 @@ export function readFacts(worktree, code, opts = {}) {
   const planSha = planText == null ? null : crypto.createHash('sha256').update(planText).digest('hex');
 
   const pv = json(read(FILES.planVerdict) ?? '');
-  const planVerdict = pv && planSha && pv.planSha === planSha && fromAttempt(pv.attempt, proven.planReview) ? one(pv.verdict, ['APPROVED', 'CHANGES']) : null;
+  const planVerdict = planSha && taken.plan === planSha ? 'APPROVED' : pv && planSha && pv.planSha === planSha && fromAttempt(pv.attempt, proven.planReview) ? one(pv.verdict, ['APPROVED', 'CHANGES']) : null;
   const rv = json(read(FILES.review) ?? '');
   const review = rv && head && rv.head === head && fromAttempt(rv.attempt, proven.review) ? one(rv.verdict, ['accepted', 'corrections']) : null;
   const cv = json(read(FILES.check) ?? '');
-  const check = cv && head && cv.head === head && fromAttempt(cv.attempt, proven.check) ? one(cv.verdict, ['clean', 'issues']) : null;
+  const workTaken = Boolean(head) && taken.work === head;
+  const check = workTaken ? 'clean' : cv && head && cv.head === head && fromAttempt(cv.attempt, proven.check) ? one(cv.verdict, ['clean', 'issues']) : null;
 
-  const res = step ? json(read(`${step}.json`) ?? '') : null;
+  const res = step ? json(read(`${step}.json`) ?? '') : null; const card = botAsk(res);
   const result = res && one(res.result, ['done', 'blocked', 'failed'])
-    ? { result: res.result, summary: typeof res.summary === 'string' ? res.summary : '', ...(typeof res.question === 'string' ? { question: res.question } : {}) } : null;
+    ? { result: res.result, summary: typeof res.summary === 'string' ? res.summary : '', ...(typeof res.question === 'string' ? { question: res.question } : {}), ...(card ? { ask: card } : {}) } : null;
 
   const globs = uiGlobs.map(globToRegex);
   return {
@@ -134,7 +138,10 @@ export function readFacts(worktree, code, opts = {}) {
     clean: status === '',
     review, check,
     visible: changedSince(worktree, base).some((f) => globs.some((g) => g.test(f))),
-    pictures: picturesNewerThanHead(worktree, path.join(dir, FILES.pictures)),
+    pictures: Boolean(taken.pictures) || workTaken || picturesNewerThanHead(worktree, path.join(dir, FILES.pictures)),
+    // Why the TA/QA took no pictures, when it said so with its verdict; and how many points each verdict lists.
+    noPictures: check && typeof cv?.noPictures === 'string' ? cv.noPictures.trim().slice(0, 500) : '',
+    planPoints: Array.isArray(pv?.points) ? pv.points.length : 0, checkPoints: Array.isArray(cv?.points) ? cv.points.length : 0,
     instructions: fresh(FILES.instructions), answers: fresh(FILES.answers),
     result,
   };
