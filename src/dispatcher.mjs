@@ -14,7 +14,7 @@ import { worktreeGit, repoGit } from './gitrun.mjs';
 import { STEPS, nextMove, placeTicket } from './stages.mjs';
 import { brief, seatBrief, whileWorking } from './briefs.mjs';
 import { readFacts, ticketDir, FILES, clear, sha } from './handoff.mjs';
-import { team, freeTeam, settings, bot as staffBot, nameOf } from './staff.mjs';
+import { team, freeTeam, settings, bot as staffBot, nameOf, writable } from './staff.mjs';
 import { setStatus, owned } from './status.mjs';
 import { raise, find } from './door.mjs';
 import { collect } from './memory.mjs';
@@ -658,6 +658,10 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   async function tick() {
     if (!ready) return;
     await assignTeams();
+    // A message kept for a bot that cannot be written to yet (an earlier version of the company took it) is closed as
+    // not delivered: it must not start a turn now, nor on the day that bot's phase begins.
+    const shut = (m) => m.state === 'waiting' && m.ticket == null && m.to && !writable(staffBot(m.to));
+    if (msgs().some(shut)) await store.update((st) => { for (const m of st.chat ?? []) if (shut(m)) m.state = 'failed'; });
     // Bots with no ticket answer from their seat.
     const seats = [...new Set(msgs().filter((m) => m.state === 'waiting' && m.ticket == null && m.to).map((m) => m.to))].filter((id) => !turns.has(id) && !holderOf(staffBot(id)));
     await Promise.all([...Object.values(store.get().tickets).filter((t) => t.team != null).map((t) => kick(t.id)), ...seats.map((id) => seat(id))]);
@@ -683,6 +687,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   async function runSeat(botId) {
     const b = staffBot(botId);
     if (!ready) return { ok: false, busy: true, why: 'the Dispatcher is still starting' };
+    if (b && !writable(b)) return { ok: false, why: `${b.id} starts its work in phase ${b.phase}: it cannot be written to yet` };
     if (!b || turns.has(botId) || holderOf(b)) return { ok: false, busy: true, why: `${botId} is not free at its seat` };
     const messages = msgs().filter((m) => m.to === botId && m.ticket == null && m.state === 'waiting').sort((x, y) => x.at - y.at);
     if (!messages.length) return { ok: false, why: 'no message waits' };

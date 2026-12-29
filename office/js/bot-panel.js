@@ -113,6 +113,9 @@ export function createBotPanel({ el, app }) {
     if (tab === 'chat') seen.set(id, Date.now());
     const fresh = said.filter((m) => m.at > (seen.get(id) ?? 0)).length; const u = $('[data-unread]'); u.hidden = !fresh || tab === 'chat'; u.textContent = String(fresh);
 
+    // A bot that cannot be written to yet: the box says from when, and nothing can be sent.
+    const shut = b.chat === false; const box = $('#bot-msg'); const send = $('[data-say] button[type="submit"]');
+    box.disabled = shut; send.disabled = shut; box.placeholder = shut ? `It can be written to from phase ${b.phase} of the company.` : 'Write to this bot';
     $('[data-interrupt]').disabled = b.status !== 'working';
     const held = Boolean(t?.waiting?.jb); $('[data-takeover]').hidden = held; $('[data-takeover]').disabled = !t; $('[data-giveback]').hidden = !held;
     $('[data-cmd]').hidden = !command || !held;

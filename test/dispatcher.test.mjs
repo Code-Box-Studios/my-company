@@ -281,6 +281,15 @@ test('the feed keeps the last five, with paths inside the worktree made relative
   const before = []; for (let i = 1; i <= 6; i++) before.push((w) => editOf(w, `src/f${i}.ts`, `t${i}`), okOf(`t${i}`)); before.push({ kind: 'code', id: 'out', file: '/etc/passwd', change: 'write', added: 'x' }, okOf('out'));
   const c = await coding(before); assert.deepEqual(c.feed().edits.map((e) => e.file), ['src/f3.ts', 'src/f4.ts', 'src/f5.ts', 'src/f6.ts', 'passwd']); await c.finish();
 });
+// A message an earlier version of the company took for the PR checker and never delivered: it is closed as not
+// delivered, and no turn starts for a bot that cannot be written to yet.
+test('a message kept for a bot that cannot be written to yet starts no turn', async () => {
+  const w = await world();
+  await w.store.update((st) => { st.chat = [...(st.chat ?? []), { id: 'old1', to: 'pr-checker', role: 'jb', ticket: null, text: 'hi', at: 1, state: 'waiting', attempt: null, tries: 0 }]; });
+  await w.drain();
+  assert.equal(w.runner.calls.length, 0); assert.equal(w.store.get().chat.find((m) => m.id === 'old1').state, 'failed');
+  assert.deepEqual(await w.d.seat('pr-checker'), { ok: false, why: 'pr-checker starts its work in phase 4: it cannot be written to yet' });
+});
 test('a seat chat shows an edit of its own and takes no look at a project', async () => {
   const w = await world({ script: () => ({ events: [{ kind: 'code', id: 'tu1', file: '/somewhere/else/notes.md', change: 'write', added: 'x' }, okOf(), { kind: 'act', tool: 'Bash', summary: 'x', id: 'b1' }, okOf('b1')] }) });
   const { say } = await import('../src/chat.mjs'); await say(w.d, w.store, { bot: 'junior-3', text: 'hi' }); await w.drain(); assert.deepEqual(w.d.feedOf('junior-3').edits.map((e) => [e.file, e.change]), [['notes.md', 'write']]);
