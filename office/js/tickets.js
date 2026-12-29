@@ -2,6 +2,8 @@
 import { post } from './api.js';
 import { esc } from './md.js';
 import { sidebarFor } from './sidebar.js';
+import { inTheWorks, followWords } from './follow.js';
+import { displayName } from './ceo-screen.js';
 
 const CODE = /\[([A-Z][A-Z0-9]*-\d+(?:-[A-Z0-9]+)*)\]/;
 export const codeOf = (name) => CODE.exec(String(name ?? ''))?.[1] ?? '';
@@ -22,6 +24,21 @@ export function companyWords(t) {
   if (t.stage === 'built') return ['built', 'var(--green)'];
   if (t.stage === 'dropped') return ['dropped', 'var(--dim)'];
   return [t.step ?? t.stage, 'var(--green)'];
+}
+
+const EYE = '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M8 3.5c3.3 0 5.9 2.2 7 4.5-1.1 2.3-3.7 4.5-7 4.5S2.1 10.3 1 8c1.1-2.3 3.7-4.5 7-4.5zM8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg>';
+// The tickets the bots have now, on top of the list. A press on one follows it: JB's view goes to the bot that works
+// on it, and on to the next bot when the ticket goes on.
+export function worksHtml(state, view, following) {
+  const rows = inTheWorks(state, view, following); if (!rows.length) return '';
+  const nameOf = (id) => displayName(state.staff?.find((b) => b.id === id));
+  return `<div class="works"><h5>With the bots<span>${rows.length}</span></h5>${rows.map((w) => {
+    const [words, tone] = followWords(w.state); const on = following?.ticket === w.id;
+    const line = w.state === 'working' ? `${nameOf(w.bot)} · ${w.step ?? words}` : w.state === 'between' && w.bot ? `${nameOf(w.bot)} · ${words}` : words;
+    return `<button type="button" class="fw${on ? ' on' : ''}" data-follow="${esc(w.id)}" aria-pressed="${on}" title="${esc(on ? `You follow ${w.code}. Press to stop and go back to the office.` : `Follow ${w.code}: see it through the eyes of the bot that works on it. Your view goes with it to the next bot.`)}">`
+      + `<span class="code">${esc(w.code)}</span><span class="tt">${esc(w.title)}</span>`
+      + `<span class="at ${tone}">${esc(line)}</span><span class="go">${EYE}${on ? 'Following' : 'Follow'}</span></button>`;
+  }).join('')}</div>`;
 }
 
 const SEEN = 'office.seen-tickets';
@@ -70,10 +87,12 @@ export function createTickets({ head, list, app }) {
       h = `<h4>${esc(side.title)}<span class="n">${n}</span><button data-refresh${busy ? ' disabled' : ''}>Refresh</button></h4><div class="src${said || tk?.error || age > 90 ? ' stale' : ''}" role="status">${esc(src)}</div>`;
       body = side.groups.map((g) => group(g, side.groups.length === 1 && app.view.at !== 'campus' && app.view.at !== 'ceo')).join('') || `<p class="none">${tk?.at ? 'No ticket of yours is in this list.' : 'No tickets yet.'}</p>`;
     }
+    h += worksHtml(app.state, app.view, app.follow);
     const next = h + body; if (next === key) return; key = next;
-    const had = document.activeElement?.closest?.('#tix-list [data-t]')?.dataset.t;
+    const had = document.activeElement?.closest?.('#tix-list [data-t]')?.dataset.t; const hadFollow = document.activeElement?.closest?.('#tix-head [data-follow]')?.dataset.follow;
     head.innerHTML = h; list.innerHTML = body;
     if (had) list.querySelector(`[data-t="${CSS.escape(had)}"]`)?.focus({ preventScroll: true });
+    if (hadFollow) head.querySelector(`[data-follow="${CSS.escape(hadFollow)}"]`)?.focus({ preventScroll: true });
   }
 
   async function refresh() {
@@ -88,6 +107,8 @@ export function createTickets({ head, list, app }) {
     const more = e.target.closest('[data-parent]');
     if (more) { if (e.type === 'keydown') return; const p = more.dataset.parent; if (!open.delete(p)) open.add(p); return render(); }
     if (e.target.closest('[data-refresh]')) { if (e.type === 'keydown') return; return refresh(); }
+    const fw = e.target.closest('[data-follow]');
+    if (fw) { if (e.type === 'keydown') return; return app.followTicket(fw.dataset.follow); } // a button: the keys press it by themselves
     const h5 = e.target.closest('.tg[data-g] h5');
     if (h5) { e.preventDefault(); const g = h5.parentElement.dataset.g; if (!shut.delete(g)) shut.add(g); return render(); }
     const hand = e.target.closest('[data-hand]');

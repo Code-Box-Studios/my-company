@@ -8,6 +8,7 @@ import { campus, standOf, CEO } from './campus.js';
 import { lookOf } from './looks.js';
 import { povPose } from './pov.js';
 import { shortName, dutyOf } from './ceo-screen.js';
+import { typed, typingChars, wrap, typeFrom, tookWords, tokens, langOf, badgeOf } from './bot-screen.js';
 import { Batch, floorTextures, canvasTexture, screenTexture, palette, clockHours, lights, desk, chair, stool, plant, shelf, sofa, poolTable, arcade, arcadeGlow, coffee, highTable, counter, lampPost, floorLamp, tree, whiteboardFrame, wall, hoopCourt, pickleCourt, bench, fountain, flowerBed, yogaMat, canteenTable, servery, vending, snackKiosk, parasolTable } from './dressing.js';
 import { makeFigure, figureMaterial, poseFigure } from './bodies.js';
 import { breakPlan } from './breaks.js';
@@ -57,6 +58,22 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
   let planKey = ''; let offices = { companies: [], unplaced: [] }; let state = null;
   const actors = new Map();  // id → { id, mesh, look, x, y, z, facing, route, spot, el, info }
   const ceoBoard = board(1000, 800, 1.5, 1.2); const limitsBoard = board(1024, 460, 5.2, 2.34);
+  // The screen of the bot whose eyes are held: it stands on that bot's desk only while JB looks through them.
+  const BOT_W = 0.96; const BOT_H = 0.6; const botBoard = board(1280, 800, BOT_W, BOT_H); botBoard.mesh.visible = false; botBoard.mesh.renderOrder = 20; botBoard.mesh.material.depthTest = false; botBoard.mesh.material.depthWrite = false; scene.add(botBoard.mesh); // read through a desk edge or a booth wall: nothing hides it
+  // The hands of that bot, at the bottom of the picture, on a keyboard: they type while something is written on
+  // its screen, and rest while it thinks or waits for a command. They hang on the camera.
+  scene.add(camera); const hands = new THREE.Group(); hands.visible = false; camera.add(hands); let handsOn = 0; const HAND_X = 0.095; const HAND_Y = -0.262;
+  // They are the body of the one who looks: a desk or a booth wall is never drawn over them.
+  const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x5b8cff, roughness: 0.9, depthTest: false }); const gloveMat = new THREE.MeshStandardMaterial({ color: 0xdde2f0, roughness: 0.7, depthTest: false });
+  { const keys = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.014, 0.13), new THREE.MeshStandardMaterial({ color: 0x2b3050, roughness: 0.6, depthTest: false })); keys.position.set(0, -0.292, -0.62); keys.rotation.x = 0.16; keys.renderOrder = 21; hands.add(keys); }
+  const hand = [-1, 1].map((side) => {
+    const g = new THREE.Group(); const arm = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.04, 0.3), sleeveMat); arm.position.set(0, -0.006, 0.19); const palm = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.024, 0.085), gloveMat);
+    arm.renderOrder = 22; palm.renderOrder = 23; g.add(palm, arm); g.position.set(side * HAND_X, HAND_Y, -0.6); g.rotation.set(0.16, side * 0.3, 0); hands.add(g); return g;
+  });
+  let botView = null;        // { id, model }: what that screen shows (bot-screen.js)
+  let typing = null;         // { key, t0, total, cps, done }: the change being typed on it
+  let thought = null;        // { text, from, t0, cps, done }: its thought, as it is being written there
+  let line = null;           // { key, t0, len, done }: the newest line of its terminal, as it is being typed
   ceoBoard.mesh.userData.pick = 'ceo-screen'; limitsBoard.mesh.userData.pick = 'limits';
   let view = { at: 'campus' }; let pov = null; let before = null; let flight = null; let selected = null;
   let light = palette(clockHours());
@@ -197,7 +214,7 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
       { const g = sign.g; g.fillStyle = '#141728'; g.fillRect(0, 0, 1024, 150); g.fillStyle = '#ffffff'; g.font = '700 84px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(fit(g, o.name ?? c.id, 960), 512, 80); sign.tex.needsUpdate = true; }
 
       // the shared part, from the door inwards: front desk, release desk, PR check, then the game room
-      const fx = U(4.5); b.solid.at(fx, 3.5, Math.PI, (s) => counter(s)); co.frontdesk.push(spot(fx, 4.75, Math.PI)); zone('Front desk', fx, 3.5);
+      const fx = U(4.5); b.solid.at(fx, 3.5, Math.PI, (s) => counter(s)); co.frontdesk.push(spot(fx + 0.9, 4.6, Math.PI, { mode: 'type', screen: screenAt(fx + 0.9, 1.26, 3.44, 0) })); zone('Front desk', fx, 3.5);
       [9.6, 12.2].forEach((u) => { const x = U(u); b.solid.at(x, 4.4, 0, (s) => desk(s)); b.solid.at(x, 5.45, Math.PI, (s) => chair(s, 0x6b4a2e)); co.release.push(spot(x, 5.3, Math.PI, { mode: 'type', screen: screenAt(x, 1.2, 4.22, 0) })); });
       zone('Release desk', U(10.9), 4.4);
       { const x = U(16.6); b.solid.at(x, 4.4, 0, (s) => desk(s, 0xdcc9a8)); b.solid.at(x, 5.45, Math.PI, (s) => chair(s, 0x5a4632)); co.prcheck.push(spot(x, 5.3, Math.PI, { mode: 'type', screen: screenAt(x, 1.2, 4.22, 0) })); co.rabbit = spot(U(18.3), 5.2, Math.PI); lit(U(15), 5.6, 0, floorLamp); zone('PR check', x, 4.4); }
@@ -214,7 +231,7 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
       b.solid.at(...G(0.8, -5.8), 0, (s) => plant(s, 1.2)); b.solid.at(...G(gw - 0.8, 5.7), 0, (s) => plant(s, 1.1)); lit(...G(6.4, -5.9), 0, floorLamp); b.solid.at(U(1.2), 5.8, 0, (s) => plant(s, 1));
       zone('Game room', ...G(gw / 2, 0));
 
-      // the repo offices: a whiteboard for planning, three desks, a review booth
+      // the repo offices: the whiteboard with the Seniors' three desks under it, the Juniors' three desks, a review booth
       const rows = [...new Set(c.rooms.map((r) => r.z))].sort((p, q) => q - p);
       rows.forEach((z, i) => { if (i > 0) wall(b.solid, c.x, z + c.rooms[0].d, c.x + c.w, z + c.rooms[0].d, 3.1, PALE); });
       for (const r of c.rooms) {
@@ -224,7 +241,7 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
         b.carpet.floor(r.x + 1.6, r.z + 4.3, r.w - 4.8, 3.9, 0.02, 0xc7a377);
         const wb = board(1024, 440, 7, 3); wb.mesh.position.set(r.x + 8, 1.95, r.z + 0.2); group.add(wb.mesh); boards.set(r.id, { ...wb, name: ro.name ?? r.id });
         b.solid.at(r.x + 8, r.z + 0.14, 0, (s) => whiteboardFrame(s, 7, 3), 1.95);
-        for (const lx of [5.5, 8, 10.5]) R.plan.push(spot(r.x + lx, r.z + 2.6, Math.PI));
+        for (const lx of [5.5, 8, 10.5]) { const x = r.x + lx; b.solid.at(x, r.z + 1.6, 0, (s) => desk(s, 0xdcc9a8)); b.solid.at(x, r.z + 2.75, Math.PI, (s) => chair(s, 0x4a3f6b)); R.plan.push(spot(x, r.z + 2.6, Math.PI, { mode: 'type', screen: screenAt(x, 1.2, r.z + 1.42, 0) })); }
         for (const lx of [3.5, 8, 12.5]) { const x = r.x + lx; b.solid.at(x, r.z + 5.6, 0, (s) => desk(s)); b.solid.at(x, r.z + 6.75, Math.PI, (s) => chair(s)); R.dev.push(spot(x, r.z + 6.6, Math.PI, { mode: 'type', screen: screenAt(x, 1.2, r.z + 5.42, 0) })); }
         b.solid.box(0.62, 1.0, 4.4, r.x + 15.4, 0.5, r.z + 10.6, 0x4a4f66).box(0.7, 0.06, 4.5, r.x + 15.4, 1.03, r.z + 10.6, PALE); b.glass.box(0.06, 2.0, 4.4, r.x + 12.7, 1.0, r.z + 10.6, 0xffffff);
         for (const lz of [9.2, 10.6, 12]) R.review.push(spot(r.x + 14.3, r.z + lz, Math.PI / 2, { mode: 'type', screen: screenAt(r.x + 15.45, 1.3, r.z + lz, -Math.PI / 2) }));
@@ -245,7 +262,7 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
     const homeCo = spots.co.browns ?? Object.values(spots.co)[0]; const inside = new Map();
     for (const g of homeCo?.game ?? []) inside.set(g.act, [...(inside.get(g.act) ?? []), g]);
     spots.breaks = [...[...inside].map(([act, list]) => ({ act, outdoor: false, spots: list })), ...spots.out];
-    world = { group, plan, spots, boards, signs, screens: sm, lit: new Array(screens.length).fill(null), bounds, zones, hoop };
+    world = { group, plan, spots, boards, signs, screens: sm, screenAt: screens, lit: new Array(screens.length).fill(null), bounds, zones, hoop };
   }
 
   // ---------- the boards ----------
@@ -283,6 +300,181 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
     });
     if (screen.more) { g.fillStyle = '#aab1cc'; g.font = '500 30px system-ui, sans-serif'; g.fillText(`and ${screen.more} more`, 64, 132 + screen.lines.length * 104 + 40); }
     ceoBoard.tex.needsUpdate = true;
+  }
+  // model: what bot-screen.js made of the bot's feed; null when there is nothing to show for that bot.
+  // What is new on the screen is written there letter by letter, as the bot wrote it: its newest change, its
+  // thought, the newest line of its terminal. When JB sits down, what is there is written once.
+  function setBotScreen(id, model) {
+    if (!id || !model) { if (!id || botView?.id === id) { botView = null; typing = null; thought = null; line = null; } return; }
+    const first = botView?.id !== id; const t = performance.now();
+    const key = model.code?.lines.length ? model.code.key : null;
+    if (key == null) typing = null;
+    else if (first || typing?.key !== key) { const total = typingChars(model.code.lines); typing = { key, t0: t, total, cps: Math.max(170, total / (first ? 3 : 5)), done: total === 0 }; }
+    const text = model.think;
+    if (first || !thought) thought = { text, from: 0, t0: t, cps: Math.max(90, text.length / 1.6), done: !text };
+    else if (thought.text !== text) { const from = typeFrom(thought.text, thought.done ? thought.text.length : thought.from + ((t - thought.t0) / 1000) * thought.cps, text); thought = { text, from, t0: t, cps: Math.max(90, (text.length - from) / 2.2), done: from >= text.length }; }
+    const act = model.acts.at(-1) ?? null; const lk = act ? `${act.at}\n${act.summary}` : null;
+    if (lk == null) line = null; else if (first || line?.key !== lk) line = { key: lk, t0: t, len: act.summary.length, done: !act.summary };
+    botView = { id, model }; botBoard.key = null;
+  }
+  const MONO = 'ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace'; const SANS = 'system-ui, sans-serif';
+  const hhmm = (ms) => { const d = new Date(ms); return ms ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : ''; };
+  // Is something being written on the bot's screen right now: then its hands type, and the screen is drawn often.
+  const writingNow = () => Boolean((typing && !typing.done) || (thought && !thought.done) || (line && !line.done));
+  // The bot's screen is a code editor, laid out as the editor JB knows: the files of this turn on the left, the
+  // file it writes in the middle with the terminal under it, and on the right the chat with what it thinks and says.
+  const VS = { title: '#3c3c3c', act: '#333333', side: '#252526', editor: '#1e1e1e', tabs: '#252526', tab: '#2d2d2d', rule: '#414141', status: '#007acc', busy: '#c2622d', off: '#4b4b55', text: '#d4d4d4', soft: '#bbbbbb', dim: '#858585', faint: '#5a5a5a', sel: '#37373d' };
+  const INK = { key: '#569cd6', flow: '#c586c0', str: '#ce9178', com: '#6a9955', num: '#b5cea8', fn: '#dcdcaa', type: '#4ec9b0', name: '#9cdcfe', head: '#569cd6', text: '#d4d4d4' };
+  const FILE_INK = { TypeScript: ['TS', '#3178c6'], 'TypeScript JSX': ['TS', '#3178c6'], JavaScript: ['JS', '#e8d44d'], 'JavaScript JSX': ['JS', '#e8d44d'], Markdown: ['M', '#519aba'], JSON: ['{}', '#cbcb41'], CSS: ['#', '#a074c4'], SCSS: ['#', '#f55385'], HTML: ['<>', '#e37933'], YAML: ['!', '#a074c4'], Python: ['PY', '#519aba'], 'Shell Script': ['$', '#89e051'], SQL: ['DB', '#f55385'] };
+  const BADGE_INK = { M: '#e2c08d', A: '#73c991', D: '#c74e39' };
+  const UI = '"Segoe UI", system-ui, sans-serif'; const baseOf = (file) => String(file ?? '').split('/').pop();
+  function drawBot(now, still) {
+    const m = botView.model; const g = botBoard.g; const W = 1280; const H = 800; const a = actors.get(botView.id);
+    const tint = `#${new THREE.Color(a?.look.colour ?? 0x5b8cff).lerp(new THREE.Color(0xffffff), 0.35).getHexString()}`; const blink = still || Math.floor(now / 530) % 2 === 0;
+    const live = m.state === 'working'; const code = m.code; const measure = (t) => g.measureText(t).width;
+    const TB = 34; const AB = 50; const SW = 200; const Y1 = H - 28; const EX = AB + SW; const CW = code ? 336 : 0; const EW = W - EX - CW; // title bar, activity bar, side bar, status bar, chat
+    const PH = m.state === 'idle' || m.state === 'starting' ? 0 : m.hands === 'terminal' ? 312 : 204; const PY = Y1 - PH;         // the panel with the terminal
+    const put = (t, x, y, colour, font) => { if (font) g.font = font; g.fillStyle = colour; g.fillText(t, x, y); };
+    const inside = (x, y, w, h, fn) => { g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); fn(); g.restore(); };
+    const mark = (file, x, y) => { const [word, ink] = FILE_INK[langOf(file)] ?? ['≡', VS.dim]; g.textAlign = 'center'; put(word, x + 9, y, ink, `700 12px ${UI}`); g.textAlign = 'left'; };
+    g.textBaseline = 'alphabetic'; g.textAlign = 'left'; g.lineWidth = 1.6; g.fillStyle = VS.editor; g.fillRect(0, 0, W, H);
+
+    // ---- the title bar ----
+    g.fillStyle = VS.title; g.fillRect(0, 0, W, TB);
+    ['#ff5f57', '#febc2e', '#28c840'].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.arc(22 + i * 22, TB / 2, 6.5, 0, Math.PI * 2); g.fill(); });
+    g.textAlign = 'center'; put(fit(g, [code && m.hands !== 'none' ? baseOf(code.file) : null, m.ticket || null, m.role && m.role !== m.name ? `${m.name} (${m.role})` : m.name].filter(Boolean).join(' — '), W - 320), W / 2, 23, '#cccccc', `500 16px ${UI}`); g.textAlign = 'left';
+
+    // ---- the bar of icons ----
+    g.fillStyle = VS.act; g.fillRect(0, TB, AB, Y1 - TB);
+    const icon = (kind, cy, on) => {
+      const cx = AB / 2; g.strokeStyle = on ? '#ffffff' : VS.dim; g.fillStyle = g.strokeStyle; g.beginPath();
+      if (kind === 'files') { g.rect(cx - 9, cy - 7, 13, 17); g.moveTo(cx - 4, cy - 11); g.lineTo(cx + 9, cy - 11); g.lineTo(cx + 9, cy + 6); }
+      else if (kind === 'search') { g.arc(cx + 2, cy - 2, 7.5, 0, Math.PI * 2); g.moveTo(cx - 3, cy + 4); g.lineTo(cx - 10, cy + 11); }
+      else if (kind === 'git') { g.arc(cx - 6, cy - 8, 3, 0, Math.PI * 2); g.moveTo(cx - 3, cy + 9); g.arc(cx - 6, cy + 9, 3, 0, Math.PI * 2); g.moveTo(cx + 10, cy - 3); g.arc(cx + 7, cy - 3, 3, 0, Math.PI * 2); g.moveTo(cx - 6, cy - 5); g.lineTo(cx - 6, cy + 6); g.moveTo(cx + 7, cy); g.quadraticCurveTo(cx + 6, cy + 5, cx - 5, cy + 5); }
+      else if (kind === 'run') { g.moveTo(cx - 6, cy - 10); g.lineTo(cx + 9, cy); g.lineTo(cx - 6, cy + 10); g.closePath(); }
+      else if (kind === 'blocks') { g.rect(cx - 10, cy - 2, 8, 8); g.rect(cx - 1, cy - 2, 8, 8); g.rect(cx - 10, cy - 11, 8, 8); g.rect(cx + 3, cy - 13, 8, 8); }
+      else if (kind === 'chat') { g.rect(cx - 10, cy - 9, 20, 14); g.moveTo(cx - 5, cy + 5); g.lineTo(cx - 8, cy + 11); g.lineTo(cx, cy + 5); }
+      else if (kind === 'gear') { g.arc(cx, cy, 8, 0, Math.PI * 2); g.moveTo(cx + 3, cy); g.arc(cx, cy, 3, 0, Math.PI * 2); }
+      g.stroke(); if (on) { g.fillStyle = '#ffffff'; g.fillRect(0, cy - 19, 2.5, 38); }
+    };
+    icon('files', TB + 30, m.hands !== 'terminal'); icon('search', TB + 78, false); icon('git', TB + 126, false); icon('run', TB + 174, m.hands === 'terminal'); icon('blocks', TB + 222, false); icon('chat', TB + 270, false); icon('gear', Y1 - 30, false);
+    if (m.changed) { g.fillStyle = VS.status; g.beginPath(); g.arc(AB - 13, TB + 137, 9.5, 0, Math.PI * 2); g.fill(); g.textAlign = 'center'; put(String(Math.min(99, m.changed)), AB - 13, TB + 141.5, '#ffffff', `700 12px ${UI}`); g.textAlign = 'left'; }
+
+    // ---- the files of this turn ----
+    g.fillStyle = VS.side; g.fillRect(AB, TB, SW, Y1 - TB);
+    put('EXPLORER', AB + 20, TB + 25, VS.soft, `500 13px ${UI}`);
+    g.fillStyle = '#2d2d30'; g.fillRect(AB, TB + 38, SW, 27); g.fillStyle = VS.soft; g.beginPath(); g.moveTo(AB + 9, TB + 48); g.lineTo(AB + 19, TB + 48); g.lineTo(AB + 14, TB + 55); g.fill();
+    put(fit(g, (m.ticket || 'this turn').toUpperCase(), SW - 40), AB + 26, TB + 57, '#e7e7e7', `700 13px ${UI}`);
+    inside(AB, TB + 65, SW, Y1 - TB - 65, () => {
+      let y = TB + 70;
+      if (!m.files.length) { put(live ? 'No file changed' : 'No file was changed', AB + 20, y + 22, VS.dim, `400 15px ${UI}`); put(live ? 'in this turn yet.' : 'in that turn.', AB + 20, y + 44, VS.dim); }
+      const seen = new Set();
+      for (const f of m.files) {
+        if (seen.has(f.file) || y > Y1 - 30) continue; seen.add(f.file); const on = code?.file === f.file && m.hands === 'code'; const badge = badgeOf(f.change);
+        if (on) { g.fillStyle = VS.sel; g.fillRect(AB, y, SW, 28); }
+        mark(f.file, AB + 16, y + 19); g.font = `400 15px ${UI}`; put(fit(g, baseOf(f.file), SW - 74), AB + 42, y + 19, on ? '#ffffff' : BADGE_INK[badge]); g.textAlign = 'right'; put(badge, AB + SW - 12, y + 19, BADGE_INK[badge], `600 13px ${UI}`); g.textAlign = 'left';
+        y += 28;
+      }
+    });
+
+    // its thought, as far as it is written by now
+    let thinkShown = m.think; let writing = false;
+    if (thought && !thought.done && !still && thought.text === m.think) { const n = Math.floor(thought.from + ((now - thought.t0) / 1000) * thought.cps); if (n >= thought.text.length) thought.done = true; else { thinkShown = thought.text.slice(0, n); writing = true; } } else if (thought) thought.done = true;
+    // The chat: who, what it thinks and what it says, from y down to `end`.
+    const chat = (x, y0, width, end, size) => {
+      const lh = Math.round(size * 1.38); let y = y0;
+      g.fillStyle = tint; g.beginPath(); g.arc(x + 13, y + 6, 13, 0, Math.PI * 2); g.fill(); put(fit(g, m.name, width - 40), x + 36, y + 12, '#ffffff', `700 ${size}px ${UI}`);
+      g.font = `400 ${Math.round(size * 0.82)}px ${UI}`; g.textAlign = 'right'; put(m.thinking && live ? `thinking${still ? '' : '.'.repeat(1 + (Math.floor(now / 400) % 3))}` : m.running ? 'runs a command' : live ? 'working' : 'last turn', x + width, y + 12, m.thinking && live ? tint : VS.dim); g.textAlign = 'left';
+      y += 30; g.font = `400 ${size}px ${UI}`;
+      const says = m.say ? wrap(m.say, width, measure).slice(0, 5) : []; const room = Math.max(2, Math.floor((end - y - (says.length ? says.length * lh + 44 : 0)) / lh));
+      const words = thinkShown || (m.think ? '' : m.thinking ? 'This model keeps the words of its thinking to itself.' : m.say ? '' : live ? 'The turn has started. No word yet.' : 'Its last turn has ended.');
+      const tl = wrap(words, width - 16, measure).slice(-room);
+      if (tl.length) { g.fillStyle = VS.faint; g.fillRect(x, y + 8, 3, tl.length * lh + 2); }
+      tl.forEach((row, i) => { y += lh; put(row, x + 16, y, m.think ? '#b9b9b9' : VS.dim, `italic 400 ${size}px ${UI}`); if (i === tl.length - 1 && (writing || (m.thinking && live && blink))) { g.fillStyle = '#ffffff'; g.fillRect(x + 18 + measure(row), y - size * 0.82, 2.5, size); } });
+      if (says.length) { y += 34; g.font = `400 ${size}px ${UI}`; for (const row of says) { put(row, x, y, '#e6e6e6', `400 ${size}px ${UI}`); y += lh; } }
+    };
+
+    // ---- the tabs and the editor ----
+    g.fillStyle = VS.tabs; g.fillRect(EX, TB, W - EX, 36);
+    const tabs = code ? [code.file, ...[...new Set(m.files.map((f) => f.file))].filter((f) => f !== code.file).slice(0, 2)] : ['Chat'];
+    const shown = code?.lines.length ? (typing && !typing.done && !still && typing.key === code.key && m.hands === 'code' ? typed(code.lines, ((now - typing.t0) / 1000) * typing.cps) : { lines: code.lines, done: true }) : null;
+    if (typing && (!shown || shown.done)) typing.done = true;
+    inside(EX, TB, EW, 36, () => {
+      let x = EX; g.font = `400 15px ${UI}`;
+      tabs.forEach((file, i) => {
+        const name = baseOf(file); g.font = `400 15px ${UI}`; const w = Math.round(measure(name)) + 70; const on = i === 0;
+        g.fillStyle = on ? VS.editor : VS.tab; g.fillRect(x, TB, w, 36); if (on) { g.fillStyle = VS.status; g.fillRect(x, TB, w, 2); } g.fillStyle = VS.tabs; g.fillRect(x + w - 1, TB, 1, 36);
+        if (file === 'Chat' && !code) { g.fillStyle = tint; g.beginPath(); g.arc(x + 20, TB + 19, 6, 0, Math.PI * 2); g.fill(); } else mark(file, x + 11, TB + 23);
+        put(name, x + 36, TB + 24, on ? '#ffffff' : '#969696', `400 15px ${UI}`);
+        if (on && shown && !shown.done) { g.fillStyle = '#ffffff'; g.beginPath(); g.arc(x + w - 18, TB + 19, 4.5, 0, Math.PI * 2); g.fill(); } else put('×', x + w - 24, TB + 25, on ? '#cccccc' : VS.faint, `400 18px ${UI}`);
+        x += w;
+      });
+    });
+    let ln = 1; let col = 1;
+    if (m.state === 'idle' || m.state === 'starting') {
+      g.textAlign = 'center'; put(m.state === 'starting' ? 'Its turn is starting' : 'Nothing on this screen yet', EX + (W - EX) / 2, 380, '#ffffff', `600 40px ${UI}`);
+      put('What it thinks, does and codes shows here while it works.', EX + (W - EX) / 2, 428, VS.dim, `400 22px ${UI}`); g.textAlign = 'left';
+    } else if (!code) {
+      // no file changed yet: the chat is the editor
+      chat(EX + 40, TB + 36 + 44, W - EX - 96, PY - 16, 26);
+    } else {
+      const crumbs = code.file.split('/'); let cx = EX + 18; g.font = `400 14px ${UI}`;
+      inside(EX, TB + 36, EW, 24, () => crumbs.forEach((part, i) => { put(part, cx, TB + 53, i === crumbs.length - 1 ? VS.text : VS.dim); cx += measure(part) + 8; if (i < crumbs.length - 1) { put('›', cx, TB + 53, VS.faint); cx += 14; } }));
+      const top = TB + 62; const LH = 26; const gutter = 60; const mapW = 62; const max = Math.max(1, Math.floor((PY - top - 6) / LH));
+      if (shown) {
+        const nums = []; let n = 0; for (const l of shown.lines) nums.push(l.mark === '-' ? null : (n += 1)); ln = Math.max(1, n); col = (shown.lines.at(-1)?.text.length ?? 0) + 1;
+        const from = Math.max(0, shown.lines.length - max); const lines = shown.lines.slice(from); g.font = `400 19px ${MONO}`; const cw = measure('M');
+        lines.forEach((l, i) => {
+          const y = top + i * LH; const add = l.mark === '+'; const lastRow = i === lines.length - 1;
+          g.fillStyle = add ? 'rgba(155, 185, 85, 0.16)' : 'rgba(255, 60, 60, 0.17)'; g.fillRect(EX + gutter - 8, y, EW - gutter + 8 - mapW, LH); g.fillStyle = add ? '#2ea043' : '#f85149'; g.fillRect(EX + gutter - 8, y, 3, LH);
+          g.textAlign = 'right'; put(nums[from + i] == null ? '−' : String(nums[from + i]), EX + gutter - 16, y + 19, lastRow && add ? '#c6c6c6' : VS.dim, `400 17px ${MONO}`); g.textAlign = 'left';
+          g.font = `400 19px ${MONO}`; let x = EX + gutter + 4;
+          inside(EX + gutter, y, EW - gutter - mapW - 4, LH, () => { for (const t of tokens(l.text, code.lang)) { put(t.text, x, y + 19, add ? INK[t.kind] ?? INK.text : '#c9a3a3'); x += t.text.length * cw; } });
+          if (l.caret || (lastRow && shown.done && live && m.hands === 'code' && blink)) { g.fillStyle = '#ffffff'; g.fillRect(Math.min(x, EX + EW - mapW - 8), y + 3, 2.5, LH - 6); }
+        });
+        // the small map of the file at the right of the editor
+        g.fillStyle = 'rgba(255, 255, 255, 0.05)'; g.fillRect(EX + EW - mapW, top, mapW, Math.min(PY - top, Math.max(20, lines.length * 3 + 6)));
+        shown.lines.slice(0, 90).forEach((l, i) => { g.fillStyle = l.mark === '+' ? 'rgba(115, 201, 145, 0.75)' : 'rgba(248, 81, 73, 0.7)'; g.fillRect(EX + EW - mapW + 6, top + 3 + i * 3, Math.min(mapW - 12, 3 + l.text.length * 0.55), 2); });
+        if (shown.done && code.cut) put('… the rest of this change is cut', EX + gutter + 4, Math.min(PY - 10, top + lines.length * LH + 22), VS.dim, `italic 400 16px ${UI}`);
+      } else put('The text of this change is not shown.', EX + 24, top + 30, VS.dim, `italic 400 18px ${UI}`);
+      // ---- the chat, at the right ----
+      g.fillStyle = VS.side; g.fillRect(W - CW, TB + 36, CW, Y1 - TB - 36); g.fillStyle = VS.rule; g.fillRect(W - CW, TB, 1, Y1 - TB);
+      g.fillStyle = VS.side; g.fillRect(W - CW + 1, TB, CW - 1, 36); put('CHAT', W - CW + 20, TB + 24, VS.soft, `500 13px ${UI}`);
+      chat(W - CW + 20, TB + 62, CW - 40, Y1 - 16, 19);
+    }
+
+    // ---- the panel with the terminal ----
+    if (PH) {
+      const PW = (code ? EW : W - EX); const focus = m.hands === 'terminal';
+      g.fillStyle = VS.editor; g.fillRect(EX, PY, PW, PH); g.fillStyle = focus ? VS.status : VS.rule; g.fillRect(EX, PY, PW, focus ? 2 : 1);
+      let tx = EX + 20; for (const name of ['PROBLEMS', 'OUTPUT', 'DEBUG CONSOLE', 'TERMINAL']) { const on = name === 'TERMINAL'; put(name, tx, PY + 24, on ? '#e7e7e7' : VS.dim, `500 13px ${UI}`); const w = measure(name); if (on) { g.fillStyle = '#e7e7e7'; g.fillRect(tx, PY + 31, w, 1.5); } tx += w + 26; }
+      const last = m.acts.at(-1) ?? null; const spin = ['|', '/', '-', '\\'][Math.floor(now / 160) % 4];
+      g.textAlign = 'right'; put(m.running ? `running ${still ? '' : spin} ${tookWords(Date.now() - last.at)}` : m.done ? `${m.done} in this turn` : '', EX + PW - 18, PY + 24, m.running ? '#e2b93d' : VS.dim, `500 14px ${MONO}`); g.textAlign = 'left';
+      const LH = 26; const rows = Math.max(1, Math.floor((PH - 44 - 8) / LH)); const prompt = live && !m.running; const acts = m.acts.slice(-(rows - (prompt ? 1 : 0)));
+      let y = PY + 44; g.font = `400 18px ${MONO}`; const cw = measure('M');
+      inside(EX, PY + 38, PW, PH - 38, () => {
+        if (!acts.length && !prompt) put(live ? 'Nothing run in this turn yet.' : 'Nothing was run in that turn.', EX + 20, y + 18, VS.dim);
+        acts.forEach((act, i) => {
+          const newest = i === acts.length - 1; const run = newest && m.running; let words = act.summary; let caret = false;
+          if (newest && line && !line.done && !still) { const n = Math.floor(((now - line.t0) / 1000) * Math.max(60, line.len / 1.2)); if (n >= line.len) line.done = true; else { words = words.slice(0, n); caret = true; } } else if (newest && line) line.done = true;
+          const ended = act.took != null ? `${act.ok ? 'done' : 'failed'}${act.took >= 950 ? ` in ${tookWords(act.took)}` : ''}` : run ? tookWords(Date.now() - act.at) : ''; g.font = `400 18px ${MONO}`; const ew = ended ? measure(ended) + 30 : 14;
+          let x = EX + 20; put(hhmm(act.at), x, y + 18, VS.faint); x += 6 * cw; put('$', x, y + 18, '#89d185'); x += 2 * cw; put(act.tool, x, y + 18, '#4fc1ff'); x += (act.tool.length + 1) * cw;
+          const room = Math.max(4, Math.floor((EX + PW - ew - x) / cw)); const cut = words.length > room ? `${words.slice(0, room - 1)}…` : words; put(cut, x, y + 18, newest ? '#ffffff' : '#c5c5c5');
+          if (newest && (caret || (run && blink))) { g.fillStyle = '#cccccc'; g.fillRect(x + cut.length * cw + 3, y + 2, cw, 20); }
+          if (ended) { g.textAlign = 'right'; put(ended, EX + PW - 18, y + 18, act.took != null ? (act.ok ? '#89d185' : '#f48771') : '#e2b93d'); g.textAlign = 'left'; }
+          y += LH;
+        });
+        if (prompt) { put('$', EX + 20 + 6 * cw, y + 18, '#89d185', `400 18px ${MONO}`); if (blink) { g.fillStyle = '#cccccc'; g.fillRect(EX + 20 + 8 * cw, y + 2, cw, 20); } }
+      });
+    }
+
+    // ---- the bar at the bottom: the ticket, the step and the seconds on the left; the place in the file on the right ----
+    g.fillStyle = m.running ? VS.busy : live ? VS.status : VS.off; g.fillRect(0, Y1, W, H - Y1);
+    g.strokeStyle = '#ffffff'; g.lineWidth = 1.4; g.beginPath(); g.arc(18, Y1 + 9, 2.6, 0, Math.PI * 2); g.moveTo(20.6, Y1 + 20); g.arc(18, Y1 + 20, 2.6, 0, Math.PI * 2); g.moveTo(18, Y1 + 11.6); g.lineTo(18, Y1 + 17.4); g.stroke();
+    const leftWords = [m.ticket || 'no ticket', m.step, live ? (m.startedAt ? `${m.running ? 'running' : 'working'} ${tookWords(Date.now() - m.startedAt)}` : 'working') : m.state === 'starting' ? 'starting' : m.state === 'ended' ? 'its last turn has ended' : 'idle'].filter(Boolean).join('     ');
+    put(leftWords, 32, Y1 + 19, '#ffffff', `500 14px ${UI}`);
+    g.textAlign = 'right'; put([code && m.hands === 'code' ? `Ln ${ln}, Col ${col}` : null, code ? 'Spaces: 2' : null, 'UTF-8', code ? code.lang : null, m.model || null].filter(Boolean).join('     '), W - 16, Y1 + 19, '#ffffff', `500 14px ${UI}`); g.textAlign = 'left';
+    botBoard.tex.needsUpdate = true;
   }
   function setLimits(rows) {
     const key = JSON.stringify(rows); if (key === limitsBoard.key) return; limitsBoard.key = key;
@@ -429,10 +621,22 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
     view = v; if (pov) return;
     const p = poseFor(v); if (instant) { camera.position.fromArray(p.pos); controls.target.fromArray(p.target); controls.update(); flight = null; } else fly(p.pos, p.target);
   }
-  // The eyes of an actor. JB looks at the screen on his desk.
+  // The screen of the desk an actor has arrived at, if it works at one.
+  const screenOf = (a) => (a && !a.route.length && a.spot?.screen != null ? world?.screenAt[a.spot.screen] ?? null : null);
+  // The eyes of an actor. A bot at its desk looks at its own screen (`pov.desk` goes from 0 to 1 as it sits down
+  // to it, so the view turns to the screen and does not jump). JB looks at the screen on his desk.
   const eyes = (a) => {
     const pose = povPose({ x: a.x, z: a.z, facing: a.facing + pov.yaw, height: a.look.height });
     pose.eye[1] += a.y; pose.look[1] += a.y + pov.pitch * 6;
+    const sc = pov.desk > 0 ? screenOf(a) : null;
+    if (sc) {
+      // It leans in until its screen takes half of the picture's width (most of it on a phone), so the screen can
+      // be read and the panels beside the picture do not lie on it.
+      const away = Math.hypot(sc.x - a.x, sc.z - a.z) || 1; const share = camera.aspect < 0.8 ? 0.94 : camera.aspect < 1.3 ? 0.72 : 0.5;
+      const dist = BOT_W / (share * 2 * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect);
+      const at = povPose({ x: a.x, z: a.z, height: a.look.height, screen: sc, turn: pov.yaw, lean: Math.min(0.45, Math.max(0, 1 - dist / away)) }); at.look[1] += pov.pitch * at.reach;
+      const k = pov.desk; for (let i = 0; i < 3; i++) { pose.eye[i] += (at.eye[i] - pose.eye[i]) * k; pose.look[i] += (at.look[i] - pose.look[i]) * k; }
+    }
     if (a.id === 'ceo') { pose.eye[1] = 1.72; pose.look = [a.x + 6 * Math.sin(pov.yaw), 1.72 - 0.62 + pov.pitch * 6, a.z + 6 * Math.cos(pov.yaw)]; }
     return pose;
   };
@@ -443,7 +647,7 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
       const back = toView ? poseFor(view) : before ?? poseFor(view); before = null; fly(back.pos, back.target); return;
     }
     if (!pov) before = { pos: camera.position.toArray(), target: controls.target.toArray() }; else { const was = actors.get(pov.id); if (was) was.mesh.visible = true; }
-    pov = { id, yaw: 0, pitch: 0, held: false }; controls.enabled = false; labels.classList.add('pov');
+    pov = { id, yaw: 0, pitch: 0, held: false, desk: screenOf(a) ? 1 : 0 }; controls.enabled = false; labels.classList.add('pov'); sleeveMat.color.set(a.look.colour);
     camera.fov = camera.aspect < 0.8 ? 92 : camera.aspect < 1.3 ? 74 : 60; camera.updateProjectionMatrix();
     const p = eyes(a); fly(p.eye, p.look, () => { if (pov?.id === id) { pov.held = true; a.mesh.visible = false; } });
   }
@@ -538,6 +742,26 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
       a.mesh.position.set(a.x, a.y, a.z); a.mesh.rotation.set(lean, a.facing, sway); a.mesh.scale.y = 1 + breath;
     }
     play(t, still);
+    if (pov) { const to = screenOf(actors.get(pov.id)) ? 1 : 0; pov.desk = still ? to : pov.desk + (to - pov.desk) * Math.min(1, dt * 3.5); if (Math.abs(to - pov.desk) < 0.002) pov.desk = to; }
+    // The screen of the bot whose eyes are held, on its desk, facing it. It is drawn again when what it shows
+    // changed, while a change is typed, and when the caret blinks.
+    { const pa = pov && pov.id !== 'ceo' ? actors.get(pov.id) : null; const sc = pa && botView?.id === pov.id && pov.desk > 0.3 ? screenOf(pa) : null;
+      botBoard.mesh.visible = Boolean(sc); hands.visible = Boolean(sc) && pov.held && !flight && pov.desk > 0.9;
+      if (hands.visible) {
+        handsOn += ((writingNow() && !still ? 1 : 0) - handsOn) * Math.min(1, dt * 10);
+        hand.forEach((g, i) => { const ph = (now / 1000) * (i ? 11.3 : 9.7) + i * 1.7; g.position.y = HAND_Y + handsOn * 0.012 * Math.abs(Math.sin(ph)); g.position.x = (i ? 1 : -1) * HAND_X + handsOn * 0.024 * Math.sin(ph * 0.37); g.rotation.x = 0.16 - handsOn * 0.12 * Math.abs(Math.sin(ph + 0.6)); });
+      }
+      if (sc) {
+        const dir = Math.atan2(pa.x - sc.x, pa.z - sc.z); botBoard.mesh.position.set(sc.x + Math.sin(dir) * 0.04, sc.y, sc.z + Math.cos(dir) * 0.04); botBoard.mesh.rotation.y = dir;
+        // In a narrow window the bot cannot lean back far enough for its whole screen to be in the picture: there the
+        // screen is drawn as small as fits.
+        const seen = 2 * Math.max(0.2, Math.hypot(camera.position.x - botBoard.mesh.position.x, camera.position.z - botBoard.mesh.position.z)) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
+        botBoard.mesh.scale.setScalar(Math.min(1, (seen * 0.96) / BOT_W));
+        // drawn again: at once when what it shows changed; twenty times a second while something is written on it;
+        // four times a second while a command runs (its seconds, its spinner); else twice (the caret, the clock).
+        const every = still ? 1000 : writingNow() ? 48 : botView.model.running ? 240 : 500;
+        if (botBoard.key == null || now - (botBoard.drawn ?? 0) >= every) { drawBot(now, still); botBoard.key = 1; botBoard.drawn = now; }
+      } }
     if (flight) {
       const k = Math.min(1, (now - flight.t0) / flight.ms); const e = k < 0.5 ? 2 * k * k : 1 - ((-2 * k + 2) ** 2) / 2; const to = pov && actors.get(pov.id) ? (() => { const p = eyes(actors.get(pov.id)); return { pos: p.eye, target: p.look }; })() : flight.to;
       camera.position.set(...flight.from.pos.map((v, i) => v + (to.pos[i] - v) * e)); const tg = flight.from.target.map((v, i) => v + (to.target[i] - v) * e); controls.target.fromArray(tg); camera.lookAt(...tg);
@@ -557,6 +781,7 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
     // From JB's chair his screen is the thing to read: a name that would lie on it is not shown.
     let glass = null;
     if (pov?.id === 'ceo') { const m = ceoBoard.mesh.position; const c = [[-0.8, 0.65], [0.8, -0.65]].map(([dx, dy]) => { v3.set(m.x + dx, m.y + dy, m.z).project(camera); return [(v3.x * 0.5 + 0.5) * w, (-v3.y * 0.5 + 0.5) * h]; }); glass = { l: Math.min(c[0][0], c[1][0]), r: Math.max(c[0][0], c[1][0]), t: Math.min(c[0][1], c[1][1]), b: Math.max(c[0][1], c[1][1]) }; }
+    if (botBoard.mesh.visible) { botBoard.mesh.updateMatrixWorld(); const c = [[-BOT_W / 2, BOT_H / 2], [BOT_W / 2, -BOT_H / 2]].map(([dx, dy]) => { v3.set(dx, dy, 0).applyMatrix4(botBoard.mesh.matrixWorld).project(camera); return [(v3.x * 0.5 + 0.5) * w, (-v3.y * 0.5 + 0.5) * h]; }); glass = { l: Math.min(c[0][0], c[1][0]), r: Math.max(c[0][0], c[1][0]), t: Math.min(c[0][1], c[1][1]), b: Math.max(c[0][1], c[1][1]) }; }
     for (const a of actors.values()) {
       if (pov?.id === a.id) { a.el.style.display = 'none'; continue; }
       if (!place(a.el, a.x, (a.spot?.y ?? 0) + a.look.height + 0.42, a.z)) continue;
@@ -592,7 +817,9 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
       if (key !== planKey) { planKey = key; offices = next.offices ?? { companies: [] }; for (const a of actors.values()) { a.spot = null; a.placed = false; } build(); setView(view.at === 'campus' || rectOf(view) !== world.bounds ? view : { at: 'campus' }, { instant: !w }); }
       sync();
     },
-    setView, view: () => view, setPov, pov: () => pov?.id ?? null, select, setCeoScreen, setLimits,
+    setView, view: () => view, setPov, pov: () => pov?.id ?? null, select, setCeoScreen, setLimits, setBotScreen,
+    // for the checks: is the screen of the bot whose eyes are held on its desk, and is a change being typed on it
+    botScreenOn: () => botBoard.mesh.visible, typing: () => writingNow(),
     // for the checks: is the camera on its way, is this actor's body drawn, and where does it stand
     flying: () => Boolean(flight), shown: (id) => actors.get(id)?.mesh.visible ?? null, placeOf: (id) => { const a = actors.get(id); return a ? { x: Math.round(a.x * 10) / 10, z: Math.round(a.z * 10) / 10, y: Math.round((a.y ?? 0) * 1000) / 1000, seat: a.spot?.y ?? 0, walking: a.route.length > 0 || a.loopAt != null, eye: camera.position.toArray().map((n) => Math.round(n * 10) / 10) } : null; },
     start() { resize(); setView(view, { instant: true }); requestAnimationFrame(frame); },

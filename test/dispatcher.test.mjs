@@ -258,6 +258,14 @@ test('an edit is shown only after its result came back ok, and the ticket code s
 });
 test('an edit whose result is an error is never shown', async () => { const c = await coding([(w) => editOf(w, 'src/a.ts'), okOf('tu1', false)]); await c.finish(); assert.deepEqual(own(c.feed().edits), []); assert.equal(c.seen.filter((e) => e.type === 'edit' && own([e.edit]).length).length, 0); });
 test('a refused edit is never shown, even if a result for it comes later', async () => { const c = await coding([(w) => editOf(w, 'src/a.ts'), { kind: 'refused', tool: 'Edit', summary: 'a.ts', id: 'tu1' }, okOf()]); await c.finish(); assert.deepEqual(own(c.feed().edits), []); });
+test('each call of a turn says how it ended, and the one that still runs says nothing yet', async () => {
+  const act = (id, tool, summary) => ({ kind: 'act', id, tool, summary });
+  const c = await coding([act('c1', 'Bash', 'npm test'), okOf('c1', false), act('c2', 'Read', 'a.ts'), { kind: 'refused', tool: 'Read', summary: 'a.ts', id: 'c2' }, { kind: 'act', tool: 'Bash', summary: 'no id' }, act('c3', 'Bash', 'npm run build')], [okOf('c3')]);
+  const [one, two, bare, three] = c.feed().acts; assert.deepEqual([one.summary, two.summary, bare.summary, three.summary], ['npm test', 'a.ts', 'no id', 'npm run build']);
+  assert.equal(typeof one.took, 'number'); assert.ok(one.took >= 0); assert.equal(one.ok, false); assert.equal(two.ok, false); assert.equal(typeof two.took, 'number'); // a failed command, a refused call
+  assert.ok(!('took' in bare) && !('ok' in bare)); assert.ok(!('took' in three)); // a call with no id is never closed; the newest one still runs
+  await c.finish(); const last = c.feed().acts[3]; assert.equal(last.ok, true); assert.equal(typeof last.took, 'number');
+});
 test('what an edit would write stays inside the Dispatcher until it is done', async () => {
   const c = await coding([(w) => editOf(w, 'src/a.ts', 'tu1', { added: 'SECRET-PENDING-TEXT' })], [okOf()]); assert.ok(!JSON.stringify(c.seen).includes('SECRET-PENDING-TEXT')); assert.ok(!JSON.stringify(c.feed()).includes('SECRET-PENDING-TEXT'));
   await c.finish(); const holding = c.seen.filter((e) => JSON.stringify(e).includes('SECRET-PENDING-TEXT')); assert.deepEqual(holding.map((e) => e.type), ['edit']); assert.equal(c.seen.filter((e) => e.type === 'turn' && ['code', 'result'].includes(e.event.kind)).length, 0);

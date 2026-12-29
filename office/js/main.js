@@ -2,8 +2,10 @@
 import { get, post, events } from './api.js';
 import { esc } from './md.js';
 import { ceoScreen, displayName } from './ceo-screen.js';
+import { botScreen } from './bot-screen.js';
 import { limitRows } from './limits.js';
 import { povState } from './pov.js';
+import { followTarget, followWords } from './follow.js';
 import { campus, standOf } from './campus.js';
 import { createTickets } from './tickets.js';
 import { createTicketDetail } from './ticket-detail.js';
@@ -23,7 +25,8 @@ const narrow = () => window.matchMedia('(max-width: 1150px)').matches;
 // The focus is given without a jump of the page, and the control is brought on the screen where a bar or a list scrolls.
 const focusOn = (el) => { if (!el) return; el.focus({ preventScroll: true }); el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); };
 
-const app = { state: null, tickets: null, limits: null, view: { at: 'campus' }, selected: null, ticketId: null };
+// follow = { ticket, bot, state }: the ticket JB follows, the bot whose eyes he has for it, and how the ticket stands.
+const app = { state: null, tickets: null, limits: null, view: { at: 'campus' }, selected: null, ticketId: null, follow: null };
 let floor = null; let pov = { of: null }; let tab = 'tickets'; let connected = true; let limitsAt = 0; let lastFocus = null; let footKey = '';
 
 const who = $('who'); const back = $('back');
@@ -110,7 +113,8 @@ function renderViews() {
   const st = app.state; const cos = st?.offices?.companies ?? []; const v = app.view; const held = pov.of;
   const busy = census(st); const door = (st?.door ?? []).length; const needs = (st?.door ?? []).filter((d) => d.blocking).length;
   const eyes = !held ? null : held === 'ceo' ? 'your own eyes' : held === 'coderabbit' ? 'CodeRabbit' : held.startsWith('hand-') ? 'a session by hand' : displayName(st?.staff?.find((b) => b.id === held));
-  const key = JSON.stringify([cos.map((c) => [c.id, c.name, c.repos.map((r) => [r.id, r.name])]), v, eyes, busy, door, needs]); const box = $('view-btns'); if (box.dataset.key === key) return; box.dataset.key = key;
+  const fol = app.follow; const folCode = fol ? st?.tickets?.[fol.ticket]?.code ?? 'a ticket' : null;
+  const key = JSON.stringify([cos.map((c) => [c.id, c.name, c.repos.map((r) => [r.id, r.name])]), v, eyes, busy, door, needs, fol, folCode]); const box = $('view-btns'); if (box.dataset.key === key) return; box.dataset.key = key;
   const had = document.activeElement?.closest?.('#view-btns button')?.dataset.v;
   const count = (n, words, cls = '') => { if (!n) return null; const c = document.createElement('span'); c.className = `ct ${cls}`; const num = document.createElement('span'); num.setAttribute('aria-hidden', 'true'); num.textContent = String(n); const sr = document.createElement('span'); sr.className = 'sr'; sr.textContent = `, ${n} ${words}`; c.append(num, sr); c.title = `${n} ${words}`; return c; };
   const btn = (label, view, { icon = '', cls = '', badge = null } = {}) => {
@@ -121,7 +125,10 @@ function renderViews() {
     return b;
   };
   const all = [];
-  if (eyes) { const e = document.createElement('button'); e.type = 'button'; e.className = 'v eye'; e.dataset.release = '1'; e.insertAdjacentHTML('beforeend', ICON.eye); const l = document.createElement('span'); l.className = 'lb'; l.textContent = held === 'ceo' ? 'Your own eyes' : `Eyes of ${eyes}`; const x = document.createElement('span'); x.className = 'x'; x.setAttribute('aria-hidden', 'true'); x.textContent = '×'; const sr = document.createElement('span'); sr.className = 'sr'; sr.textContent = ', back to the office'; e.append(l, x, sr); all.push(e); }
+  if (eyes || fol) { const e = document.createElement('button'); e.type = 'button'; e.className = `v eye${fol ? ' fol' : ''}`; e.dataset.release = '1'; e.insertAdjacentHTML('beforeend', ICON.eye); const l = document.createElement('span'); l.className = 'lb';
+    // following a ticket: its code, and whose eyes JB has for it now (or why he has none)
+    l.textContent = fol ? `${folCode} · ${held && held === fol.bot ? `eyes of ${eyes}` : followWords(fol.state)[0]}` : held === 'ceo' ? 'Your own eyes' : `Eyes of ${eyes}`;
+    if (fol) e.title = `You follow ${folCode}: the view goes to the bot that works on it. Press to stop.`; const x = document.createElement('span'); x.className = 'x'; x.setAttribute('aria-hidden', 'true'); x.textContent = '×'; const sr = document.createElement('span'); sr.className = 'sr'; sr.textContent = ', back to the office'; e.append(l, x, sr); all.push(e); }
   all.push(btn('Campus', { at: 'campus' }, { icon: ICON.campus }));
   all.push(btn('Park', { at: 'park' }, { icon: ICON.park }));
   all.push(btn('CEO room', { at: 'ceo' }, { icon: ICON.ceo, badge: count(door, needs ? 'wait for you' : 'notes for you', needs ? 'need' : 'note') }));
@@ -182,14 +189,18 @@ who.addEventListener('click', (e) => { if (e.target.closest('[data-close]') && !
 // Give the view back: to the view from above that was there before, or to the view JB just chose.
 function release({ toView = false } = {}) {
   pov = povState(pov, { type: toView ? 'view' : 'escape' }); floor?.setPov(null, { toView }); floor?.select(null);
-  app.selected = null; back.hidden = true; renderWho(); renderViews(); if (tab === 'staff') roster.render();
+  const followed = app.follow; app.follow = null;
+  app.selected = null; back.hidden = true; renderWho(); renderViews(); if (tab === 'staff') roster.render(); if (followed && tab === 'tickets') tickets.redraw();
   // The focus goes back to where it was. If that place lies in a drawer that is closed now, it goes to the drawer's button.
   const f = lastFocus; lastFocus = null; const shut = f?.isConnected ? f.closest('[inert]') : null;
   if (shut) focusOn($(`open-${shut.id}`)); else if (f?.isConnected) focusOn(f); else if (document.activeElement === document.body || document.activeElement === back) focusOn(pressedView());
 }
 
-function select(id) {
+// following: the view goes to this bot because the ticket JB follows went to it. Then the ticket stays followed, and
+// the focus stays where JB has it. Any other choice of a bot or a place ends the following.
+function select(id, { following = false } = {}) {
   if (!id) return release();
+  if (!following && app.follow) { app.follow = null; if (tab === 'tickets') tickets.redraw(); }
   if (id !== app.selected && !lastFocus) lastFocus = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
   app.selected = id; renderWho(); if (tab === 'staff') roster.render();
   if (id === 'limits') { floor?.select(null); if (narrow()) drawer('right', true); return; }
@@ -197,16 +208,45 @@ function select(id) {
   // On a narrow window a drawer would cover the view just taken, and "Back to the office" with it: both drawers
   // close first, so that the button is on the screen when it takes the focus. The panel opens from "Needs you".
   if (narrow()) { if (stands) { drawer('left', false); drawer('right', false); } else drawer('right', true); }
-  if (stands) { pov = povState(pov, { type: 'click', id }); floor.setPov(id); back.hidden = false; back.focus({ preventScroll: true }); } else { floor?.select(null); }
+  if (stands) { const first = back.hidden; pov = povState(pov, { type: 'click', id }); floor.setPov(id); back.hidden = false; if (!following || first) back.focus({ preventScroll: true }); } else { floor?.select(null); }
   renderViews();
+}
+
+// ---------- following a ticket ----------
+
+// A short line under the views bar, for what happened by itself: the ticket JB follows went on to another bot.
+let saidTimer = null;
+function said(text) { const el = $('said'); if (!el) return; el.textContent = text; el.hidden = !text; clearTimeout(saidTimer); if (text) saidTimer = setTimeout(() => { el.hidden = true; el.textContent = ''; }, 6000); }
+// JB's view is with the bot that works on the ticket he follows. Called for every new state of the company.
+function followStep(first = false) {
+  const f = app.follow; if (!f) return;
+  const st = app.state; const t = st?.tickets?.[f.ticket]; const at = followTarget(t, st?.staff, f.bot); const code = t?.code ?? f.code ?? 'The ticket';
+  if (at.over) { app.follow = null; said(`${code} is ${followWords(at.state)[0]}. You no longer follow it.`); renderViews(); if (tab === 'tickets') tickets.redraw(); return; }
+  const moved = Boolean(at.bot) && at.bot !== f.bot; const changed = moved || at.state !== f.state; f.state = at.state; f.code = code;
+  if (at.bot && (moved || app.selected !== at.bot)) {
+    const was = f.bot; f.bot = at.bot; const b = st.staff.find((x) => x.id === at.bot);
+    if (was && moved) said(`${code} went on to ${displayName(b)}${b?.step ? `: ${b.step}` : ''}. Your view went with it.`);
+    select(at.bot, { following: true });
+  } else if (first && !at.bot) said(`${code} is ${followWords(at.state)[0]}. Your view goes to the first bot that takes it.`);
+  if (changed) { renderViews(); if (tab === 'tickets') tickets.redraw(); }
+}
+// Follow a ticket, or stop following the one that is followed.
+function followTicket(id) {
+  if (!id) return;
+  if (app.follow?.ticket === id) { if (app.selected || pov.of) return release(); app.follow = null; renderViews(); if (tab === 'tickets') tickets.redraw(); return; }
+  if (!app.state?.tickets?.[id]) return said('The bots do not have this ticket. Queue it first, then follow it.');
+  if (app.ticketId) detail.close();
+  app.follow = { ticket: id, bot: null, state: null, code: app.state.tickets[id].code }; said(''); followStep(true); renderViews(); if (tab === 'tickets') tickets.redraw();
 }
 back.addEventListener('click', () => release());
 
 // ---------- tickets ----------
 
 function openTicket(id) { if (narrow()) { drawer('left', false); drawer('right', false); } detail.open(id); }
-app.select = select; app.openTicket = openTicket;
+app.select = select; app.openTicket = openTicket; app.followTicket = followTicket;
 app.doingOf = (id) => floor?.doingOf(id) ?? null;
+// What the panel read about a bot is also what is on that bot's own screen, for the view from its eyes.
+app.onBotData = (id, data) => floor?.setBotScreen(id, data ? botScreen(data) : null);
 app.ticketChanged = (id) => { app.ticketId = id; footKey = ''; if (tab === 'tickets') tickets.redraw(); };
 app.setTickets = (t) => { app.tickets = t; if (tab === 'tickets') tickets.render(); };
 app.setLimits = (l, fresh) => { app.limits = l; if (fresh) limitsAt = Date.now(); drawLimits(); };
@@ -233,6 +273,7 @@ function apply(st) {
   const names = Object.fromEntries(st.staff.filter((b) => b.nickname).map((b) => [b.id, b.nickname]));
   const codes = Object.fromEntries(Object.values(st.tickets ?? {}).map((t) => [t.id, t.code]));
   if (floor) { floor.setState(st); floor.setCeoScreen(ceoScreen(st.door, names), codes); }
+  followStep();
   if (app.selected?.startsWith('hand-') && !(st.hand ?? []).some((h) => `hand-${h.pid}` === app.selected)) release();
   renderBrand(); renderViews(); door.render(); TABS[tab].render(); offices.render();
   if (!isBot(app.selected)) { const k = JSON.stringify([app.selected, (st.door ?? []).length, st.hand]); if (who.dataset.key !== k) { who.dataset.key = k; renderWho(); } } else delete who.dataset.key;
@@ -273,7 +314,7 @@ async function start() {
     floor = createFloor({ stage: $('stage'), labels: $('labels'), reduced, onPick: (p) => { if (p.type === 'actor') select(p.id); else if (p.type === 'ceo-screen') select('ceo'); else if (p.type === 'limits') select('limits'); else if (p.type === 'gone' && app.selected === p.id) release(); } });
     floor.start();
   } catch (err) { console.error(err); $('fail').style.display = 'flex'; $('fail').style.pointerEvents = 'none'; }
-  window.__office = { calls: () => floor?.calls() ?? 0, frames: () => floor?.frames() ?? 0, view: () => (pov.of ? { at: 'pov', id: pov.of } : app.view), limitsAt: () => limitsAt, plan: () => campus(app.state?.offices), flying: () => floor?.flying() ?? false, shown: (id) => floor?.shown(id) ?? null, placeOf: (id) => floor?.placeOf(id) ?? null, selected: () => app.selected };
+  window.__office = { calls: () => floor?.calls() ?? 0, frames: () => floor?.frames() ?? 0, view: () => (pov.of ? { at: 'pov', id: pov.of } : app.view), limitsAt: () => limitsAt, plan: () => campus(app.state?.offices), flying: () => floor?.flying() ?? false, shown: (id) => floor?.shown(id) ?? null, placeOf: (id) => floor?.placeOf(id) ?? null, selected: () => app.selected, following: () => (app.follow ? { ...app.follow } : null), follow: (id) => followTicket(id), botScreenOn: () => floor?.botScreenOn() ?? false, typing: () => floor?.typing() ?? false, showOnBotScreen: (id, data) => floor?.setBotScreen(id, botScreen(data)) };
   await refresh(); loadTickets(); loadLimits();
 }
 start();

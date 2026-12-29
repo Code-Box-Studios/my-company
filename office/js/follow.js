@@ -1,0 +1,43 @@
+// Following a ticket: JB looks through the eyes of whichever bot works on it now, and goes with the ticket when it
+// goes on to the next bot. No DOM in this file.
+
+const OVER = new Set(['built', 'dropped']);
+
+// ticket = what /api/state gives for it (nothing, when the company has it no longer); staff = the staff of that
+// state; last = the bot whose eyes JB has for this ticket now, or null.
+// → { bot, state, over }
+// bot: whose eyes to take. null: no bot has the ticket yet, so the view stays where it is.
+// state: 'working' (that bot works on it now), 'door' (it waits for JB), 'jb' (JB has taken it), 'between' (its team
+// has it and nobody works on it this moment), 'queue' (no team has it yet), 'built', 'dropped', 'gone'.
+// over: there is nothing to follow any more.
+export function followTarget(ticket, staff, last = null) {
+  if (!ticket) return { bot: last, state: 'gone', over: true };
+  if (OVER.has(ticket.stage)) return { bot: last, state: ticket.stage, over: true };
+  const team = (staff ?? []).filter((b) => b.ticketId === ticket.id);
+  const workers = team.filter((b) => b.status === 'working');
+  const worker = workers.find((b) => b.id === ticket.turn?.bot) ?? workers[0] ?? null;
+  if (worker) return { bot: worker.id, state: 'working', over: false };
+  // Nobody works on it this moment: JB stays with the bot he was with, as long as that bot's team still has it.
+  const of = (id) => (id && team.some((b) => b.id === id) ? id : null);
+  const bot = of(last) ?? of(ticket.turn?.bot) ?? team[0]?.id ?? null;
+  const state = ticket.waiting?.jb ? 'jb' : ticket.waiting?.door || ticket.waiting?.hold ? 'door' : team.length ? 'between' : 'queue';
+  return { bot, state, over: false };
+}
+
+// What a state is called where JB reads it: a few words, and the tone of its dot.
+const WORDS = { working: ['works on it', 'green'], door: ['waits for you', 'red'], jb: ['you have it', 'amber'], between: ['between two turns', 'dim'], queue: ['in the queue', 'amber'], built: ['built', 'green'], dropped: ['dropped', 'dim'], gone: ['no longer with the bots', 'dim'] };
+export const followWords = (state) => WORDS[state] ?? [String(state ?? ''), 'dim'];
+
+const RANK = { working: 0, door: 1, jb: 2, between: 3, queue: 4 };
+// The tickets the bots have now, for the list JB follows from: the ones being worked on first, then the ones that
+// wait for him, then the rest; the queue keeps its order. A view of one office shows the tickets of that office.
+// state = /api/state; view = { at, id? }; following = { ticket, bot } | null
+// → [{ id, code, title, step, bot, state }]
+export function inTheWorks(state, view = null, following = null) {
+  const queue = state?.queue ?? []; const place = (id) => { const i = queue.indexOf(id); return i < 0 ? queue.length : i; };
+  return Object.values(state?.tickets ?? {})
+    .filter((t) => t?.id && !OVER.has(t.stage))
+    .filter((t) => (view?.at === 'company' ? t.office?.company === view.id : view?.at === 'repo' ? t.office?.repo === view.id : true))
+    .map((t) => { const at = followTarget(t, state.staff, following?.ticket === t.id ? following.bot : null); return { id: t.id, code: t.code, title: t.title ?? '', step: at.state === 'working' ? (state.staff.find((b) => b.id === at.bot)?.step ?? t.turn?.step ?? t.step ?? null) : t.step ?? null, bot: at.bot, state: at.state }; })
+    .sort((a, b) => (RANK[a.state] ?? 9) - (RANK[b.state] ?? 9) || place(a.id) - place(b.id) || String(a.code).localeCompare(String(b.code)));
+}

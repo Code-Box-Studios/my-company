@@ -74,7 +74,7 @@ export function createBotPanel({ el, app }) {
     const doing = app.doingOf?.(id);
     $('[data-what]').textContent = b.status === 'working' ? (b.step ?? '') : b.status === 'door' ? 'it stands at your door' : doing ?? '';
     $('[data-for]').textContent = live && f.startedAt ? `for ${lasted(Date.now() - f.startedAt)}` : '';
-    const tk = $('[data-ticket]'); tk.hidden = !t; if (t) { const k = `${t.id}\n${t.code}\n${t.title}`; if (tk.dataset.key !== k) { tk.dataset.key = k; tk.innerHTML = `<b>${esc(t.code)}</b><a href="#" data-open="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</a>`; } }
+    const tk = $('[data-ticket]'); tk.hidden = !t; if (t) { const on = app.follow?.ticket === t.id; const k = `${t.id}\n${t.code}\n${t.title}\n${on}`; if (tk.dataset.key !== k) { const had = tk.contains(document.activeElement) && document.activeElement.matches('[data-follow]'); tk.dataset.key = k; tk.innerHTML = `<b>${esc(t.code)}</b><a href="#" data-open="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</a><button type="button" class="fol${on ? ' on' : ''}" data-follow="${esc(t.id)}" aria-pressed="${on}" title="${esc(on ? `You follow ${t.code}: your view goes with it to the next bot. Press to stop.` : `Follow ${t.code}: your view goes with it to the next bot that works on it.`)}">${on ? 'Following' : 'Follow'}</button>`; if (had) tk.querySelector('[data-follow]')?.focus({ preventScroll: true }); } }
 
     // Live: one calm card while there is nothing to show, the three parts when there is
     const idle = $('[data-idle]'); const feed = $('[data-feed]'); idle.hidden = Boolean(f); feed.hidden = !f;
@@ -133,7 +133,7 @@ export function createBotPanel({ el, app }) {
   async function load() {
     if (!id) return; const want = id; const r = await get(`/api/bot?${q({ id })}`);
     if (id !== want) return;
-    if (r.ok) { data = r.data; fill(); } else say(`This bot could not be read: ${r.why}`);
+    if (r.ok) { data = r.data; fill(); app.onBotData?.(id, data); } else say(`This bot could not be read: ${r.why}`);
   }
 
   function show(next) {
@@ -149,7 +149,7 @@ export function createBotPanel({ el, app }) {
     if (known) { data = { bot: known, ticket: known.ticketId ? app.state.tickets?.[known.ticketId] ?? null : null, feed: null, events: [], chat: [] }; fill(); }
     load(); timer = setInterval(() => { if (!document.hidden) load(); }, 2500);
   }
-  function hide() { clearInterval(timer); clearTimeout(soon); timer = null; id = null; data = null; delete el.dataset.bot; el.classList.remove('bot'); modelF?.destroy(); effortF?.destroy(); modelF = null; effortF = null; }
+  function hide() { clearInterval(timer); clearTimeout(soon); timer = null; if (id) app.onBotData?.(id, null); id = null; data = null; delete el.dataset.bot; el.classList.remove('bot'); modelF?.destroy(); effortF?.destroy(); modelF = null; effortF = null; }
 
   el.addEventListener('input', (e) => { if (e.target.closest('[data-set]') && e.target.name) dirty.add(e.target.name); });
   el.addEventListener('submit', async (e) => {
@@ -175,6 +175,7 @@ export function createBotPanel({ el, app }) {
     if (e.target.closest('[data-close]')) return app.select(null);
     const t0 = e.target.closest('.bp-tabs [data-tab]'); if (t0) return showTab(t0.dataset.tab);
     const open = e.target.closest('[data-open]'); if (open) { e.preventDefault(); return app.openTicket(open.dataset.open); }
+    const fol = e.target.closest('[data-follow]'); if (fol) { app.followTicket(fol.dataset.follow); return fill(); }
     if (e.target.closest('[data-interrupt]')) { const r = await post(`/api/interrupt?${q({ bot: of })}`); if (id !== of) return; say(r.ok ? 'Its turn was stopped.' : `Not stopped: ${r.why}`); return load(); }
     if (e.target.closest('[data-takeover]')) {
       const t = data?.ticket; if (!t) return;

@@ -1,0 +1,59 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { followTarget, followWords, inTheWorks } from '../office/js/follow.js';
+
+// A team of three with one ticket; all names and codes are made up.
+const team = (ticketId, working = null, n = 1) => [`senior-${n}`, `junior-${n}`, `taqa-${n}`].map((id) => ({ id, team: n, ticketId, status: id === working ? 'working' : ticketId ? 'waiting' : 'idle', step: id === working ? 'plan' : null }));
+const ticket = (more = {}) => ({ id: 't1', code: 'DM-1', title: 'Made up', stage: 'steps', step: 'plan', team: 1, turn: null, waiting: null, office: { company: 'acme', repo: 'acme-web' }, ...more });
+
+test('the eyes are those of the bot that works on the ticket now', () => {
+  assert.deepEqual(followTarget(ticket(), team('t1', 'senior-1')), { bot: 'senior-1', state: 'working', over: false });
+  assert.deepEqual(followTarget(ticket(), team('t1', 'taqa-1'), 'senior-1'), { bot: 'taqa-1', state: 'working', over: false }); // it went on: so does JB
+});
+test('with two of the team at work, the one whose turn the ticket names', () => {
+  const staff = team('t1', 'junior-1'); staff[2].status = 'working';
+  assert.equal(followTarget(ticket({ turn: { bot: 'taqa-1', step: 'review' } }), staff).bot, 'taqa-1'); assert.equal(followTarget(ticket(), staff).bot, 'junior-1');
+});
+test('between two turns JB stays with the bot he was with', () => {
+  assert.deepEqual(followTarget(ticket(), team('t1'), 'junior-1'), { bot: 'junior-1', state: 'between', over: false });
+  assert.equal(followTarget(ticket({ turn: { bot: 'taqa-1' } }), team('t1')).bot, 'taqa-1'); // no bot yet: the one of its last turn
+  assert.equal(followTarget(ticket(), team('t1')).bot, 'senior-1');                        // else the first of its team
+  assert.equal(followTarget(ticket(), team('t1'), 'senior-2').bot, 'senior-1');            // a bot of another team is not kept
+});
+test('a ticket that waits for JB, or that he took, says so and keeps the view', () => {
+  assert.deepEqual(followTarget(ticket({ waiting: { door: 'd1' } }), team('t1'), 'taqa-1'), { bot: 'taqa-1', state: 'door', over: false });
+  assert.equal(followTarget(ticket({ waiting: { hold: true } }), team('t1')).state, 'door'); assert.equal(followTarget(ticket({ waiting: { jb: true } }), team('t1')).state, 'jb');
+  assert.equal(followTarget(ticket({ waiting: { door: 'd1' } }), team('t1', 'senior-1')).state, 'working'); // a turn that runs wins
+});
+test('a ticket no team has yet has no eyes to take', () => assert.deepEqual(followTarget(ticket({ stage: 'queued', team: null }), team(null)), { bot: null, state: 'queue', over: false }));
+test('there is nothing to follow once it is built, dropped or gone', () => {
+  assert.deepEqual(followTarget(ticket({ stage: 'built' }), team(null), 'taqa-1'), { bot: 'taqa-1', state: 'built', over: true });
+  assert.deepEqual(followTarget(ticket({ stage: 'dropped' }), team(null)), { bot: null, state: 'dropped', over: true });
+  assert.deepEqual(followTarget(undefined, team(null), 'junior-1'), { bot: 'junior-1', state: 'gone', over: true }); assert.deepEqual(followTarget(null, null), { bot: null, state: 'gone', over: true });
+});
+test('every state has its words', () => {
+  for (const s of ['working', 'door', 'jb', 'between', 'queue', 'built', 'dropped', 'gone']) { const [words, tone] = followWords(s); assert.ok(words.length > 3, s); assert.match(tone, /^(green|red|amber|dim)$/); }
+  assert.deepEqual(followWords('other'), ['other', 'dim']); assert.deepEqual(followWords(undefined), ['', 'dim']);
+});
+test('the list of what the bots have: at work first, then what waits for JB, then the queue in its order', () => {
+  const state = {
+    queue: ['t5', 't4'], staff: [...team('t2', 'junior-1', 1), ...team('t3', null, 2), ...team(null, null, 3)],
+    tickets: { t4: ticket({ id: 't4', code: 'DM-4', stage: 'queued', team: null }), t3: ticket({ id: 't3', code: 'DM-3', team: 2, waiting: { door: 'd' } }), t2: ticket({ id: 't2', code: 'DM-2', step: 'implement' }), t5: ticket({ id: 't5', code: 'DM-5', stage: 'queued', team: null, office: { company: 'other', repo: 'o-api' } }), t6: ticket({ id: 't6', code: 'DM-6', stage: 'built' }) },
+  };
+  assert.deepEqual(inTheWorks(state).map((r) => [r.code, r.state, r.bot, r.step]), [['DM-2', 'working', 'junior-1', 'plan'], ['DM-3', 'door', 'senior-2', 'plan'], ['DM-5', 'queue', null, 'plan'], ['DM-4', 'queue', null, 'plan']]);
+  assert.deepEqual(inTheWorks(state, { at: 'company', id: 'acme' }).map((r) => r.code), ['DM-2', 'DM-3', 'DM-4']); assert.deepEqual(inTheWorks(state, { at: 'repo', id: 'o-api' }).map((r) => r.code), ['DM-5']);
+  assert.deepEqual(inTheWorks(state, { at: 'campus' }).length, 4); assert.deepEqual(inTheWorks(null), []); assert.deepEqual(inTheWorks({ tickets: {} }), []);
+  assert.equal(inTheWorks(state, null, { ticket: 't3', bot: 'taqa-2' })[1].bot, 'taqa-2'); // the bot JB is with for the ticket he follows
+});
+
+test('the list on top of the tickets names each ticket, who has it, and which one is followed', async () => {
+  const { worksHtml } = await import('../office/js/tickets.js');
+  const state = { queue: ['t4'], staff: [...team('t2', 'junior-1', 1), ...team('t3', null, 2)], tickets: { t2: ticket({ id: 't2', code: 'DM-2', title: 'A <b>made up</b> title' }), t3: ticket({ id: 't3', code: 'DM-3', team: 2, waiting: { door: 'd' } }), t4: ticket({ id: 't4', code: 'DM-4', stage: 'queued', team: null }) } };
+  state.staff[1].nickname = 'Ana';
+  const html = worksHtml(state, { at: 'campus' }, { ticket: 't3', bot: 'taqa-2' });
+  assert.match(html, /With the bots<span>3<\/span>/); assert.equal(html.split('data-follow=').length - 1, 3);
+  assert.match(html, /data-follow="t2" aria-pressed="false"[^>]*>.*DM-2.*A &lt;b&gt;made up&lt;\/b&gt; title.*Ana · plan.*Follow<\/span>/); // a title is text, never markup
+  assert.match(html, /class="fw on" data-follow="t3" aria-pressed="true"/); assert.match(html, /<span class="at red">waits for you<\/span><span class="go">.*Following<\/span>/);
+  assert.match(html, /<span class="at amber">in the queue<\/span>/);
+  assert.equal(worksHtml({ tickets: {}, staff: [] }, { at: 'campus' }, null), ''); assert.equal(worksHtml(state, { at: 'repo', id: 'none' }, null), '');
+});

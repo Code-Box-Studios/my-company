@@ -7,7 +7,7 @@ const BY_STEP = {
 };
 const BY_ROLE = { senior: 'plan', junior: 'dev', taqa: 'review', branch: 'release', 'pr-checker': 'prcheck', listener: 'frontdesk' };
 
-// → 'plan' (the whiteboard) | 'dev' (a desk) | 'review' (the booth) | 'release' | 'prcheck' | 'frontdesk' | 'game' | 'door'
+// → 'plan' (a Senior's desk under the whiteboard) | 'dev' (a Junior's desk) | 'review' (the booth) | 'release' | 'prcheck' | 'frontdesk' | 'game' | 'door'
 export function roomOf(bot) {
   if (!bot) return 'game';
   if (bot.status === 'door') return 'door';

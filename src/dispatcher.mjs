@@ -332,6 +332,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
 
     const asked = new Map();   // id → an edit the bot asked for, held back until its result says it happened
     const tools = new Map();   // id → the tool of a call, to know which results are a command's
+    const acting = new Map();  // id → the line the office shows for a call, to say when and how it ended
+    const closed = (id, ok) => { const act = acting.get(id); if (!act) return; acting.delete(id); act.took = Math.max(0, now() - act.at); act.ok = Boolean(ok); };
     const since = new Set();   // files an edit was shown for since the last look at the tree
     let tree = project && dir ? treeMap(dir) : null; // what lay there before is not this turn's work
     const inDir = (file) => { const f = String(file ?? ''); if (!dir) return path.basename(f); const abs = path.resolve(dir, f); return abs.startsWith(dir + path.sep) ? path.relative(dir, abs) : path.basename(f); };
@@ -353,13 +355,13 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       // What an edit would write, and how each call ended, stay in here: only a change that happened goes out.
       if (e.kind === 'code') { if (e.applied) happened(e); else if (e.id != null) asked.set(e.id, e); return; }
       if (e.kind === 'result') {
-        const edit = asked.get(e.id); asked.delete(e.id);
+        const edit = asked.get(e.id); asked.delete(e.id); closed(e.id, e.ok);
         if (edit && e.ok) happened(edit);
         if (e.ok && ['Bash', 'command'].includes(tools.get(e.id))) { try { look(); } catch (err) { log(err); } }
         return;
       }
       if (e.kind === 'act' && e.id != null) tools.set(e.id, e.tool);
-      if (e.kind === 'refused' && e.id != null) asked.delete(e.id);
+      if (e.kind === 'refused' && e.id != null) { asked.delete(e.id); closed(e.id, false); }
       if (e.kind === 'session') {
         feed.model = e.model ?? feed.model; if (e.sessionId) Promise.resolve(onSession(e.sessionId)).catch(log);
         // A name such as "opus" stands for the newest model of its family the CLI knows. The first line of a turn
@@ -369,7 +371,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       }
       else if (e.kind === 'say') { feed.say = e.text; feed.thinking = false; feed.spoke = true; feed.events += 1; }
       else if (e.kind === 'think') { feed.thinking = true; if (e.text) feed.think = e.text; feed.spoke = true; feed.events += 1; }
-      else if (e.kind === 'act') { feed.acts = [...feed.acts.slice(-19), { tool: e.tool, summary: e.summary, at: now() }]; feed.thinking = false; feed.spoke = true; feed.events += 1; }
+      else if (e.kind === 'act') { const act = { tool: e.tool, summary: e.summary, at: now() }; if (e.id != null) acting.set(e.id, act); feed.acts = [...feed.acts.slice(-19), act]; feed.thinking = false; feed.spoke = true; feed.events += 1; }
       else if (e.kind === 'refused') feed.refused = [...feed.refused.slice(-9), `${e.tool}: ${e.summary}`];
       else if (e.kind === 'note') { feed.notes = [...feed.notes.slice(-4), e.text]; if (e.model) feed.model = e.model; }
       emit({ type: 'turn', bot: b.id, ticket, attempt, event: e });
