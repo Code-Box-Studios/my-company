@@ -4,6 +4,7 @@ import { get, post, del, q } from './api.js';
 import { esc, md, plain } from './md.js';
 import { codeOf, titleOf, companyWords } from './tickets.js';
 import { displayName } from './ceo-screen.js';
+import { instructionsBox, INSTRUCTIONS_MAX } from './instructions.js';
 
 const fmtDate = (ms) => (ms ? new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 const fmtDur = (ms) => { const m = Math.round(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} m` : `${m} m`; };
@@ -30,11 +31,20 @@ export function createTicketDetail({ el, app }) {
   let noRoom = ''; let retry = null; const RETRY_MS = 15000;
   const stopRetry = () => { clearTimeout(retry); retry = null; };
   function retryLater() { stopRetry(); const want = id; retry = setTimeout(() => { retry = null; if (id !== want || data) return; if (reading || document.hidden) retryLater(); else read(); }, RETRY_MS); }
-  // doing: what JB pressed in the foot and the company has not answered yet ('queue' | 'unqueue'). did: what came of it.
+  // doing: what JB pressed in the foot and the company has not answered yet ('queue' | 'unqueue' | 'save'). did: what came of it.
+  // drafts: what JB typed into the instructions box of a ticket and has not given to the company yet. It stays
+  // while he looks at another ticket. composing: he is in the middle of a word of an input method, and the viewer
+  // is not drawn again until that word is done (later).
+  const drafts = new Map(); let composing = false; let later = false;
+  // can: the company that runs knows instructions. An older one would take the ticket and drop the words.
+  const can = () => Boolean(app.state?.features?.includes('instructions'));
+  const box = () => (can() ? instructionsBox(app.state?.tickets?.[id], drafts.get(id) ?? null, Boolean(rowOf())) : null);
+  // The newline after the opening tag is the one the browser drops, so words that start with an empty line keep it.
+  const boxHtml = (b, off) => (!b ? '' : `<div class="td-ins"><label for="td-ins">Instructions for the bots</label><textarea id="td-ins" data-instr rows="2" maxlength="${INSTRUCTIONS_MAX}" placeholder="What the ticket does not say: the approach to take, what to leave alone, where to look." title="Enter makes a new line. Ctrl+Enter ${b.mode === 'save' ? 'saves them' : 'gives the ticket to the bots'}."${off ? ' disabled' : ''}>\n${esc(b.value)}</textarea><p class="hint" data-instr-hint>${esc(b.hint)}</p></div>`);
 
   const rowOf = () => app.tickets?.rows?.find((r) => r.id === id) ?? null;
 
-  function close() { if (!id) return; stopRetry(); noRoom = ''; id = null; data = null; el.hidden = true; app.ticketChanged(null); from?.focus?.({ preventScroll: true }); from = null; }
+  function close() { if (!id) return; stopRetry(); noRoom = ''; composing = false; later = false; id = null; data = null; el.hidden = true; app.ticketChanged(null); from?.focus?.({ preventScroll: true }); from = null; }
 
   async function read() {
     if (reading) return;
@@ -53,22 +63,24 @@ export function createTicketDetail({ el, app }) {
   }
 
   async function open(next, more = null) {
-    if (next !== id) { older = false; asked = null; note = ''; did = ''; doing = null; pics = []; from = from ?? document.activeElement; }
+    if (next !== id) { older = false; asked = null; note = ''; did = ''; doing = null; pics = []; composing = false; later = false; from = from ?? document.activeElement; }
     stopRetry(); noRoom = '';
     id = next; hint = more; data = null; failed = ''; reading = false; el.hidden = false; app.ticketChanged(id); render();
     const want = id; const [saved, shots] = await Promise.all([get(`/api/ticket?${q({ id })}`), get(`/api/ticket/pictures?${q({ id })}`)]);
     if (id !== want) return;
     pics = shots.ok ? shots.data.pictures ?? [] : [];
-    if (saved.ok && saved.data.cached) { data = saved.data; render(); el.querySelector('[data-close]')?.focus({ preventScroll: true }); return; }
-    el.querySelector('[data-close]')?.focus({ preventScroll: true });
+    // The focus goes to the close button, unless JB is already somewhere in the viewer: in the instructions box, say.
+    const toClose = () => { if (!el.contains(document.activeElement)) el.querySelector('[data-close]')?.focus({ preventScroll: true }); };
+    if (saved.ok && saved.data.cached) { data = saved.data; render(); toClose(); return; }
+    toClose();
     if (rowOf()) read(); else { failed = 'This ticket is not in your list, so the company does not read it. Open it in ClickUp.'; render(); }
   }
 
   function foot(t) {
-    const st = app.state; const mine = st?.tickets?.[id]; const says = companyWords(mine); const url = clickup(data?.ticket, id); let btn = ''; const lines = [];
+    const st = app.state; const mine = st?.tickets?.[id]; const says = companyWords(mine); const url = clickup(data?.ticket, id); let btn = ''; const lines = []; const b = box();
     const open = `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open in ClickUp</a>`;
     // The company is asked and has not answered: the button says so and cannot be pressed twice.
-    if (doing) return `<div class="td-foot"><div class="btns"><button class="pri busy" disabled aria-busy="true">${doing === 'queue' ? 'Giving it to the bots…' : 'Taking it back…'}</button>${open}</div><p role="status">${doing === 'queue' ? 'The company checks the ticket in ClickUp and puts it in the queue. This can take some seconds.' : 'The company takes it out of the queue.'}</p></div>`;
+    if (doing) return `<div class="td-foot">${boxHtml(b, true)}<div class="btns"><button class="pri busy" disabled aria-busy="true">${doing === 'queue' ? 'Giving it to the bots…' : doing === 'save' ? 'Saving…' : 'Taking it back…'}</button>${open}</div><p role="status">${doing === 'queue' ? 'The company checks the ticket in ClickUp and puts it in the queue. This can take some seconds.' : doing === 'save' ? 'The company saves your instructions.' : 'The company takes it out of the queue.'}</p></div>`;
     if (mine && mine.stage === 'queued') {
       const pos = (st.queue ?? []).indexOf(id);
       btn = '<button data-unqueue>Take it back from the queue</button>';
@@ -86,11 +98,15 @@ export function createTicketDetail({ el, app }) {
       if (rowOf() && st) lines.push(st.room?.ok ? 'The PC has room for one more bot team right now.' : `<span class="amber">No room on the PC right now (${esc((st.room?.why ?? []).join(', '))}). A queued ticket waits.</span>`);
     }
     const choose = asked ? `<div class="choose">${asked.choices.map((c) => `<button data-repo="${esc(c)}">${esc(c)}</button>`).join('')}<button data-repo-cancel>Cancel</button></div>` : '';
-    return `<div class="td-foot"><div class="btns">${btn}${open}</div>${choose}${did ? `<p class="yes" role="status">${esc(did)}</p>` : ''}${lines.map((l) => `<p${l.includes('class="amber"') ? ' class="no"' : ''}>${l}</p>`).join('')}${note ? `<p class="no" role="alert">${esc(note)}</p>` : ''}</div>`;
+    // The bots have the ticket: what JB types is saved with its own button, which wakes when the words differ.
+    const save = b?.mode === 'save' ? `<button data-instr-save${b.changed ? '' : ' disabled'}>Save instructions</button>` : '';
+    if (st && !can() && (rowOf() || mine)) lines.push('To write instructions for the bots here, restart the company: the one that runs is older than this page.');
+    return `<div class="td-foot">${boxHtml(b, false)}<div class="btns">${btn}${save}${open}</div>${choose}${did ? `<p class="yes" role="status">${esc(did)}</p>` : ''}${lines.map((l) => `<p${l.includes('class="amber"') ? ' class="no"' : ''}>${l}</p>`).join('')}${note ? `<p class="no" role="alert">${esc(note)}</p>` : ''}</div>`;
   }
 
   function render() {
     if (!id) return;
+    if (composing && el.dataset.id === id) { later = true; return; }
     const row = rowOf(); const d = data?.ticket ?? null;
     const name = d?.name ?? row?.name ?? hint?.name ?? ''; const status = d?.status ?? row?.status ?? hint?.status ?? ''; const priority = d?.priority ?? row?.priority ?? '';
     const code = codeOf(name); const urgent = priority === 'high' || priority === 'urgent';
@@ -144,7 +160,12 @@ export function createTicketDetail({ el, app }) {
     // keep the reading position and the focus when the same ticket is drawn again
     const old = el.querySelector('.td-body'); const keep = old && el.dataset.id === id ? old.scrollTop : 0;
     const focus = el.contains(document.activeElement) ? [...Object.keys(document.activeElement.dataset)].map((k) => `[data-${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}${document.activeElement.dataset[k] ? `="${CSS.escape(document.activeElement.dataset[k])}"` : ''}]`).join('') : '';
+    const was = el.dataset.id === id ? el.querySelector('[data-instr]') : null; const wasTop = was?.scrollTop ?? 0;
     el.innerHTML = `${head}<div class="td-body" tabindex="-1">${body}</div>${foot()}`;
+    // The box JB types in stays the same element when the viewer is drawn again: the caret, the selection and what
+    // can be undone stay with it.
+    const fresh = el.querySelector('[data-instr]');
+    if (was && fresh && was.value === fresh.value) { was.disabled = fresh.disabled; was.title = fresh.title; fresh.replaceWith(was); was.scrollTop = wasTop; }
     el.dataset.id = id; el.querySelector('.td-body').scrollTop = keep;
     if (focus) el.querySelector(focus)?.focus({ preventScroll: true });
   }
@@ -152,8 +173,9 @@ export function createTicketDetail({ el, app }) {
   // An answer belongs to the ticket it was asked for. If JB has gone on to another ticket meanwhile, nothing of it
   // is shown in the one he reads now.
   async function queue(repo) {
-    if (doing) return; const of = id; note = ''; did = ''; doing = 'queue'; render();
-    const r = await post(`/api/queue?${q({ id: of, repo })}`);
+    if (doing) return; const of = id; const b = box(); note = ''; did = ''; doing = 'queue'; render();
+    const r = await post(`/api/queue?${q({ id: of, repo })}`, b ? { instructions: b.value } : undefined);
+    if (r.ok) drafts.delete(of); // the company has the words now
     if (id !== of) { if (r.ok) app.refresh(); return; }
     if (r.ok) {
       asked = null; await app.refresh(); if (id !== of) return;
@@ -161,6 +183,31 @@ export function createTicketDetail({ el, app }) {
     } else if (r.choices?.length) asked = { why: r.why, choices: r.choices }; else { asked = null; note = `Not queued: ${r.why}`; }
     doing = null; render(); el.querySelector('.td-foot button:not([disabled])')?.focus({ preventScroll: true });
   }
+
+  // JB changes his instructions for a ticket the bots have. An empty box removes them.
+  async function saveInstructions() {
+    if (doing) return; const of = id; const b = box(); if (!b || b.mode !== 'save' || !b.changed) return;
+    const text = b.value.trim(); note = ''; did = ''; doing = 'save'; render();
+    const r = await post(`/api/ticket/instructions?${q({ id: of })}`, { text });
+    if (r.ok) drafts.delete(of);
+    if (id !== of) { if (r.ok) app.refresh(); return; }
+    if (r.ok) {
+      await app.refresh(); if (id !== of) return;
+      did = !text ? 'Instructions removed. The next turn starts without them.' : r.data?.running ? 'Saved. The bot that works on it now goes on with what it was told; the next turn gets these.' : 'Saved. The next bot that works on it reads them.';
+    } else note = `Not saved: ${r.why}`;
+    doing = null; render(); (el.querySelector('[data-instr]') ?? el.querySelector('.td-foot button:not([disabled])'))?.focus({ preventScroll: true });
+  }
+
+  // What JB types is kept as he types it; the Save button and the line under the box follow without a redraw.
+  el.addEventListener('input', (e) => {
+    if (!e.target.matches('[data-instr]')) return;
+    drafts.set(id, e.target.value); const b = box();
+    const save = el.querySelector('[data-instr-save]'); if (save) save.disabled = !b?.changed;
+    const line = el.querySelector('[data-instr-hint]'); if (line && b) line.textContent = b.hint;
+  });
+  el.addEventListener('compositionstart', (e) => { if (e.target.matches('[data-instr]')) composing = true; });
+  const composed = (e) => { if (!e.target.matches?.('[data-instr]') || !composing) return; composing = false; if (later) { later = false; render(); } };
+  el.addEventListener('compositionend', composed); el.addEventListener('focusout', composed); // a box that loses the focus is in no word any more
 
   el.addEventListener('click', async (e) => {
     if (e.target.closest('[data-close]')) return close();
@@ -177,12 +224,17 @@ export function createTicketDetail({ el, app }) {
     if (fol) return app.followTicket(fol.dataset.follow); // it closes this ticket and takes the view
     if (e.target.closest('[data-fresh]')) return read();
     if (e.target.closest('[data-queue]')) return queue(null);
+    if (e.target.closest('[data-instr-save]')) return saveInstructions();
     const repo = e.target.closest('[data-repo]');
     if (repo) return queue(repo.dataset.repo);
     if (e.target.closest('[data-repo-cancel]')) { asked = null; return render(); }
     if (e.target.closest('[data-unqueue]')) { if (doing) return; const of = id; note = ''; did = ''; doing = 'unqueue'; render(); const r = await del(`/api/queue?${q({ id: of })}`); if (id !== of) return app.refresh(); if (!r.ok) note = `Still queued: ${r.why}`; else did = 'Taken back from the queue.'; await app.refresh(); if (id === of) { doing = null; render(); el.querySelector('.td-foot button:not([disabled])')?.focus({ preventScroll: true }); } }
   });
-  el.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.sub')) { e.preventDefault(); e.target.click(); } });
+  el.addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.sub')) { e.preventDefault(); e.target.click(); }
+    // In the instructions box Enter makes a new line. Ctrl+Enter does what the first button under it does.
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && e.target.matches('[data-instr]')) { e.preventDefault(); (el.querySelector('[data-instr-save]:not([disabled])') ?? el.querySelector('[data-queue]'))?.click(); }
+  });
 
   return { open, close, render, id: () => id };
 }

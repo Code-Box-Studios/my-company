@@ -27,10 +27,11 @@ async function office(o = {}) {
     repos: CFG.repos.map((r) => ({ ...r, office: 'browns', path: path.join(home, 'Documents/Github', r.name), worktreeDir: path.join(home, 'wt', r.name) })) };
   const row = (id, listId, name, status = 'selected for development') => ({ id, status, priority: null, name, tags: [], listId, parentId: null });
   await store.update((st) => { st.me = { id: String(ME.id), username: 'JB' }; st.listener = { rows: [row('abc123xyz', 'L1', '[OE-1] A ticket'), row('shared1xyz', 'SHARED', '[OE-2] Shared'), row('other9xyz', 'L9', '[XX-9] Elsewhere', 'in progress')], at: 1000, error: null, pending: [], news: {} }; });
-  const f = { home, stateDir, store, cu, cfg, ready: true, queued: [], said: [], listeners: [], feeds: {}, working: {}, listens: 0, pokes: 0, approved: [], rejected: [], acmeDir: path.join(home, 'Clients/acme'), started: cu.specs };
+  const f = { home, stateDir, store, cu, cfg, ready: true, queued: [], instructed: [], said: [], listeners: [], feeds: {}, working: {}, listens: 0, pokes: 0, approved: [], rejected: [], acmeDir: path.join(home, 'Clients/acme'), started: cu.specs };
   f.dispatcher = {
     ready: () => f.ready, on: (fn) => { f.listeners.push(fn); }, emit: (e) => { for (const fn of f.listeners) fn(e); },
     queue: async (t) => { f.queued.push(t); return o.queueRefuses ? { ok: false, why: 'the bots already have this ticket' } : { ok: true }; },
+    instruct: async (id, text) => { f.instructed.push([id, text]); return o.instructRefuses ? { ok: false, why: 'the bots do not have that ticket' } : { ok: true, instructions: text ? { text, at: 5 } : null, running: false }; },
     unqueue: async (id) => ({ ok: id === 'abc123xyz' }), pause: async (on) => { await store.update((st) => { st.paused = Boolean(on); }); },
     feedOf: (id) => f.feeds[id] ?? null, working: (id) => f.working[id] ?? null, turnOf: () => null, codexHome: path.join(stateDir, 'codex-home'),
   };
@@ -299,4 +300,23 @@ test('the ticket list says when it is read next and how often, and says nothing 
   const f = await office({ nextListen: () => ({ at: 1_800_000_000_000, everyMs: 900_000 }) }); const t = (await f.get('/api/tickets')).json(); assert.deepEqual([t.next, t.everyMs], [1_800_000_000_000, 900_000]);
   const g = await office(); const u = (await g.get('/api/tickets')).json(); assert.deepEqual([u.next, u.everyMs], [null, null]);
   const h = await office({ nextListen: () => { throw new Error('no timer'); } }); const r = await h.get('/api/tickets'); assert.equal(r.status, 200); assert.equal(r.json().next, null);
+});
+
+test('what JB writes for the bots in the ticket viewer goes to the Dispatcher with the ticket', async () => {
+  const f = await office(); const r = await f.post('/api/queue?id=abc123xyz', { instructions: '  Use the new table.\nLeave the old page alone.  ' }); assert.equal(r.status, 200);
+  assert.equal(f.queued.at(-1).instructions, 'Use the new table.\nLeave the old page alone.'); assert.equal(f.queued.at(-1).code, 'OE-1');
+  await f.post('/api/queue?id=abc123xyz', { instructions: '   ' }); assert.equal(f.queued.at(-1).instructions, ''); // an empty box removes the ones a ticket had
+  await f.post('/api/queue?id=abc123xyz'); assert.equal('instructions' in f.queued.at(-1), false); // nothing sent: the Dispatcher keeps what the ticket had
+  const n = f.queued.length;
+  for (const bad of [5, ['a'], { text: 'a' }, 'x'.repeat(8001)]) { const b = await f.post('/api/queue?id=abc123xyz', { instructions: bad }); assert.equal(b.status, 400, JSON.stringify(bad).slice(0, 20)); assert.match(b.json().why, /instructions/); }
+  assert.equal(f.queued.length, n); assert.equal((await f.post('/api/queue?id=abc123xyz', { instructions: 'x'.repeat(8000) })).status, 200);
+});
+test('JB changes and removes the instructions of a ticket the bots have, and the state says what they are', async () => {
+  const f = await office(); const r = await f.post('/api/ticket/instructions?id=abc123xyz', { text: ' Keep it small. ' }); assert.equal(r.status, 200); assert.deepEqual(f.instructed.at(-1), ['abc123xyz', 'Keep it small.']); assert.deepEqual(r.json().instructions, { text: 'Keep it small.', at: 5 });
+  assert.equal((await f.post('/api/ticket/instructions?id=abc123xyz', { text: '' })).status, 200); assert.deepEqual(f.instructed.at(-1), ['abc123xyz', '']);
+  for (const [url, body, status] of [['/api/ticket/instructions?id=abc123xyz', {}, 400], ['/api/ticket/instructions?id=abc123xyz', { text: 7 }, 400], ['/api/ticket/instructions?id=abc123xyz', { text: 'x'.repeat(8001) }, 400], ['/api/ticket/instructions?id=../x', { text: 'a' }, 400], ['/api/ticket/instructions', { text: 'a' }, 400]]) assert.equal((await f.post(url, body)).status, status, url + JSON.stringify(body).slice(0, 30));
+  assert.equal(f.instructed.length, 2); assert.equal((await f.get('/api/ticket/instructions?id=abc123xyz')).status, 405);
+  const g = await office({ instructRefuses: true }); const no = await g.post('/api/ticket/instructions?id=abc123xyz', { text: 'a' }); assert.equal(no.status, 409); assert.match(no.json().why, /do not have that ticket/);
+  await f.store.update((st) => { st.tickets.abc123xyz = { id: 'abc123xyz', code: 'OE-1', title: 'A ticket', repo: 'oxygenrx-frontend', stage: 'queued', instructions: { text: 'Keep it small.', at: 5 } }; st.tickets.t9 = { id: 't9', code: 'OE-9', title: 'B', repo: 'oxygenrx-frontend', stage: 'queued' }; });
+  const st = (await f.get('/api/state')).json(); assert.deepEqual(st.tickets.abc123xyz.instructions, { text: 'Keep it small.', at: 5 }); assert.equal(st.tickets.t9.instructions, null); assert.ok(st.features.includes('instructions')); // the page offers the box only to a company that knows it
 });

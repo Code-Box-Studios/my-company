@@ -442,3 +442,35 @@ test('a ticket that was under way before the company saved snapshots gets one be
   await w.restart(plays()); const at = staged(w); await w.drain();
   assert.deepEqual(at, ['']); assert.deepEqual([w.t().context.ok, w.t().context.for], [true, 'first']); assert.match(w.runner.calls[0].prompt, NAMED); assert.equal(w.t().stage, 'built'); assert.equal(w.ctx.calls.publish, 2);
 });
+
+// ---------- JB's own instructions for a ticket ----------
+
+const TOLD = /<jb-instructions>\nUse the new table\.\n<\/jb-instructions>/;
+test('instructions JB gives with a ticket reach every bot of it in every turn', async () => {
+  const w = await world(); const r = await w.d.queue({ ...target('t1'), instructions: '  Use the new table.  ' }); assert.equal(r.ok, true);
+  assert.equal(w.t().instructions.text, 'Use the new table.'); assert.ok(w.t().instructions.at > 0); await w.drain();
+  assert.equal(w.t().stage, 'built'); assert.ok(w.runner.calls.length >= 4); for (const c of w.runner.calls) assert.match(c.prompt, TOLD, c.step);
+  assert.deepEqual([...new Set(w.runner.calls.map((c) => c.bot.id.replace(/-\d+$/, '')))].sort(), ['junior', 'senior', 'taqa']);
+  const v = await world(); await v.go(); assert.equal(v.t().instructions, null); for (const c of v.runner.calls) assert.doesNotMatch(c.prompt, /jb-instructions/, c.step);
+});
+test('instructions JB changes while the bots have the ticket are in the next turn, and removed ones are in none', async () => {
+  const w = await world({ script: plays({ plan: [{ result: 'blocked', question: 'Blue or green?', noProof: true }] }) }); await w.go(); assert.doesNotMatch(w.runner.calls[0].prompt, /jb-instructions/);
+  const r = await w.d.instruct('t1', 'Use the new table.'); assert.deepEqual([r.ok, r.running, r.instructions.text], [true, false, 'Use the new table.']);
+  await answer(w.store, open(w.store.get())[0].id, { text: 'Blue' }); await w.step(); assert.match(w.runner.calls[1].prompt, TOLD); const n = w.runner.calls.length;
+  const off = await w.d.instruct('t1', '   '); assert.deepEqual([off.ok, off.instructions], [true, null]); assert.equal(w.t().instructions, null);
+  await w.drain(); assert.equal(w.t().stage, 'built'); assert.ok(w.runner.calls.length > n); for (const c of w.runner.calls.slice(n)) assert.doesNotMatch(c.prompt, /jb-instructions/, c.step);
+});
+test('instructions are refused for a ticket the bots do not have, for text that is too long and for what is not text', async () => {
+  const w = await world(); assert.deepEqual(await w.d.instruct('nope', 'a'), { ok: false, why: 'the bots do not have that ticket' }); assert.equal(w.store.get().tickets.nope, undefined);
+  await w.go(); assert.equal(w.t().stage, 'built'); assert.equal((await w.d.instruct('t1', 'a')).ok, false); assert.equal(w.t().instructions, null);
+  const v = await world({ script: plays({ plan: ['hang'] }) }); await v.go(); const long = 'x'.repeat(8001);
+  assert.match((await v.d.instruct('t1', long)).why, /at most 8000 characters/); assert.equal((await v.d.instruct('t1', 7)).ok, false); assert.equal(v.t().instructions, null);
+  const on = await v.d.instruct('t1', 'x'.repeat(8000)); assert.deepEqual([on.ok, on.running], [true, true]); // the turn that runs goes on with what it had
+  assert.match((await v.d.queue({ ...target('t2'), instructions: long })).why, /at most 8000 characters/); assert.equal(v.store.get().tickets.t2, undefined);
+});
+test('a ticket that is queued again keeps its instructions when none are named, and takes new or empty ones when they are', async () => {
+  const w = await world(); await w.d.queue({ ...target('t1'), instructions: 'Use the new table.' }); await w.drain(); assert.equal(w.t().stage, 'built');
+  await w.d.queue(target('t1')); assert.equal(w.t().stage, 'queued'); assert.equal(w.t().instructions.text, 'Use the new table.'); await w.d.unqueue('t1');
+  await w.d.queue({ ...target('t1'), instructions: 'Now the other way.' }); assert.equal(w.t().instructions.text, 'Now the other way.'); await w.d.unqueue('t1');
+  await w.d.queue({ ...target('t1'), instructions: '' }); assert.equal(w.t().instructions, null);
+});

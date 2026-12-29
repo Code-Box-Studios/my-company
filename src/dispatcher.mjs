@@ -12,7 +12,7 @@ import * as realGit from './git.mjs';
 import { staffedRepos } from './offices.mjs';
 import { worktreeGit, repoGit } from './gitrun.mjs';
 import { STEPS, nextMove, placeTicket } from './stages.mjs';
-import { brief, seatBrief, whileWorking } from './briefs.mjs';
+import { INSTRUCTIONS_MAX, brief, seatBrief, whileWorking } from './briefs.mjs';
 import { readFacts, ticketDir, FILES, clear, sha } from './handoff.mjs';
 import { team, freeTeam, settings, bot as staffBot, nameOf, writable } from './staff.mjs';
 import { setStatus, owned } from './status.mjs';
@@ -142,9 +142,15 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   // ---------- tickets in and out ----------
 
   // target = { id, code, title, repo, text }, made by resolveTarget (src/listener.mjs).
+  // JB's instructions for a ticket: his own words, which every bot of the ticket gets in every brief.
+  const tooLong = (text) => (typeof text === 'string' && text.trim().length > INSTRUCTIONS_MAX ? `instructions can be at most ${INSTRUCTIONS_MAX} characters` : null);
+  const instructionsOf = (text) => { const words = typeof text === 'string' ? text.trim() : ''; return words ? { text: words, at: now() } : null; };
+
+  // target.instructions: what JB wrote for the bots. Left out, a ticket that comes back keeps the ones it had.
   async function queue(target) {
-    const { id, code, title, repo, text } = target ?? {};
+    const { id, code, title, repo, text, instructions } = target ?? {};
     if (!id || !code) return { ok: false, why: 'that is not a ticket' };
+    if (tooLong(instructions)) return { ok: false, why: tooLong(instructions) };
     if (!repoOf({ repo })) return { ok: false, why: `no repo named ${repo} is configured` };
     if (!staffedRepos(cfg).includes(repoOf({ repo }))) return { ok: false, why: `the bots do not work in ${repo}: its office in the config file is not Browns Office` };
     let why = null;
@@ -155,12 +161,31 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         id, code, title: String(title ?? code), repo, text: String(text ?? ''), branch: old?.branch ?? null, worktree: old?.worktree ?? null, base: old?.base ?? null,
         stage: 'queued', step: null, team: null, rounds: {}, asks: 0, failures: 0, returnTo: null, sessions: {}, attempts: {}, turn: null, waiting: null, pending: null,
         returning: null, reworkNote: null, why: null, queuedAt: now(), costUsd: 0,
+        instructions: instructions === undefined ? old?.instructions ?? null : instructionsOf(instructions),
       };
       st.queue = [...(st.queue ?? []).filter((x) => x !== id), id];
     });
     if (why) return { ok: false, why };
     emit({ type: 'ticket', id }); again();
     return { ok: true };
+  }
+
+  // JB writes, changes or removes his instructions for a ticket the bots have. Every brief from now on carries
+  // them. A turn that is running goes on with the ones it was started with.
+  // → { ok: true, instructions: { text, at } | null, running } | { ok: false, why }
+  async function instruct(id, text) {
+    if (typeof text !== 'string') return { ok: false, why: 'instructions are text' };
+    if (tooLong(text)) return { ok: false, why: tooLong(text) };
+    let why = null; let made = null;
+    await store.update((st) => {
+      const t = st.tickets[id];
+      if (!t?.code || !OPEN.includes(t.stage)) { why = 'the bots do not have that ticket'; return; }
+      made = instructionsOf(text); t.instructions = made;
+    });
+    if (why) return { ok: false, why };
+    record('instructions', { ticket: id, chars: made?.text.length ?? 0 });
+    emit({ type: 'ticket', id });
+    return { ok: true, instructions: made, running: Boolean(tk(id)?.turn) };
   }
 
   async function unqueue(id) {
@@ -501,7 +526,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       const prompt = brief(step, {
         code: t.code, title: t.title, ticketText: t.text, worktree: wt, repoName: repo.name, memoryPreamble: memory?.preamble(repo) ?? '', attempt, planSha: planShaAtStart, head: headAtStart, base: t.base,
         round: step === 'revise-plan' ? t.rounds?.plan : step === 'correct' ? t.rounds?.code : t.rounds?.check, reworkNote: step === 'plan' ? t.reworkNote : null, run: repo.run, role,
-        answer: t.answer ?? null, question: t.question ?? null, answered: Boolean(t.answered), messages: messages.map((m) => m.text), nickname: nameOf(store.get(), b.id), clickupDir,
+        answer: t.answer ?? null, question: t.question ?? null, answered: Boolean(t.answered), messages: messages.map((m) => m.text), nickname: nameOf(store.get(), b.id), clickupDir, instructions: tk(t.id)?.instructions?.text ?? null,
       });
       const turn = runner.startTurn({
         bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', ctx: ctxOf(t, repo), cwd: wt, prompt, attempt, sessionId, resume, model: s.model, effort: s.effort,
@@ -949,7 +974,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   }
 
   return {
-    tick, recover, ready: () => ready, queue, unqueue, pause, hold, rework, replace,
+    tick, recover, ready: () => ready, queue, unqueue, instruct, pause, hold, rework, replace,
     // for chat (src/chat.mjs)
     nudge, seat, inject, stopBot, bringBack, takeOver, giveBack,
     working: (botId) => { const cur = turns.get(botId); return cur ? { ticket: cur.ticket, attempt: cur.attempt, step: cur.step } : null; },

@@ -20,6 +20,7 @@ import { officesOf, officesOfTicket, addCompany, addRepoOffice, renameOffice, re
 import { FILES } from './handoff.mjs';
 import { room } from './capacity.mjs';
 import * as realChat from './chat.mjs';
+import { INSTRUCTIONS_MAX } from './briefs.mjs';
 
 const OFFICE = fileURLToPath(new URL('../office/', import.meta.url));
 const MAX_BODY = 64 * 1024;
@@ -84,7 +85,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     const room = all.companies.flatMap((c) => c.repos).find((r) => r.fromConfig && r.config === t.repo) ?? null;
     return {
       id: t.id, code: t.code, title: t.title, repo: t.repo, office: { company: room?.company ?? null, repo: room?.id ?? null }, stage: t.stage, step: t.step ?? null, team: t.team ?? null,
-      waiting: t.waiting ?? null, pending: t.pending ?? null, why: t.why ?? null, returning: t.returning ?? null, failures: t.failures ?? 0, rounds: t.rounds ?? {}, branch: t.branch ?? null, worktree: t.worktree ?? null,
+      waiting: t.waiting ?? null, pending: t.pending ?? null, why: t.why ?? null, instructions: t.instructions ?? null, returning: t.returning ?? null, failures: t.failures ?? 0, rounds: t.rounds ?? {}, branch: t.branch ?? null, worktree: t.worktree ?? null,
       turn: t.turn ? { bot: t.turn.bot, step: t.turn.step, startedAt: t.turn.startedAt ?? null } : null, queuedAt: t.queuedAt ?? null, builtAt: t.builtAt ?? null, costUsd: t.costUsd ?? 0,
     };
   }
@@ -95,7 +96,9 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     let sessions = []; try { sessions = hand({ offices: all }); } catch { /* none shown */ }
     let tracked = null; try { tracked = tracking(); } catch { /* nothing shown */ } // what JB tracks in Hubstaff, when this PC has it
     return {
-      at: now(), ready: dispatcher.ready(), paused: Boolean(state.paused), hubstaff: tracked ?? null, pc, room: pc ? room(pc, cfg.floors) : { ok: false, why: ['the PC could not be read'] },
+      // features: what this company can do that an older one could not. The page is served from the files as they
+      // are now, so it can be newer than the company that runs, and it asks here before it offers something.
+      at: now(), ready: dispatcher.ready(), paused: Boolean(state.paused), features: ['instructions'], hubstaff: tracked ?? null, pc, room: pc ? room(pc, cfg.floors) : { ok: false, why: ['the PC could not be read'] },
       staff: staffOf(state), tickets: Object.fromEntries(Object.values(state.tickets ?? {}).filter((t) => t?.id && t.code).map((t) => [t.id, ticketView(t, all)])),
       door: openDoor(state), queue: (state.queue ?? []).filter((id) => state.tickets?.[id]), hand: sessions, offices: all,
       repos: (cfg.repos ?? []).map((r) => r.name), setup: setup(),
@@ -134,6 +137,13 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
   const inList = (id) => (store.get().listener?.rows ?? []).some((r) => r.id === id);
   const mem = (q) => { const m = memory?.forRepo(String(q.get('repo') ?? '')); if (!m) refuse(404, 'there is no memory for that repository'); return m; };
   // What a company function says in words becomes an answer: thrown → 400, { ok: false } → 409.
+  // JB's instructions for a ticket, as the office sent them: text, not too long. Nothing sent is no instructions.
+  const wordsOf = (v) => {
+    if (v == null) return '';
+    if (typeof v !== 'string') refuse(400, 'instructions are text');
+    if (v.trim().length > INSTRUCTIONS_MAX) refuse(400, `instructions can be at most ${INSTRUCTIONS_MAX} characters`);
+    return v.trim();
+  };
   const said = async (fn, status = 400) => { try { return await fn(); } catch (e) { if (e instanceof Refusal) throw e; refuse(status, String(e?.message ?? e)); } };
 
   const GET = {
@@ -157,6 +167,13 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
 
   const POST = {
     '/api/tickets/refresh': async () => { const r = await listen(); if (!r.ok) refuse(r.busy ? 409 : 502, r.why ?? 'the list could not be read'); return { ...r, ...ticketsOf() }; },
+    // JB writes, changes or removes (empty text) his instructions for a ticket the bots have.
+    '/api/ticket/instructions': async (q, body) => {
+      const id = idOf(q); if (typeof body?.text !== 'string') refuse(400, 'instructions are text');
+      const r = await dispatcher.instruct(id, wordsOf(body.text));
+      if (!r.ok) refuse(409, r.why ?? 'the instructions could not be saved');
+      return r;
+    },
     '/api/ticket/read': async (q) => {
       const id = idOf(q);
       if (!inList(id)) refuse(404, "that ticket is not in JB's list");
@@ -167,8 +184,9 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
       const tmp = `${cacheFile(id)}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(saved), { mode: 0o600 }); fs.renameSync(tmp, cacheFile(id));
       return { cached: true, ...saved };
     },
-    '/api/queue': async (q) => {
-      const id = idOf(q); const repo = q.get('repo');
+    // body.instructions: what JB wrote for the bots in the ticket viewer. Optional.
+    '/api/queue': async (q, body) => {
+      const id = idOf(q); const repo = q.get('repo'); const instructions = body && 'instructions' in body ? wordsOf(body.instructions) : undefined; // not sent: a ticket that comes back keeps the ones it had
       if (repo != null && !(cfg.repos ?? []).some((r) => r.name === repo)) refuse(400, 'there is no repository with that name');
       const who = await clickup.me();
       if (!who.ok) refuse(who.busy ? 409 : 502, who.why ?? 'ClickUp did not say who JB is');
@@ -176,7 +194,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
       if (!r.ok) refuse(409, r.why, r.choices ? { choices: r.choices } : {});
       const stops = blockers(r.target.repo);
       if (stops.length) refuse(409, `the bots cannot work on it yet: ${stops[0]}`);
-      const queued = await dispatcher.queue(r.target);
+      const queued = await dispatcher.queue({ ...r.target, ...(instructions === undefined ? {} : { instructions }) });
       if (!queued.ok) refuse(409, queued.why ?? 'the ticket could not be queued');
       poke();
       return { ok: true, code: r.target.code, repo: r.target.repo };
