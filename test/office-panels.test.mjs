@@ -50,6 +50,10 @@ test('the order is approvals, then questions, then notes, whatever their ages, a
   const s = ceoScreen([it('note-new', 9, false, null), it('ask-old', 1, true, null), it('approve-new', 8, true, ['a', 'b']), it('note-old-with-choices', 0, false, ['OK']), it('approve-old', 3, true, ['a']), it('ask-new', 7, true, null)], {});
   assert.deepEqual(s.lines.map((l) => l.id), ['approve-old', 'approve-new', 'ask-old', 'ask-new', 'note-old-with-choices', 'note-new']);
 });
+test('the desk screen asks with the words of the card, and leaves the ticket\'s code to its place', () => {
+  const s = ceoScreen([{ id: 'a', blocking: true, kind: 'conflict', ticket: 't1', question: 'DM-1: Who merges it?', choices: ['x'], ask: { type: 'choose', need: 'Who merges it?', options: [] } }, { id: 'b', blocking: true, kind: 'question', question: 'Which name?' }], {});
+  assert.deepEqual(s.lines.map((l) => [l.word, l.text]), [['Choose', 'Who merges it?'], [null, 'Which name?']]);
+});
 test('the screen shows six lines and counts the rest', () => { const s = ceoScreen(Array.from({ length: 9 }, (_, i) => ({ id: String(i), blocking: true, kind: 'question', question: 'q', raisedAt: i })), {}); assert.equal(s.lines.length, 6); assert.equal(s.more, 3); });
 test('a label is the nickname, else the title', () => { assert.equal(displayName({ title: 'TA/QA', nickname: 'Mike' }), 'Mike'); assert.equal(displayName({ title: 'TA/QA', nickname: null }), 'TA/QA'); });
 test('a ticket of a list two offices share is shown once in its company and in both repo offices', () => {

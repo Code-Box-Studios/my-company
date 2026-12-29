@@ -95,10 +95,10 @@ export function sidesOf(d, state) {
 const oneLine = (text, max) => { const t = String(text ?? '').replace(/\s+/g, ' ').trim(); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
 
 // door: the items of /api/state. names: { botId: nickname }.
-// → { lines: [{ id, kind, who, ticket, text }], more }
+// → { lines: [{ id, kind, word, who, ticket, text }], more }. word: what is wanted of JB, as "Needs you" says it; null without a card.
 export function ceoScreen(door, names = {}) {
   const open = (door ?? []).filter((d) => d && !d.answer).map((d) => ({ d, kind: kindOf(d) }))
     .sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || (a.d.raisedAt ?? 0) - (b.d.raisedAt ?? 0));
-  const lines = open.slice(0, 6).map(({ d, kind }) => ({ id: d.id, kind, who: names?.[d.bot] ? nameWithRole(d.bot, names[d.bot]) : titleOf(d.bot) || 'Dispatcher', ticket: d.ticket ?? null, text: oneLine(d.question, 90) }));
+  const lines = open.slice(0, 6).map(({ d, kind }) => ({ id: d.id, kind, who: names?.[d.bot] ? nameWithRole(d.bot, names[d.bot]) : titleOf(d.bot) || 'Dispatcher', ticket: d.ticket ?? null, word: d.blocking && d.ask ? ASKS[d.ask.type] ?? 'Answer' : null, text: oneLine(d.ask?.need || d.question, 90) }));
   return { lines, more: Math.max(0, open.length - 6) };
 }

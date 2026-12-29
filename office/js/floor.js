@@ -292,7 +292,7 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
     if (!n) { g.textAlign = 'center'; g.fillText('Nothing needs you', W / 2, 390); g.fillStyle = '#8f96b3'; g.font = '500 34px system-ui, sans-serif'; g.fillText('The bots are getting on with it.', W / 2, 450); ceoBoard.tex.needsUpdate = true; return; }
     g.fillText(`Needs you: ${n}`, 44, 86);
     screen.lines.forEach((l, i) => {
-      const y = 132 + i * 104; const [word, colour] = KIND[l.kind];
+      const y = 132 + i * 104; const [named, colour] = KIND[l.kind]; const word = l.word ?? named;
       g.fillStyle = '#191d36'; g.fillRect(34, y, W - 68, 92); g.fillStyle = colour; g.fillRect(34, y, 12, 92);
       g.font = '700 26px system-ui, sans-serif'; g.fillStyle = colour === '#5d647d' ? '#aab1cc' : colour === '#b26a00' ? '#ffb84d' : '#ff7b7b'; g.fillText(word.toUpperCase(), 64, y + 36);
       const ww = g.measureText(word.toUpperCase()).width; g.fillStyle = '#aab1cc'; g.font = '500 26px system-ui, sans-serif'; g.fillText(fit(g, `${l.who}${codes[l.ticket] ? `  ·  ${codes[l.ticket]}` : ''}`, W - 150 - ww), 64 + ww + 18, y + 36);

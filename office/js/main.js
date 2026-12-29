@@ -209,8 +209,7 @@ function renderWho() {
   if (isBot(id)) return panel.show(id);
   panel.hide();
   if (id === 'ceo' || id === 'limits') {
-    const n = (app.state?.door ?? []).length;
-    whoHead({ id: 'ceo' }, 'CEO JB', 'This is you. The screen on your desk lists what waits for you.', n ? [`${n} wait${n > 1 ? '' : 's'} for you`, 'need', 'the details and your answer are in "Needs you" above'] : ['Nothing waits for you', '', '']);
+    whoHead({ id: 'ceo' }, 'CEO JB', 'This is you. The screen on your desk lists what waits for you.'); // what waits stands in "Needs you", right above
     limitsPanel.render(); who.append(limitsPanel.el); return;
   }
   if (id?.startsWith('hand-')) {
