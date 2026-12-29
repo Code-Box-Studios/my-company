@@ -1034,6 +1034,9 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     }
     // A ticket that a team works on keeps that team: one that started before the company kept teams gets it now.
     await store.update((st) => { for (const t of Object.values(st.tickets)) if (t.team != null && t.kept == null) { t.kept = t.team; t.lastTeam = t.team; } });
+    // Git runs in a ticket's folder only when the folder is known, and a new process knows none. JB can answer an item
+    // before any turn has run there, so every folder that is still a worktree of its repository is made known now.
+    for (const t of Object.values(store.get().tickets)) { const repo = repoOf(t); if (repo && t.worktree && fs.existsSync(t.worktree)) try { git.trust(t.worktree, repo.path); } catch (e) { log(e); } }
     // What waits at the door from before there were cards gets its card now, with its own words kept.
     for (const d of store.get().door ?? []) {
       const t = d.ticket ? store.get().tickets[d.ticket] : null; if (d.answer || d.ask || !d.blocking || !t?.worktree || !fs.existsSync(t.worktree)) continue;

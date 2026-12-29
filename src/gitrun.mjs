@@ -41,6 +41,9 @@ export function trust(worktree, repo) {
   return gitDir;
 }
 
+// What a new process knows: nothing. For the tests, whose "restart" stays in one process.
+export const forget = () => trusted.clear();
+
 export function worktreeGit(worktree, args, opts = {}) {
   const gitDir = trusted.get(real(worktree));
   if (!gitDir) throw new Error(`git was asked to run in ${worktree}, which is not a known worktree`);

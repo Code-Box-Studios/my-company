@@ -75,6 +75,9 @@ test('an item from before there were cards gets one when the company starts', as
   await w.store.update((st) => { delete st.door[0].ask; st.door[0].choices = null; }); await w.restart(plays({})); const item = open(w.store.get())[0];
   assert.equal(item.question, 'OE-1: Who takes the pictures?'); assert.deepEqual(item.choices, [ACCEPT_WORK]); assert.equal(item.ask.need, 'Who takes the pictures?'); await answer(w, { choice: ACCEPT_WORK }); assert.equal(w.t().stage, 'built'); assert.equal(w.runner.calls.length, 0);
 });
+test('JB\'s decision counts right after a restart, before any turn has run', async () => {
+  const w = await world({ script: plays({ implement: [page], 'double-check': [noShots()] }) }); await w.go(); await w.restart(plays({})); await answer(w, { choice: SKIP_PICTURES }); assert.equal(w.t().stage, 'built'); assert.equal(w.runner.calls.length, 0);
+});
 test('a waiver counts for the work it was given for, not for a rework', async () => {
   const w = await world({ script: plays({ implement: [page], 'double-check': [noShots(), noShots()] }) }); await w.go(); await answer(w, { choice: SKIP_PICTURES }); assert.equal(w.t().stage, 'built');
   w.cu.tasks.t1.status = 'qa failed'; await w.d.rework('t1', 'The total is wrong.'); await w.drain(); assert.equal(open(w.store.get())[0]?.kind, 'pictures');

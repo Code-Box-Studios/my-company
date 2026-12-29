@@ -12,6 +12,7 @@ import { createAdmission } from '../../src/admission.mjs';
 import { fakeRunner } from '../../src/runner/fake.mjs';
 import { createDispatcher } from '../../src/dispatcher.mjs';
 import * as realContext from '../../src/context.mjs';
+import { forget } from '../../src/gitrun.mjs';
 
 const repos = [];
 export const cleanupWorlds = () => { for (const r of repos) r.remove(); cleanup(); };
@@ -88,7 +89,7 @@ export async function world(o = {}) {
     return w.d;
   };
   // What a restart of the Dispatcher is: the same state folder, and everything else new.
-  w.restart = async (script, opts) => { w.admission = gate(); w.clickup = w.cu.clickupFor(w.admission); return w.start(script, opts); };
+  w.restart = async (script, opts) => { forget(); w.admission = gate(); w.clickup = w.cu.clickupFor(w.admission); return w.start(script, opts); };
   w.t = (id = 't1') => store.get().tickets[id];
   w.step = async () => { await w.d.tick(); await w.runner.settled(); await new Promise((res) => setImmediate(res)); await w.d.idle(); };
   w.drain = async () => { let last = null; for (let i = 0; i < 80; i++) { await w.step(); const snap = JSON.stringify(store.get()); if (snap === last) return; last = snap; } throw new Error('the Dispatcher did not come to rest'); };
