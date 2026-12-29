@@ -51,7 +51,7 @@ async function office(o = {}) {
   // null is left out.
   f.req = (method, url, { headers = {}, body } = {}) => new Promise((resolve, reject) => {
     const text = body === undefined || body === null ? null : typeof body === 'string' ? body : JSON.stringify(body);
-    const all = { host: `localhost:${f.port}`, cookie: `office_key=${f.key}`, ...(method === 'GET' ? {} : { origin: f.origin, 'sec-fetch-site': 'same-origin' }), ...(text != null ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) } : {}), ...headers };
+    const all = { host: `localhost:${f.port}`, cookie: `office_key_${f.port}=${f.key}`, ...(method === 'GET' ? {} : { origin: f.origin, 'sec-fetch-site': 'same-origin' }), ...(text != null ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) } : {}), ...headers };
     for (const k of Object.keys(all)) if (all[k] === null || all[k] === '') delete all[k];
     const r = http.request({ host: '127.0.0.1', port: f.port, method, path: url, headers: all }, (res) => { let data = ''; res.on('data', (d) => { data += d; }); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: data, json: () => JSON.parse(data) })); });
     r.on('error', reject); r.end(text ?? undefined);
@@ -60,7 +60,7 @@ async function office(o = {}) {
   // The first `count` events of the stream that pass `want`, after `act` has run.
   f.events = (act, count = 1, want = () => true, waitMs = 1500) => new Promise((resolve, reject) => {
     const got = []; let buf = '';
-    const r = http.request({ host: '127.0.0.1', port: f.port, path: '/api/events', headers: { host: `localhost:${f.port}`, cookie: `office_key=${f.key}` } }, (res) => {
+    const r = http.request({ host: '127.0.0.1', port: f.port, path: '/api/events', headers: { host: `localhost:${f.port}`, cookie: `office_key_${f.port}=${f.key}` } }, (res) => {
       const done = () => { clearTimeout(timer); r.destroy(); resolve({ status: res.statusCode, type: res.headers['content-type'], got }); };
       const timer = setTimeout(done, waitMs);
       res.on('data', (d) => { buf += d; for (let i = buf.indexOf('\n\n'); i !== -1; i = buf.indexOf('\n\n')) { const block = buf.slice(0, i); buf = buf.slice(i + 2); const line = block.split('\n').find((l) => l.startsWith('data: ')); if (!line) continue; const e = JSON.parse(line.slice(6)); if (want(e)) got.push(e); if (got.length >= count) done(); } });
@@ -72,8 +72,24 @@ async function office(o = {}) {
 }
 
 test('the key in the URL only works at /enter', async () => {
-  const f = await office(); const r = await f.get(`/enter?key=${f.key}`, { cookie: null }); assert.equal(r.status, 302); assert.equal(r.headers.location, '/'); assert.match(String(r.headers['set-cookie']), /office_key=k{40}; .*HttpOnly.*SameSite=Strict/); assert.match(String(r.headers['set-cookie']), /Path=\//);
+  const f = await office(); const r = await f.get(`/enter?key=${f.key}`, { cookie: null }); assert.equal(r.status, 302); assert.equal(r.headers.location, '/'); assert.match(String(r.headers['set-cookie']), new RegExp(`^office_key_${f.port}=k{40}; .*HttpOnly.*SameSite=Strict`)); assert.match(String(r.headers['set-cookie']), /Path=\//);
   assert.equal((await f.get(`/api/state?key=${f.key}`, { cookie: null })).status, 403); assert.equal((await f.get('/enter?key=wrong', { cookie: null })).status, 403); assert.equal((await f.get('/enter', { cookie: null })).status, 403); assert.equal((await f.post(`/enter?key=${f.key}`, null, { cookie: null })).status, 405);
+});
+// A browser keeps one jar of cookies for localhost, whatever the port. The demo and the real company run side by
+// side, so each office names its cookie after its own port; otherwise entering one would lock JB out of the other.
+test('two offices on one PC keep their own cookie', async () => {
+  const f = await office();
+  assert.equal((await f.get('/api/state', { cookie: `office_key=${f.key}` })).status, 403, 'a name without the port is not this office');
+  assert.equal((await f.get('/api/state', { cookie: `office_key_${f.port + 1}=${f.key}` })).status, 403, 'nor is the name of another port');
+  assert.equal((await f.get('/api/state', { cookie: `office_key_${f.port + 1}=${'x'.repeat(40)}; office_key_${f.port}=${f.key}` })).status, 200, 'the cookie of another office beside it does no harm');
+  assert.equal((await f.get('/api/state', { cookie: `xoffice_key_${f.port}=${f.key}` })).status, 403);
+});
+test('a browser that comes without the key is told how to get in', async () => {
+  const f = await office(); const r = await f.get('/', { cookie: null, accept: 'text/html,application/xhtml+xml' });
+  assert.equal(r.status, 403); assert.match(String(r.headers['content-type']), /text\/html/); assert.match(r.text, /opens with its link/); assert.ok(!r.text.includes(f.key), 'the key itself is never on that page');
+  assert.match(String(r.headers['content-security-policy']), /default-src 'none'/);
+  const api = await f.get('/api/state', { cookie: null, accept: 'text/html' }); assert.equal(api.status, 403); assert.match(String(api.headers['content-type']), /json/); assert.equal(api.json().why, 'open the office with its link first');
+  assert.match(String((await f.get('/', { cookie: null })).headers['content-type']), /json/, 'a program gets the short answer');
 });
 test('no cookie, or a wrong one, is refused', async () => { const f = await office(); assert.equal((await f.get('/api/state', { cookie: null })).status, 403); assert.equal((await f.get('/api/state', { cookie: 'office_key=nope' })).status, 403); assert.equal((await f.get('/', { cookie: null })).status, 403); assert.ok(!(await f.get('/api/state', { cookie: null })).text.includes('staff')); });
 test('a foreign Host is refused', async () => { const f = await office(); assert.equal((await f.get('/api/state', { host: 'evil.example' })).status, 403); assert.equal((await f.get('/api/state', { host: `evil.example:${f.port}` })).status, 403); assert.equal((await f.get('/api/state', { host: `127.0.0.1:${f.port}` })).status, 200); assert.equal((await f.get(`/enter?key=${f.key}`, { host: 'evil.example', cookie: null })).status, 403); });

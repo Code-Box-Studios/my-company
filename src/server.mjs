@@ -35,7 +35,7 @@ class Refusal extends Error { constructor(status, why, more = {}) { super(why); 
 const refuse = (status, why, more) => { throw new Refusal(status, why, more); };
 const sameText = (a, b) => { const x = Buffer.from(String(a)); const y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
-export function createServer({ cfg, store, dispatcher, clickup, memory = null, limits = null, key, deps = {} }) {
+export function createServer({ cfg, store, dispatcher, clickup, memory = null, limits = null, key, keyFile = null, deps = {} }) {
   const { home = os.homedir(), readPc = async () => null, hand = () => [], now = Date.now, listen = async () => ({ ok: false, why: 'the listener is not running' }), poke = () => {}, chat = realChat, officeDir = OFFICE, setup = () => [], blockers = () => [] } = deps;
   if (typeof key !== 'string' || key.length < 32) throw new Error('the office key must be at least 32 characters');
   const env = { cfg, home };
@@ -285,20 +285,38 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     return send(res, 200, fs.readFileSync(full), { 'content-type': TYPES[path.extname(full)], 'content-security-policy': CSP });
   }
 
+  // What a browser without the key is shown. It says where the link is; the key itself is never on it.
+  function lockedPage(port) {
+    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const cmd = keyFile ? `xdg-open "http://localhost:${port}/enter?key=$(cat '${String(keyFile).replaceAll("'", "'\\''")}')"` : '';
+    return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>The office is locked</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0e1020;color:#eef0f7;font:15px/1.55 system-ui,sans-serif}main{max-width:620px;padding:28px}h1{font-size:21px;margin:0 0 10px}p{margin:0 0 12px;color:#a3a9c2}pre{margin:0;padding:12px 14px;border:1px solid rgba(255,255,255,.14);border-radius:10px;background:rgba(255,255,255,.06);color:#eef0f7;font:12.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all}</style>
+<main><h1>This office opens with its link</h1>
+<p>The link is printed in the terminal where the company was started. It ends in a key, and this browser keeps the key after the first visit.</p>
+${cmd ? `<p>To open it from a terminal on this PC:</p><pre>${esc(cmd)}</pre>` : ''}</main></html>`;
+  }
+
   async function handle(req, res) {
     const port = req.socket.localPort; const host = String(req.headers.host ?? '');
     if (host !== `localhost:${port}` && host !== `127.0.0.1:${port}`) return send(res, 403, { why: 'this is not the office' });
     // The raw path decides: nothing is resolved or normalized before the route is known.
+    // A browser keeps one jar of cookies for localhost, whatever the port. The cookie is named after the port, so
+    // that the demo and the real company, side by side, do not lock JB out of each other.
+    const jar = `office_key_${port}`;
     const raw = String(req.url ?? '/'); const cut = raw.indexOf('?'); const pathname = cut === -1 ? raw : raw.slice(0, cut); const q = new URLSearchParams(cut === -1 ? '' : raw.slice(cut + 1));
     const method = req.method ?? 'GET';
 
     if (pathname === '/enter') {
       if (method !== 'GET') return send(res, 405, { why: 'not allowed' });
       if (!sameText(q.get('key') ?? '', key)) return send(res, 403, { why: 'that key does not open the office' });
-      return send(res, 302, '', { location: '/', 'set-cookie': `office_key=${key}; HttpOnly; SameSite=Strict; Path=/` });
+      return send(res, 302, '', { location: '/', 'set-cookie': `${jar}=${key}; HttpOnly; SameSite=Strict; Path=/` });
     }
-    const cookie = /(?:^|;\s*)office_key=([^;]*)/.exec(String(req.headers.cookie ?? ''))?.[1] ?? '';
-    if (!sameText(cookie, key)) return send(res, 403, { why: 'open the office with its link first' });
+    const cookie = String(req.headers.cookie ?? '').split(/;\s*/).find((c) => c.startsWith(`${jar}=`))?.slice(jar.length + 1) ?? '';
+    if (!sameText(cookie, key)) {
+      // A person who opens the page without the key reads how to get in; a program gets the short answer.
+      if (method === 'GET' && pathname === '/' && /\btext\/html\b/.test(String(req.headers.accept ?? ''))) return send(res, 403, lockedPage(port), { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" });
+      return send(res, 403, { why: 'open the office with its link first' });
+    }
 
     if (method === 'GET') {
       if (pathname === '/') return file(res, 'index.html');

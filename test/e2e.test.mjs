@@ -9,7 +9,7 @@ import { startCompany } from '../src/main.mjs';
 
 const demo = await demoParts({ turnMs: 120, port: 0 });
 const company = await startCompany(demo, { log: (e) => { console.error(e?.stack ?? e); } });
-const origin = `http://localhost:${company.port}`; const cookie = `office_key=${company.key}`;
+const origin = `http://localhost:${company.port}`; const cookie = `office_key_${company.port}=${company.key}`;
 test.after(async () => { await company.stop(); await demo.cleanup(); });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -172,7 +172,7 @@ export async function startCompany(parts, { log = () => {} } = {}) {
     } catch (e) { log(e); return { ok: false, why: String(e?.message ?? e) }; } finally { listening = false; }
   };
 
-  const server = createServer({ cfg, store, dispatcher, clickup, memory, limits, key, deps: { home, readPc: parts.readPc ?? readPc, hand, listen, poke, setup, blockers, ...(parts.now ? { now: parts.now } : {}) } });
+  const server = createServer({ cfg, store, dispatcher, clickup, memory, limits, key, keyFile: parts.key ? null : path.join(cfg.stateDir, 'office.key'), deps: { home, readPc: parts.readPc ?? readPc, hand, listen, poke, setup, blockers, ...(parts.now ? { now: parts.now } : {}) } });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(parts.port ?? cfg.port, '127.0.0.1', resolve); });
   const port = server.address().port;
 
