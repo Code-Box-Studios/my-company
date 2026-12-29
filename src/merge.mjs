@@ -57,6 +57,7 @@ export function createMerge({ stateDir, limitMs = 120_000, before = null, env: g
   }
   const elsewhere = ({ fetch, push }, url) => (fetch.length !== 1 || fetch[0] !== url || push.some((u) => u !== url) ? 'the address of `origin` in the repository is not the one in the company\'s settings' : null);
 
+  const atOf = (repo, url, who, objects) => ({ repo, url, who, objects, dir: path.join(stateDir, 'land', `${crypto.createHash('sha256').update(`${repo}\0${url}`).digest('hex').slice(0, 16)}.git`) });
   async function make(at, objects) {
     fs.mkdirSync(path.dirname(at.dir), { recursive: true, mode: 0o700 });
     if (!fs.existsSync(path.join(at.dir, 'HEAD'))) {
@@ -77,8 +78,15 @@ export function createMerge({ stateDir, limitMs = 120_000, before = null, env: g
     if (shallow !== 'false') return no('the repository has only a part of its history'); if (format !== 'sha1') return no(`the repository uses ${format}, which the company does not know`);
     const wrong = elsewhere(await origin(real), land.url); if (wrong) return no(wrong);
     const who = {}; for (const k of ['name', 'email']) { const r = await run(real, ['config', `user.${k}`], { env: given }); who[k] = r.out.trim(); if (!r.ok || !who[k]) return no(`git knows no user.${k} here`); }
-    const at = { repo: real, url: land.url, who, dir: path.join(stateDir, 'land', `${crypto.createHash('sha256').update(`${real}\0${land.url}`).digest('hex').slice(0, 16)}.git`), objects: path.join(common, 'objects') };
+    const at = atOf(real, land.url, who, path.join(common, 'objects'));
     const bad = await make(at, at.objects); return bad ? no(`the company's own repository could not be made: ${bad}`) : { ok: true, at };
+  }
+
+  // The same place, only to ask what became of a write that was sent there: `origin` may be another one by now. Nothing
+  // can be written with it, because write() reads the address of `origin` again.
+  async function reach({ repo, url }) {
+    const common = await run(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']).catch((e) => ({ ok: false, err: e.message })); if (!common.ok) return no(`the repository cannot be read: ${last(common.err)}`);
+    const at = atOf(repo, url, {}, path.join(common.out.trim(), 'objects')); const bad = await make(at, at.objects); return bad ? no(bad) : { ok: true, at };
   }
 
   const heads = async (at, ...only) => {
@@ -153,5 +161,5 @@ export function createMerge({ stateDir, limitMs = 120_000, before = null, env: g
     return { outcome: 'not written', tip: end.tip, moved, refused: !moved && /^!\t.*\[(remote )?rejected\]/m.test(push.out), why: moved ? 'the branch moved in the meantime' : push.ok ? 'the push was taken, but the branch did not change' : words(push.err) };
   }
 
-  return { place, fetchTips, tipOf, preview, makeMerge, impure, settle, write, git };
+  return { place, reach, fetchTips, tipOf, preview, makeMerge, impure, settle, write, git };
 }

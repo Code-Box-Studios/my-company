@@ -100,7 +100,7 @@ export async function listenOnce({ store, clickup, dispatcher, cfg = { repos: []
   // change, so a merge that happened while the company was off is seen too.
   const gone = [];
   for (const t of Object.values(store.get().tickets ?? {})) {
-    if (t.kept == null || t.team != null || t.stage !== 'built') continue;
+    if (t.kept == null || t.team != null || t.stage !== 'built' || cfg.repos.find((r) => r.name === t.repo)?.land) continue; // where the company merges, only development itself says that it is merged (src/landing.mjs)
     const row = r.rows.find((y) => y.id === t.id);
     if (row) {
       if (t.goneReadAt || t.goneTurn) await store.update((st) => { const x = st.tickets[t.id]; if (x) { delete x.goneReadAt; delete x.goneTurn; } });

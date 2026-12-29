@@ -1,0 +1,206 @@
+// A finished ticket, from "look at it" to "it is in development". JB is asked once for each commit, his press is kept
+// with what he was shown, and every write to GitHub passes begin(): one update of the state that says yes and writes
+// down what is about to be sent. What became of a write is asked at the address, never guessed (src/merge.mjs).
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import * as realGit from './git.mjs';
+import { actOf, landCard } from './asks.mjs';
+import { find, raiseIn } from './door.mjs';
+import { TARGET } from './merge.mjs';
+
+const WAITS = [1, 2, 5, 15].map((m) => m * 60_000); // after GitHub or ClickUp did not answer
+const MOVES = 3; // how often development may move under the merge before JB is told
+const OPEN_FOR = ['dev review', 'ready for qa']; // the statuses in which a ticket may be merged
+const norm = (s) => String(s ?? '').trim().toLowerCase();
+const same = (a, b) => ['repo', 'url', 'branch', 'work'].every((k) => a?.[k] != null && a[k] === b?.[k]) && JSON.stringify(a.commits) === JSON.stringify(b.commits);
+const approvedOf = (of) => (of ? { repo: of.repo, url: of.url, branch: of.branch, work: of.work, commits: of.commits } : null);
+
+export const landOf = (cfg, t) => cfg.repos.find((r) => r.name === t?.repo)?.land ?? null;
+
+// ---------- inside an update of the state ----------
+
+function away(st, x, why, at) { const d = (st.door ?? []).find((y) => y.id === x.land?.card); if (d && !d.answer) d.answer = { text: null, choice: null, at, gone: why }; }
+const blank = (l, more) => ({ gen: crypto.randomUUID(), state: 'look', tip: null, approved: null, card: null, why: null, moves: 0, tries: 0, nextAt: null, writing: l?.writing ?? null, written: l?.written ?? [], ...more });
+// The ticket is built, with this commit. A card about that very commit that is still open stays: a talk without changes
+// does not cost JB the card. Anything else is looked at anew.
+export function landed(st, x, tip, at) {
+  const card = x.land?.state === 'ask' ? find(st, x.land.card) : null; if (tip && x.land?.tip === tip && card && !card.answer) return;
+  away(st, x, 'what it was about has changed', at); x.land = blank(x.land, { tip });
+}
+// The ticket goes back to work. Only a write that may be on its way is remembered.
+export function unland(st, x, at) { away(st, x, 'the ticket went back to its bots', at); x.land = x.land?.writing || x.land?.written?.length ? blank(x.land, { state: 'away' }) : null; }
+
+// Why a ticket may not be merged now, from a fresh read of it. → null | a sentence
+export function whyNot(ticket, me, repo) {
+  if (me?.id == null || !(ticket.assignees ?? []).some((a) => String(a.id) === String(me.id))) return 'You are no longer one of its assignees in ClickUp.';
+  if (!(repo?.clickupLists ?? []).map(String).includes(String(ticket.listId))) return `It is on a ClickUp list that does not belong to ${repo?.name ?? 'its repository'}.`;
+  return OPEN_FOR.includes(norm(ticket.status)) ? null : `ClickUp shows it as "${ticket.status}". It can be merged while it is in ${OPEN_FOR.join(' or ')}.`;
+}
+
+export function createLanding({ cfg, store, dispatcher, clickup, merge, work, proof, git = realGit, now = Date.now, log = () => {}, poke = () => {}, emit = () => {} }) {
+  let stopped = false; const jobs = new Map(); // repository → the work under way in it: one ticket at a time
+  const tk = (id) => store.get().tickets[id] ?? null; const repoOf = (t) => cfg.repos.find((r) => r.name === t?.repo) ?? null;
+  const record = (type, more) => store.log({ type, ...more }).catch(() => {});
+  // Changes the landing of a ticket when it is still the one this work was begun for. → whether it was
+  const patch = async (id, gen, fn) => { let hit = false; await store.update((st) => { const x = st.tickets[id]; if (x?.land && x.land.gen === gen) { hit = true; fn(x, st, x.land); } }); if (hit) emit({ type: 'ticket', id }); return hit; };
+  const readAt = () => store.get().listener?.at ?? 0;
+
+  const later = async (t, why) => { await patch(t.id, t.land.gen, (x, st, l) => { l.why = why; l.nextAt = now() + WAITS[Math.min(l.tries, WAITS.length - 1)]; l.tries += 1; }); return 'wait'; };
+  const anew = async (t) => { await patch(t.id, t.land.gen, (x, st) => { away(st, x, 'what it was about has changed', now()); x.land = blank(x.land); }); return 'again'; };
+  const inside = async (at, development, tip) => { const r = await merge.git(at, ['merge-base', '--is-ancestor', tip, development]); if (r.code > 1) throw new Error(`git merge-base: ${r.err.trim().split('\n').at(-1)}`); return r.ok; };
+
+  // Puts the card at the door and the ticket behind it, in one update.
+  async function ask(t, card, more = {}) {
+    let id = null;
+    await patch(t.id, t.land.gen, (x, st, l) => {
+      if (x.stage !== 'built' || x.team != null) return;
+      away(st, x, 'what it was about has changed', now()); id = raiseIn(st, { ticket: t.id, bot: null, kind: card.kind, key: l.gen, question: `${t.code}: ${card.question}`, choices: card.choices, ask: card.ask, blocking: true }, now());
+      Object.assign(l, { state: 'ask', card: id, why: null, nextAt: null, tries: 0, moves: 0, readAt: readAt() }, more);
+    });
+    if (id) { record('land-asked', { ticket: t.id, kind: card.kind, door: id }); emit({ type: 'door', id, ticket: t.id }); }
+    return 'wait';
+  }
+  const held = (t, why) => ask(t, landCard('merge-held', { why, of: { gen: t.land.gen, work: t.land.tip } }));
+
+  // The one update that ends a ticket: it is in development, its bots are free, and the record says how it got there.
+  async function done(t, tip) {
+    let merged = null;
+    await patch(t.id, t.land.gen, (x, st, l) => {
+      if (x.stage !== 'built' || x.team != null) return;
+      const w = [...(l.written ?? [])].reverse().find((e) => e.name === TARGET && e.work === tip) ?? null; merged = { tip, commit: w?.sha ?? null, by: w ? 'company' : 'hand', at: now() };
+      away(st, x, 'it is in development', now()); x.land = { ...blank(null), state: 'done', tip }; x.merged = merged; x.kept = null; x.releasedAt = now();
+    });
+    if (merged) { record('merged', { ticket: t.id, ...merged }); proof.keep(t.id, 1); poke(); }
+    return 'wait';
+  }
+
+  // What JB would be asked about this commit against development as it is now.
+  async function view(at, t, f, tip) {
+    const v = await merge.preview(at, { development: f.development, tip }); if (!v.ok) throw new Error(v.why);
+    const problems = await work.problems(at, { base: t.base, against: f.development, tip, there: f.there, published: landOf(cfg, t)?.published ?? [] });
+    return { kind: v.clean ? 'review' : 'conflict', conflicts: v.conflicts, problems, print: JSON.stringify([v.clean, v.conflicts, problems]) };
+  }
+
+  async function look(t) {
+    const repo = repoOf(t); if (!t.worktree || !fs.existsSync(t.worktree)) return held(t, 'Its folder is not on this PC any more.');
+    const tip = git.head(t.worktree); if (!git.isClean(t.worktree)) return held(t, 'There are changes in its folder that are not committed.');
+    if (tip !== t.land.tip) { await patch(t.id, t.land.gen, (x, st, l) => { l.tip = tip; }); return 'again'; }
+    const p = await merge.place(repo.path, repo.land); if (!p.ok) return held(t, `${p.why}.`); const { at } = p;
+    const f = await merge.fetchTips(at, t.branch); if (!f.ok) return f.offline ? later(t, `GitHub could not be read: ${f.why}`) : held(t, `${f.why}.`);
+    if (await inside(at, f.development, tip)) return done(t, tip);
+    const v = await view(at, t, f, tip); const based = Boolean(t.base) && (await merge.git(at, ['merge-base', '--is-ancestor', t.base, tip])).ok;
+    const commits = based ? await work.ownLine(at, { base: t.base, tip }) : []; const gain = based && v.kind === 'review' ? await work.gainOf(at, { base: t.base, against: f.development, tip }) : null;
+    const known = proof.proofOf(t.id, tip) ?? dispatcher.prove?.(t.id) ?? null; // a ticket from before the company kept proofs gets it now, while its files are there
+    const of = { repo: at.repo, url: at.url, branch: t.branch, work: tip, commits, gen: t.land.gen, base: t.base, against: f.development };
+    return ask(t, landCard(v.kind, { of, problems: v.problems, conflicts: v.conflicts, gain, proof: known, commits: commits.length }), { tip, seen: f.development, print: v.print });
+  }
+
+  async function answered(t, card) {
+    const act = card.answer.gone ? null : actOf(card); const gen = t.land.gen; const of = card.ask?.of;
+    if (act === 'merge' && of?.gen === gen && of.work === t.land.tip) { await patch(t.id, gen, (x, st, l) => { l.state = 'go'; l.approved = approvedOf(of); l.why = null; l.nextAt = null; l.tries = 0; }); record('land-approved', { ticket: t.id, work: of.work }); return 'again'; }
+    if (act === 'mine') { await patch(t.id, gen, (x, st, l) => { Object.assign(l, { state: 'mine', card: null, approved: null, readAt: readAt() }); }); return 'wait'; }
+    if (act === 'back' && card.answer.text) { const r = await dispatcher.rework(t.id, card.answer.text, { by: 'JB' }); if (r.ok) return 'wait'; }
+    return anew(t);
+  }
+
+  // JB has the card, or merges it himself: after each read of the ticket list the address is asked how things stand.
+  async function recheck(t) {
+    const l = t.land; const seen = () => patch(t.id, l.gen, (x, st, y) => { y.readAt = readAt(); }).then(() => 'wait'); const card = l.card ? find(store.get(), l.card) : null; const plain = card?.kind === 'merge-held' || l.state === 'mine'; const repo = repoOf(t);
+    if (!plain && git.head(t.worktree) !== l.tip) return anew(t);
+    const p = await merge.place(repo.path, repo.land); if (!p.ok) return plain ? seen() : anew(t);
+    if (l.approved && (l.approved.repo !== p.at.repo || l.approved.url !== p.at.url || l.approved.branch !== t.branch)) return seen(); // approved for another place: this one says nothing about it
+    const f = await merge.fetchTips(p.at, t.branch); if (!f.ok) return seen(); const tip = l.state === 'mine' ? git.head(t.worktree) ?? l.tip : l.tip;
+    if (tip && await inside(p.at, f.development, tip)) return done(t, tip);
+    if (plain || f.development === l.seen) return seen();
+    if ((await view(p.at, t, f, l.tip)).print !== l.print) return anew(t);
+    await patch(t.id, l.gen, (x, st, y) => { y.seen = f.development; }); return seen(); // it moved, and what JB was told still holds
+  }
+
+  // ---------- writing ----------
+
+  // May this very write happen? ClickUp is read for it, and the state says yes and remembers it in one update.
+  // → { ok } | { held: why } | { wait: why } | { stale: true }
+  async function begin(t, plan) {
+    const who = await clickup.me(); const read = who.ok ? await clickup.ticket(t.id, t.id) : who; if (!read.ok) return { wait: `ClickUp could not be read: ${read.why}` };
+    const no = whyNot(read.ticket, who.me, repoOf(t)); if (no) return { held: no };
+    let r = { stale: true };
+    await store.update((st) => {
+      const x = st.tickets[t.id]; const l = x?.land; const card = l?.card ? find(st, l.card) : null; if (!l || l.gen !== t.land.gen || l.state !== 'go' || l.writing || stopped) return;
+      if (st.paused) { r = { wait: 'the company is paused' }; return; } if (x.stage !== 'built' || x.team != null || x.waiting) { r = { wait: 'its bots are working on it' }; return; }
+      if (l.tip !== plan.approved.work || !same(l.approved, plan.approved) || card?.answer?.gone || actOf(card) !== 'merge' || !same(approvedOf(card.ask?.of), plan.approved)) return;
+      if (landOf(cfg, x)?.url !== plan.approved.url || x.branch !== plan.approved.branch) { r = { held: 'The repository, its address or the branch is not the one you approved.' }; return; }
+      l.writing = { name: plan.name, sha: plan.sha, expected: plan.expected, work: plan.approved.work, repo: plan.approved.repo, url: plan.approved.url, at: now() }; r = { ok: true };
+    });
+    return r;
+  }
+  // unknown: the write stays where it is, and nothing else happens before it is settled.
+  async function end(id, w, outcome) {
+    await store.update((st) => { const l = st.tickets[id]?.land; if (l?.writing?.sha !== w.sha || l.writing.name !== w.name || outcome === 'unknown') return; if (outcome === 'written') l.written = [...(l.written ?? []), { name: w.name, sha: w.sha, work: w.work }]; l.writing = null; });
+    record('land-write', { ticket: id, name: w.name, sha: w.sha, outcome }); emit({ type: 'ticket', id });
+  }
+
+  // → null when it is written, else what the ticket does now
+  async function send(t, at, plan, there) {
+    if ((await work.extraOf(at, { name: plan.name, branch: t.branch, sha: plan.sha, approved: plan.approved }, there)).length) return anew(t); // JB was not shown all of it
+    const go = await begin(t, plan); if (go.stale) return 'wait'; if (go.held) return held(t, go.held); if (go.wait) return later(t, go.wait);
+    const r = await merge.write(at, plan); await end(t.id, { ...plan, work: plan.approved.work }, r.outcome);
+    if (r.outcome === 'written') return null; if (r.outcome === 'unknown') return later(t, `It is not known yet whether GitHub took it: ${r.why}`);
+    if (r.moved) { if ((t.land.moves ?? 0) + 1 >= MOVES) return held(t, `The branch ${plan.name} on GitHub moved ${MOVES} times while it was being merged.`); await patch(t.id, t.land.gen, (x, st, l) => { l.moves = (l.moves ?? 0) + 1; }); return 'again'; }
+    return r.refused ? held(t, `GitHub did not take it: ${r.why}`) : later(t, `GitHub could not be reached: ${r.why}`);
+  }
+
+  async function settle(t) {
+    const w = t.land.writing; const p = await merge.reach({ repo: w.repo, url: w.url }); if (!p.ok) return later(t, p.why);
+    const r = await merge.settle(p.at, w); if (r.outcome === 'unknown') return later(t, `It is not known yet whether GitHub took it: ${r.why}`);
+    await end(t.id, w, r.outcome); await patch(t.id, t.land.gen, (x, st, l) => { l.why = null; l.nextAt = null; l.tries = 0; }); poke();
+    return 'again';
+  }
+
+  async function go(t) {
+    if (store.get().paused) return 'wait'; const repo = repoOf(t); const ap = t.land.approved;
+    // The place first: nothing is fetched from, compared with or finished at an address JB did not approve.
+    const p = await merge.place(repo.path, repo.land); if (!p.ok) return held(t, `${p.why}.`); const { at } = p;
+    if (at.repo !== ap.repo || at.url !== ap.url || t.branch !== ap.branch) return held(t, 'The repository, its address or the branch is not the one you approved.');
+    const f = await merge.fetchTips(at, ap.branch); if (!f.ok) return f.offline ? later(t, `GitHub could not be read: ${f.why}`) : held(t, `${f.why}.`);
+    if (await inside(at, f.development, ap.work)) return done(t, ap.work);
+    if (git.head(t.worktree) !== ap.work) return anew(t);
+    const v = await view(at, t, f, ap.work); if (v.kind === 'conflict' || v.problems.length) return anew(t);
+    const plan = { ticket: { code: t.code, branch: t.branch }, approved: ap };
+    if (f.remote !== ap.work) {
+      if (f.remote && !(await inside(at, ap.work, f.remote))) return held(t, `The branch ${ap.branch} on GitHub has commits that this version does not have.`);
+      const stop = await send(t, at, { ...plan, name: ap.branch, sha: ap.work, expected: f.remote }, f.there); if (stop) return stop;
+      if (stopped) return 'wait';
+    }
+    const m = await merge.makeMerge(at, { development: f.development, tip: ap.work, branch: ap.branch }); if (!m.ok) return m.conflicts ? anew(t) : later(t, m.why);
+    const stop = await send(t, at, { ...plan, name: TARGET, sha: m.sha, expected: f.development }, [...f.there, ap.work]); if (stop) return stop;
+    return 'again'; // the next round reads development again, finds the commit in it, and ends the ticket
+  }
+
+  // ---------- the loop ----------
+
+  // One piece of work for one ticket. → 'again' when there may be more to do right away
+  async function one(id) {
+    const t = tk(id); if (!t || !landOf(cfg, t)) return 'wait'; const l = t.land; const due = !(l?.nextAt > now());
+    if (l?.writing) return due ? settle(t) : 'wait';
+    if (t.stage !== 'built' || t.team != null) { if (l?.card && t.worktree && fs.existsSync(t.worktree) && !find(store.get(), l.card)?.answer && git.head(t.worktree) !== l.tip) await patch(id, l.gen, (x, st) => away(st, x, 'what it was about has changed', now())); return 'wait'; }
+    if (t.waiting || t.kept == null) return 'wait';
+    if (!l || l.state === 'away') { await store.update((st) => { const x = st.tickets[id]; if (x?.stage === 'built' && x.team == null) landed(st, x, null, now()); }); return 'again'; }
+    if (l.state === 'done' || !due) return 'wait';
+    if (l.state === 'ask') { const card = find(store.get(), l.card); if (!card) return anew(t); if (card.answer) return answered(t, card); }
+    if (l.state === 'look') return look(t); if (l.state === 'go') return go(t);
+    return readAt() > (l.readAt ?? 0) ? recheck(t) : 'wait';
+  }
+
+  async function round(name) {
+    for (const { id } of Object.values(store.get().tickets).filter((t) => t.repo === name)) for (let i = 0; i < 20 && !stopped; i += 1) {
+      let next; try { next = await one(id); } catch (e) { log(e); const t = tk(id); next = t?.land ? await later(t, `an error: ${e?.message ?? e}`) : 'wait'; } if (next !== 'again') break;
+    }
+  }
+  function tick() {
+    if (stopped || !dispatcher.ready()) return;
+    for (const { name } of cfg.repos.filter((r) => r.land)) if (!jobs.has(name)) jobs.set(name, round(name).catch(log).finally(() => jobs.delete(name)));
+  }
+  const idle = async () => { while (jobs.size) await Promise.all(jobs.values()); };
+  // Nothing new begins. A write that is on its way is waited for: it is short, and what it did is known then.
+  return { tick, idle, stop: async () => { stopped = true; await idle(); } };
+}

@@ -1,7 +1,7 @@
 // What JB said about a ticket, for the brief of a bot: his answers at the door and his messages in the chat. Both
 // are kept in the state for good, so a conversation that starts new, or another bot's, can be told all of it.
 // Nothing here reads a file or changes the state.
-import { actOf, saidOf, ACCEPT_WORK } from './asks.mjs';
+import { actOf, saidOf, ACCEPT_WORK, LANDING } from './asks.mjs';
 import { bot as staffBot } from './staff.mjs';
 
 const ON_A_VERSION = new Set(['deadlock', 'pictures']); // cards about one plan or one commit, also when an old one does not say which
@@ -16,7 +16,7 @@ function stillAbout(item, of, { planSha, head }) {
   if (of && 'work' in of) return Boolean(of.work) && of.work === head;
   return !ON_A_VERSION.has(item?.kind) && !unbound(item);
 }
-const answeredOn = (state, ticketId) => (state?.door ?? []).filter((d) => d.ticket === ticketId && d.answer && !d.answer.gone && (d.answer.text || d.answer.choice));
+const answeredOn = (state, ticketId) => (state?.door ?? []).filter((d) => d.ticket === ticketId && !LANDING.has(d.kind) && d.answer && !d.answer.gone && (d.answer.text || d.answer.choice));
 
 // had: the ids this conversation has had already. skip: the item that stands in the brief as JB's present answer.
 // attempt: the turn the brief is for; the messages it delivers stand elsewhere in it.

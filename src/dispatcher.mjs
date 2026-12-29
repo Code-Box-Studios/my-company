@@ -21,6 +21,8 @@ import { team, teamFor, settings, bot as staffBot, nameOf, writable } from './st
 import { setStatus, owned } from './status.mjs';
 import { raise, raiseIn, find } from './door.mjs';
 import { collect } from './memory.mjs';
+import { landed, landOf, unland } from './landing.mjs';
+import { createProof } from './proof.mjs';
 import { sandboxed as realSandboxed } from './sandbox.mjs';
 import { stopAttempt as realStopAttempt } from './runner/turn.mjs';
 import * as realContext from './context.mjs';
@@ -59,7 +61,7 @@ function treeMap(worktree) {
 const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
 export function createDispatcher({ cfg, store, admission, runner, clickup, git = realGit, now = Date.now, memory = null,
-  sandboxed = realSandboxed, stopAttempt = realStopAttempt, poke = null, log = () => {}, blockers = () => [], context = realContext, fetch = globalThis.fetch }) {
+  sandboxed = realSandboxed, stopAttempt = realStopAttempt, poke = null, log = () => {}, blockers = () => [], context = realContext, fetch = globalThis.fetch, proof = createProof({ stateDir: cfg.stateDir, now }) }) {
   let ready = false;
   admission.setReady(() => ready);
 
@@ -169,8 +171,9 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         id, code, title: String(title ?? code), repo, text: String(text ?? ''), branch: old?.branch ?? null, worktree: old?.worktree ?? null, base: old?.base ?? null,
         // Put on again, it goes on with the bots that had it and with their conversations: they know the ticket.
         stage: 'queued', step: null, team: null, kept: old?.kept ?? null, lastTeam: old?.lastTeam ?? null, rounds: {}, asks: 0, failures: 0, returnTo: null, sessions: old?.sessions ?? {}, attempts: {}, turn: null, waiting: null, pending: null,
-        returning: null, reworkNote: null, why: null, queuedAt: now(), costUsd: 0,
+        returning: null, reworkNote: null, reworkBy: null, why: null, queuedAt: now(), costUsd: 0,
         noPictures: old?.noPictures ?? null, // JB said it about the ticket
+        ...(old?.land?.writing ? { land: old.land } : {}), // something of it may be on its way to GitHub: that is settled first
         instructions: instructions === undefined ? old?.instructions ?? null : instructionsOf(instructions),
       };
       st.queue = [...(st.queue ?? []).filter((x) => x !== id), id];
@@ -199,25 +202,26 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   }
 
   async function unqueue(id) {
-    let done = false;
+    let done = false; const tip = tipOf(tk(id));
     await store.update((st) => {
       const t = st.tickets[id];
       if (!t || t.stage !== 'queued' || t.team != null) return;
       st.queue = (st.queue ?? []).filter((x) => x !== id);
-      if (t.returning) { t.stage = 'built'; t.returning = null; t.reworkNote = null; } else delete st.tickets[id]; // returning work goes back to where it was
+      if (t.returning) { t.returning = null; t.reworkNote = null; built(st, t, tip); } else delete st.tickets[id]; // returning work goes back to where it was
       done = true;
     });
     if (done) emit({ type: 'ticket', id });
     return done ? { ok: true } : { ok: false, why: 'the ticket is not waiting in the queue' };
   }
 
-  // A built ticket that QA failed comes back with QA's words. The team that had it takes it, before the queue.
-  async function rework(id, note) {
+  // A built ticket comes back with the words of QA, or of JB when he looked at it (by: 'JB'). The team that had it takes
+  // it, before the queue.
+  async function rework(id, note, { by = 'QA' } = {}) {
     let done = false;
     await store.update((st) => {
       const t = st.tickets[id];
       if (!t || t.stage !== 'built' || t.team != null) return;
-      Object.assign(t, { stage: 'queued', returning: 'rework', reworkNote: clip(note, 8000), rounds: {}, asks: 0, failures: 0, taken: null, lastTry: null, askedPictures: false, attempts: {}, step: null, returnTo: null, why: null, returnedAt: now() });
+      Object.assign(t, { stage: 'queued', returning: 'rework', reworkNote: clip(note, 8000), reworkBy: by, rounds: {}, asks: 0, failures: 0, taken: null, lastTry: null, askedPictures: false, attempts: {}, step: null, returnTo: null, why: null, returnedAt: now() }); unland(st, t, now());
       done = true;
     });
     if (done) { emit({ type: 'ticket', id }); again(); }
@@ -258,7 +262,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const stopOf = (t) => { if (!stops.has(t.repo)) { let s = null; try { s = blockers(t.repo)[0] ?? null; } catch (e) { log(e); } stops.set(t.repo, s); } return stops.get(t.repo); };
     await store.update((st) => {
       if (st.paused) return;
-      const open = (t) => Boolean(t) && t.stage === 'queued' && !stopOf(t);
+      const open = (t) => Boolean(t) && t.stage === 'queued' && !stopOf(t) && !t.land?.writing; // while something of it may be on its way to GitHub, no bot touches it
       for (const t of Object.values(st.tickets)) if (t.stage === 'queued' && stopOf(t)) t.why = `the bots cannot work on it yet: ${stopOf(t)}`;
       const back = Object.values(st.tickets).filter((t) => open(t) && t.returning).sort((x, y) => (x.returnedAt ?? 0) - (y.returnedAt ?? 0));
       const line = [...back, ...(st.queue ?? []).map((id) => st.tickets[id]).filter((t) => open(t) && !back.includes(t))];
@@ -561,7 +565,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       });
       const prompt = brief(step, {
         code: t.code, title: as.title, ticketText: as.text, worktree: wt, repoName: repo.name, memoryPreamble: memory?.preamble(repo) ?? '', attempt, planSha: planShaAtStart, head: headAtStart, base: t.base,
-        round: step === 'revise-plan' ? t.rounds?.plan : step === 'correct' ? t.rounds?.code : t.rounds?.check, reworkNote: step === 'plan' ? t.reworkNote : null, run: repo.run, role,
+        round: step === 'revise-plan' ? t.rounds?.plan : step === 'correct' ? t.rounds?.code : t.rounds?.check, reworkNote: step === 'plan' ? t.reworkNote : null, reworkBy: t.reworkBy ?? null, run: repo.run, role,
         answer: jb.answer, words: jb.words, question: t.question ?? null, answered: Boolean(t.answered), messages: messages.map((m) => m.text), nickname: nameOf(store.get(), b.id), clickupDir, instructions: as.instructions?.text ?? null,
         again: judges && resume ? { changed: changedIn(sess.inputs, inputs) } : null, before, cut: Boolean(t.cut) && !due, lastTry: t.failures && !due ? t.lastTry ?? null : null, noPictures: Boolean(tk(t.id)?.noPictures) || (Boolean(headAtStart) && t.taken?.pictures === headAtStart),
       });
@@ -748,12 +752,17 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
 
   // ---------- the finish ----------
 
+  const tipOf = (t) => { try { return t?.worktree ? git.head(t.worktree) : null; } catch { return null; } };
+  // Inside a state update: the bots are done with it. Where the company merges, JB is asked next (src/landing.mjs).
+  function built(st, x, tip) { Object.assign(x, { stage: 'built', team: null, step: null, pending: null, returning: null, why: null }); if (landOf(cfg, x)) landed(st, x, tip, now()); }
+
   async function runFinish(t) {
     const moved = await setStatus(t.id, 'dev review', clickup, cfg);
     if (onHold(t.id)) return 'wait';
     if (!moved.ok) return moved.busy ? pend(t.id, 'the move to dev review', moved.why) : toDoor(t, 'status', `the work is done, but the status could not be moved to dev review: ${moved.why}`, { choices: ['Try again', 'I moved it myself', 'Drop it'] });
     record('status', { ticket: t.id, to: 'dev review', moved: moved.moved, left: moved.left });
-    await patch(t.id, (x) => { Object.assign(x, { stage: 'built', team: null, step: null, pending: null, builtAt: now(), why: null }); });
+    try { proof.keepProof(t, factsOf(t)); } catch (e) { log(e); } const tip = tipOf(t);
+    await patch(t.id, (x, st) => { x.builtAt = now(); built(st, x, tip); });
     emit({ type: 'ticket', id: t.id });
     return 'wait';
   }
@@ -805,7 +814,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       emit({ type: 'ticket', id: t.id });
       return 'again';
     }
-    await patch(t.id, (x) => {
+    const tip = tipOf(t);
+    await patch(t.id, (x, st) => {
       x.waiting = past(x, item); x.pending = null;
       if (item.kind === 'question') { x.answer = answerOf(said, x.question ?? item.question); x.contextDue = item.id; } // JB may have added to the ticket: it is read again first
       else if (item.kind === 'failed') { x.failures = 0; if (words) x.answer = answerOf(words); }
@@ -815,7 +825,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         if (x.step === 'review-plan') { x.step = 'revise-plan'; x.rounds = { ...x.rounds, plan: 0 }; } else if (x.step === 'double-check') { x.step = 'fix-instructions'; x.rounds = { ...x.rounds, check: 0 }; }
         x.failures = 0; x.answer = answerOf(said);
       } else if (item.kind === 'setup') { if (choice === REPLACE) x.replace = true; }
-      else if (item.kind === 'status') { if (choice === 'I moved it myself' && x.stage === 'finish') Object.assign(x, { stage: 'built', team: null, step: null, builtAt: now() }); }
+      else if (item.kind === 'status') { if (choice === 'I moved it myself' && x.stage === 'finish') { x.builtAt = now(); built(st, x, tip); } }
       // every other kind is a hold: the answer lets the ticket go on from where it stood
     });
     emit({ type: 'ticket', id: t.id });
@@ -870,7 +880,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     if (due) return startStep(t, due);
     if (t.stage === 'steps' && !t.step) {
       // It came back only to be talked about, and the talk changed nothing: it is built, as it was.
-      await patch(id, (x) => { Object.assign(x, { stage: 'built', team: null, step: null, pending: null, returning: null, why: null }); });
+      const tip = tipOf(t); await patch(id, (x, st) => built(st, x, tip));
       emit({ type: 'ticket', id });
       return 'wait';
     }
@@ -1165,6 +1175,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
 
   return {
     tick, recover, ready: () => ready, queue, unqueue, instruct, pause, hold, rework, replace, release,
+    // The proof of a finished ticket whose files are still there, for one that was built before proofs were kept.
+    prove: (id) => { const t = tk(id); if (!t?.worktree || t.team != null || t.turn) return null; try { return proof.keepProof(t, factsOf(t)); } catch (e) { log(e); return null; } },
     // for chat (src/chat.mjs)
     nudge, seat, inject, stopBot, bringBack, takeOver, giveBack,
     working: (botId) => { const cur = turns.get(botId); return cur ? { ticket: cur.ticket, attempt: cur.attempt, step: cur.step } : null; },
