@@ -37,6 +37,11 @@ test('a clean merge goes out in two writes, and the repository of JB is only rea
   assert.deepEqual(await w.m.settle(w.at, { name: 'development', sha: made.sha, expected: w.development }), { outcome: 'written', tip: made.sha });
 });
 
+test('opening the company\'s own repository again touches nothing in it, because git may be reading there', async (t) => {
+  const w = await world(t); const files = ['config', 'objects/info/alternates'].map((n) => path.join(w.at.dir, n)); const now = () => files.map((f) => { const s = fs.statSync(f, { bigint: true }); return `${s.ino} ${s.mtimeNs} ${s.ctimeNs}`; }); const was = now(); const all = () => fs.readdirSync(w.at.dir, { recursive: true }).sort(); const list = all();
+  await w.place(); assert.equal((await w.m.reach({ repo: w.at.repo, url: w.remote })).ok, true); assert.deepEqual(now(), was);
+  for (const f of files) { const text = fs.readFileSync(f, 'utf8'); fs.writeFileSync(f, 'x'); const { ino } = fs.statSync(f); await w.place(); assert.equal(fs.readFileSync(f, 'utf8'), text); assert.notEqual(fs.statSync(f).ino, ino, 'a new file in its place, never a half written one'); } assert.deepEqual(all(), list);
+});
 test('a conflict names its files and makes no commit', async (t) => {
   const odd = 'a "b"\nc é.txt'; const w = await world(t, { more: { [odd]: 'x\n' } }); git(w.repo, 'switch', '-q', BRANCH); const work = commit(w.repo, odd, 'mine\n'); git(w.repo, 'switch', '-q', 'main');
   const dev = other(w, odd, 'theirs\n', 'development'); await w.m.fetchTips(w.at, BRANCH); const p = await w.m.preview(w.at, { development: dev, tip: work }); assert.deepEqual([p.clean, p.conflicts], [false, [odd]]);

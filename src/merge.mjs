@@ -88,7 +88,12 @@ export function createMerge({ stateDir, limitMs = 120_000, before = null, env: g
       const r = await run(path.dirname(at.dir), ['init', '--quiet', '--bare', '--template=', fresh]); if (!r.ok) return last(r.err);
       fs.mkdirSync(path.join(fresh, 'objects', 'info'), { recursive: true }); fs.renameSync(fresh, at.dir);
     }
-    fs.writeFileSync(path.join(at.dir, 'config'), CONFIG); fs.writeFileSync(path.join(at.dir, 'objects', 'info', 'alternates'), `${objects}\n`);
+    // Written only when it says something else, and put in its place whole: another git may be reading here right now, and
+    // one that finds the file empty does not know the objects of JB's repository.
+    for (const [file, text] of [[path.join(at.dir, 'config'), CONFIG], [path.join(at.dir, 'objects', 'info', 'alternates'), `${objects}\n`]]) {
+      let now = null; try { now = fs.readFileSync(file, 'utf8'); } catch { /* it is not there yet */ } if (now === text) continue;
+      const tmp = `${file}.${crypto.randomUUID()}`; fs.writeFileSync(tmp, text); fs.renameSync(tmp, file);
+    }
     return null;
   }
 
