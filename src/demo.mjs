@@ -41,15 +41,29 @@ const TICKETS = {
     text: 'The settings page has grown untidy. Tidy it.\n\n(In the demo the Senior of this ticket hands in no plan twice, so it comes to your door.)' },
   'demo-ask': { name: '[DM-106] Add an export button to the report', list: 'D1', status: 'selected for development', priority: 'normal', tags: ['reports'],
     text: 'The monthly report needs an Export button.\n\n(In the demo the Senior asks you which file format to use.)' },
+  'demo-guide': { name: '[DM-108] Show the opening hours on the booking page', list: 'D1', status: 'selected for development', priority: 'normal', tags: ['frontend'],
+    text: 'The booking page does not say when the shop is open.\n\n## Wanted\nThe opening hours above the calendar. The guide is attached.\n\n(In the demo this ticket has a parent, a backend ticket with a comment, and a guide attached. Its Senior asks you one question, and a second one after your answer.)' },
   'demo-code': { name: '[DM-107] Round prices to two decimals', list: 'D1', status: 'in progress', priority: 'high', tags: ['bug', 'billing'],
     text: 'A price of 19.999 shows as 19.999. Prices are rounded to two decimals wherever they are shown.' },
 };
+// Tickets that are in no list of JB's: the parent of DM-108 and its backend sibling. The bots read them for DM-108.
+const AROUND = {
+  'demo-guide-parent': { name: '[DM-090] Booking page, second version', text: 'Everything the second version of the booking page needs. The opening hours come from the backend.' },
+  'demo-guide-be': { name: '[DM-108-BE] Opening hours endpoint', text: 'GET /api/hours gives the opening hours of the week, one entry a day.' },
+};
+const PARENTS = { 'demo-guide': 'demo-guide-parent', 'demo-guide-be': 'demo-guide-parent' };
+const ATTACHED = { 'demo-guide': [{ id: 'hours-guide.md', title: 'hours-guide.md', extension: 'md', size: 200 }] };
+const GUIDE = '# Opening hours: guide\n\nShow the days in one column, Monday first. A closed day keeps its row.\n';
+// The Senior's second question, asked after JB answered the first.
+const SECOND = { 'demo-guide': 'Thanks. One more thing the guide leaves open: should today be marked in the list of days?' };
 const QUESTIONS = {
+  'demo-guide': 'The guide shows the hours of each day. Should a closed day say "Closed", or be left out of the list?',
   'demo-question': 'The ticket does not say how long a remembered session lasts. Keep the 24 hours of today, or use the 30 days of the v2 sign-in flow?',
   'demo-ask': 'Which file format should the Export button give: CSV, or an Excel file?',
 };
 const COMMENTS = {
   'demo-handmade': [{ id: 'c1', comment_text: 'Still month first on the printed receipt, see the second page. Screen is fine.', user: { id: 9, username: 'QA Dana' }, date: String(Date.now() - 3 * 3_600_000) }],
+  'demo-guide-be': [{ id: '7001', comment_text: 'The endpoint gives 24-hour times, like "09:00". Show them as the shop writes them: "9 am".', user: { id: 14, username: 'Backend Sam' }, date: String(Date.now() - 2 * DAY) }],
   'demo-happy': [{ id: 'c2', comment_text: 'Design says: same type size as the page title.', user: { id: 11, username: 'Design Ali' }, date: String(Date.now() - DAY) }],
 };
 
@@ -160,11 +174,13 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
   // status the bots set shows on the next read.
   const lists = () => ['D1', 'D2', 'SHARED'];
   const ids = Object.keys(TICKETS);
-  const world = await fakeWorld(Object.fromEntries(ids.map((id) => [id, TICKETS[id].status])), {
-    store, admission, lists: lists(),
-    names: Object.fromEntries(ids.map((id) => [id, TICKETS[id].name])), list: Object.fromEntries(ids.map((id) => [id, TICKETS[id].list])),
-    fields: Object.fromEntries(ids.map((id, i) => [id, { markdown_description: TICKETS[id].text, priority: TICKETS[id].priority, tags: TICKETS[id].tags.map((name) => ({ name })), creator: { id: 12, username: 'PM Rosa' }, date_created: String(started - (i + 2) * DAY), date_updated: String(started - i * 3_600_000), list: { id: TICKETS[id].list, name: TICKETS[id].list === 'SHARED' ? 'Shared backlog (demo)' : 'Enhancements (demo)' }, folder: { name: 'Demo' } }])),
-    commentsData: (id) => COMMENTS[id] ?? [],
+  // What the bots read around a ticket (AROUND) is in the workspace and in no list: its status is one no list shows.
+  const comments = structuredClone(COMMENTS); let guide = GUIDE; const fetched = []; let said = 0;
+  const world = await fakeWorld({ ...Object.fromEntries(ids.map((id) => [id, TICKETS[id].status])), ...Object.fromEntries(Object.keys(AROUND).map((id) => [id, 'backlog'])) }, {
+    store, admission, lists: lists(), parent: PARENTS, attachments: ATTACHED,
+    names: { ...Object.fromEntries(ids.map((id) => [id, TICKETS[id].name])), ...Object.fromEntries(Object.entries(AROUND).map(([id, t]) => [id, t.name])) }, list: Object.fromEntries(ids.map((id) => [id, TICKETS[id].list])),
+    fields: { ...Object.fromEntries(Object.entries(AROUND).map(([id, t]) => [id, { markdown_description: t.text, creator: { id: 12, username: 'PM Rosa' } }])), ...Object.fromEntries(ids.map((id, i) => [id, { markdown_description: TICKETS[id].text, priority: TICKETS[id].priority, tags: TICKETS[id].tags.map((name) => ({ name })), creator: { id: 12, username: 'PM Rosa' }, date_created: String(started - (i + 2) * DAY), date_updated: String(started - i * 3_600_000), list: { id: TICKETS[id].list, name: TICKETS[id].list === 'SHARED' ? 'Shared backlog (demo)' : 'Enhancements (demo)' }, folder: { name: 'Demo' } }])) },
+    commentsData: (id) => comments[id] ?? [],
     pages: (spec, w) => {
       const statuses = spec.prompt.includes('"deployed on qa"') ? WITH_QA : ACTIVE;
       const tasks = Object.values(w.tasks).filter((t) => statuses.includes(t.status)).map((t) => ({ id: t.id, name: t.name, status: t.status, priority: t.priority, tags: t.tags, list: t.list }));
@@ -226,7 +242,7 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
   function play(o) {
     const key = `${o.ticket ?? o.bot?.id}:${o.step}`; used[key] = (used[key] ?? 0) + 1; const n = used[key];
     const story = STORY[o.step] ?? STORY.chat; const role = o.bot?.role ?? 'senior';
-    const blocked = o.step === 'plan' && n === 1 ? QUESTIONS[o.ticket] : null;
+    const blocked = o.step === 'plan' ? (n === 1 ? QUESTIONS[o.ticket] : n === 2 ? SECOND[o.ticket] : null) ?? null : null;
     const empty = o.step === 'plan' && o.ticket === 'demo-fails' && n <= 2; // talk and no plan
     const verdict = o.step === 'review-plan' && o.ticket === 'demo-shared' && n === 1 ? 'CHANGES' : undefined;
     const edits = CODING.has(o.step) && n === 1 ? EDITS[o.ticket] ?? [] : [];
@@ -277,6 +293,12 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
     demo: true, cfg, store, admission, runner, clickup, memory, home, hand, readPc, lists, stateDir, root, port,
     acmeDir: path.join(home, 'Clients', 'acme'),
     makeLimits: (onChange) => { onLimits = onChange; return limits; },
+    // The one attachment of the demo is made up here: the demo opens no connection. `fetched` lists what was asked
+    // for; setGuide changes what the attachment holds, and comment adds a comment to a ticket, as someone would in
+    // ClickUp while the bots work.
+    fetch: async (url) => { fetched.push(String(url)); return new Response(guide, { status: 200, headers: { 'content-type': 'text/markdown' } }); },
+    fetched, setGuide: (text) => { guide = String(text); },
+    comment: (id, text) => { said += 1; comments[id] = [{ id: String(9000 + said), comment_text: String(text), user: { id: 11, username: 'Design Ali' }, date: String(Date.now()) }, ...(comments[id] ?? [])]; },
     // A made-up Hubstaff: the demo asks no app on this PC.
     tracking: () => ({ at: Date.now() - 4000, ok: true, tracking: true, task: { id: 107, name: '[DM-107] Round prices to two decimals' }, project: { id: 1, name: 'Demo shop / Development' }, todayMin: 133 }),
     setup: () => [], blockers: () => [], notify: () => {}, stopAttempt: async () => {}, firstListenMs: 150, tickMs: Math.min(3000, Math.max(200, turnMs)),

@@ -2,8 +2,10 @@
 // and office server over made-up tickets and made-up bots.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
+import path from 'node:path';
 import { demoParts } from '../src/demo.mjs';
 import { startCompany } from '../src/main.mjs';
 
@@ -27,7 +29,7 @@ function listen(url, onEvent) {
   return () => req.destroy();
 }
 // The list of tickets, read once through the office before anything is queued.
-await until(async () => { await post('/api/tickets/refresh'); return (await tickets()).rows.length === 7; }, 20000);
+await until(async () => { await post('/api/tickets/refresh'); return (await tickets()).rows.length === 8; }, 20000);
 
 test('queue to built through the office', async () => {
   assert.equal((await post('/api/queue?id=demo-happy')).status, 200); await until(async () => (await state()).tickets['demo-happy']?.stage === 'built', 60000);
@@ -87,4 +89,41 @@ test('a read of the list that JB asks for puts the next read by itself a whole r
   const before = Date.now(); const r = await post('/api/tickets/refresh'); assert.equal(r.status, 200);
   const t = await tickets(); assert.equal(t.everyMs, 12_000); // the demo reads every 12 seconds
   assert.ok(t.next > before + 10_000 && t.next <= Date.now() + 12_000, `next read in ${t.next - Date.now()} ms`);
+});
+
+// ---------- a ticket with a guide, read again after each answer, and a question asked twice ----------
+
+test('a bot gets the ticket with its guide and the backend ticket, fresh after an answer, and its second question shows the answer it follows', async () => {
+  // Nothing in this test may open a connection: the one download goes to the demo's own made-up fetch.
+  const real = globalThis.fetch; const outside = [];
+  globalThis.fetch = (url, ...rest) => { if (!String(url?.url ?? url).startsWith(origin)) { outside.push(String(url?.url ?? url)); throw new Error('a test opened a connection'); } return real(url, ...rest); };
+  try {
+    const mine = (s) => s.door.filter((d) => !d.answer && d.ticket === 'demo-guide' && d.kind === 'question');
+    assert.equal((await post('/api/queue?id=demo-guide')).status, 200);
+    const first = await until(async () => mine(await state())[0], 60000);
+    assert.match(first.question, /closed day/); assert.equal('after' in first, false);
+    const dir = path.join((await state()).tickets['demo-guide'].worktree, '.superpowers', 'company', 'DM-108', 'clickup');
+    const read = (name) => fs.readFileSync(path.join(dir, name), 'utf8');
+    assert.equal(demo.fetched.length, 1); assert.equal(new URL(demo.fetched[0]).hostname, 't0.p.clickup-attachments.com');
+    assert.match(read('README.md'), /attachments\/hours-guide\.md/); assert.match(read(path.join('attachments', 'hours-guide.md')), /^# Opening hours: guide/);
+    assert.match(read('related.md'), /DM-108-BE/); assert.match(read('related.md'), /24-hour times/);
+    assert.ok(demo.runner.calls.some((c) => c.prompt.includes('`.superpowers/company/DM-108/clickup/`')), 'the plan brief names the folder');
+
+    // Someone changes the guide and writes a comment in ClickUp while the question waits. Then JB answers.
+    demo.setGuide('# Opening hours: guide, second version\n\nA closed day says "Closed".\n'); demo.comment('demo-guide', 'Changed the guide: a closed day says "Closed" now.');
+    assert.equal((await post('/api/door/answer', { id: first.id, text: 'Say "Closed", as the guide has it.' })).status, 200);
+    const second = await until(async () => mine(await state()).find((d) => d.id !== first.id), 60000);
+    assert.match(second.question, /today be marked/); assert.equal(second.after.text, 'Say "Closed", as the guide has it.'); assert.ok(second.after.at >= first.raisedAt && second.after.at <= second.raisedAt);
+    const again = mine(await state()); assert.equal(again.length, 1); assert.deepEqual(again[0], second); // the reload JB did: the same item, with the same answer above it
+    assert.equal(demo.fetched.length, 2);
+    assert.match(read(path.join('attachments', 'hours-guide.md')), /second version/); assert.match(read('README.md') + read('ticket.md'), /Changed the guide/);
+
+    // Nothing that was kept holds the download token, and nothing left this PC.
+    const kept = [JSON.stringify(await state()), JSON.stringify(demo.store.get()), ...fs.readdirSync(dir, { recursive: true }).map((f) => path.join(dir, String(f))).filter((f) => fs.statSync(f).isFile()).map((f) => fs.readFileSync(f, 'utf8'))];
+    for (const text of kept) assert.equal(text.includes('authz_token'), false);
+    assert.deepEqual(outside, []);
+
+    await post('/api/door/answer', { id: second.id, text: 'Yes, mark today.' }); await until(async () => (await state()).tickets['demo-guide']?.stage === 'built', 90000);
+    assert.equal(mine(await state()).length, 0);
+  } finally { globalThis.fetch = real; }
 });
