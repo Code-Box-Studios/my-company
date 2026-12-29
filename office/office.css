@@ -26,7 +26,6 @@ html, body { height:100%; overflow:hidden; background:#0e1020; color:var(--ink);
 .say.ext { background:#ffe1cc; }
 #door { top:18px; right:18px; width:290px; border-color:rgba(255,93,93,.55); }
 #door.calm { border-color:var(--line); }
-#door h4 { font-size:13px; margin-bottom:8px; display:flex; align-items:center; gap:8px; }
 #door .n { background:var(--red); color:#fff; font-size:10px; font-weight:700; border-radius:10px; padding:1px 7px; }
 #door p { font-size:12.5px; line-height:1.45; }
 #door .from { color:var(--dim); font-size:11px; margin-bottom:4px; }
@@ -94,7 +93,7 @@ button.pri { background:var(--accent); border-color:var(--accent); color:#0e1020
 #left > #tix { flex:0 1 auto; min-height:0; display:flex; flex-direction:column; padding-bottom:8px; }
 #right > #door { flex:0 0 auto; max-height:40vh; overflow:auto; }
 /* Beside a bot's panel "Needs you" keeps to its part. Otherwise it takes all the height there is before it scrolls. */
-#right:not(:has(> #who.bot)) > #door { flex:0 1 auto; min-height:min(40vh, 320px); max-height:none; }
+#right:not(:has(> #who.bot)) > #door { flex:0 1 auto; min-height:0; max-height:none; }
 #right:not(:has(> #who.bot)) > #who { flex:0 0 auto; max-height:24vh; }
 #right:not(:has(> #who.bot)) > #door.calm { min-height:0; }
 #right > #who { flex:0 1 auto; min-height:0; max-height:none; overflow:auto; }
@@ -103,7 +102,6 @@ button.pri { background:var(--accent); border-color:var(--accent); color:#0e1020
 #tix h4 .n { background:rgba(255,255,255,.14); font-size:10px; font-weight:700; border-radius:10px; padding:1px 7px; }
 .src { font-size:10.5px; color:var(--dim); margin:2px 0 8px; }
 .src.stale { color:var(--amber); }
-#door h4 { margin-bottom:0; }
 #tix-list { overflow:auto; min-height:0; margin:0 -8px; padding:0 8px; }
 .tg h5 { display:flex; align-items:center; gap:7px; font-size:10px; letter-spacing:.09em; text-transform:uppercase; color:var(--dim); font-weight:600; margin:10px 0 3px; cursor:pointer; user-select:none; }
 .tg:first-child h5 { margin-top:2px; }
@@ -337,22 +335,36 @@ select option { background:#1a1d30; color:var(--ink); }
 .mem .reader { font-size:12.5px; }
 .mem .reader .md { font-size:13px; }
 
-/* "Needs you": every item that waits is a row of the list on top; one of them is open below it */
+/* "Needs you": every item that waits is a card that folds. One is open at a time, and its parts fold too. */
 #right > #door { display:flex; flex-direction:column; padding:0; overflow:clip; }
 #door [hidden] { display:none !important; }
-#door h4 { flex:none; padding:13px 16px 9px; }
+#door h4 { flex:none; margin:0; }
+#door .hd { display:flex; align-items:center; gap:8px; width:100%; padding:12px 18px 10px 16px; border:none; border-radius:13px; background:none; font-size:13px; font-weight:650; text-align:left; }
+#door .hd:disabled { opacity:1; } #door .hd:disabled .chev { display:none; }
+#door .chev { flex:none; width:7px; height:7px; margin:-3px 2px 0 4px; border:solid var(--dim); border-width:0 1.6px 1.6px 0; transform:rotate(45deg); transition:transform .15s ease; }
+#door [aria-expanded="true"] > .chev { margin-top:3px; transform:rotate(-135deg); }
+#door .hd .chev { margin-left:auto; }
+#door :is(.hd, .row, .sec > summary):hover .chev { border-color:var(--ink); }
+#door :is(.hd, .row, .sec > summary):focus-visible { outline-offset:-3px; }
 #door [data-calm] { padding:0 16px 14px; }
-#door [data-list] { flex:0 0 auto; max-height:min(176px, 34%); overflow:auto; overscroll-behavior:contain; padding:0 8px 8px; }
-#door .row { display:flex; align-items:center; gap:8px; width:100%; min-height:30px; padding:4px 8px; border:none; border-radius:8px; background:none; font-size:12.5px; text-align:left; }
-#door .row:hover { background:rgba(255,255,255,.07); }
-#door .row[aria-current="true"] { background:rgba(255,255,255,.12); }
-#door .row > span { flex:none; }
+#door [data-items] { flex:0 1 auto; min-height:0; overflow:auto; display:grid; grid-template-columns:minmax(0, 1fr); align-content:start; gap:6px; padding:0 8px 8px; }
+#door .dcard { border:1px solid var(--line); border-radius:10px; background:rgba(255,255,255,.04); }
+#door .dcard.on { border-color:rgba(255,255,255,.26); background:none; }
+#door .row { display:flex; align-items:center; gap:9px; width:100%; min-height:44px; padding:6px 10px; border:none; border-radius:9px; background:none; font-size:12.5px; line-height:1.35; text-align:left; }
+#door .row:hover { background:rgba(255,255,255,.06); }
+#door .dcard.on > .row { position:sticky; top:0; z-index:1; border-radius:9px 9px 0 0; background:#262a45; } /* it can be folded from anywhere in a long card */
+#door .row > * { flex:none; }
 #door .row .code { font:600 10px ui-monospace, monospace; padding:2px 5px; border-radius:4px; background:rgba(255,255,255,.1); }
-#door .row > .name { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--dim); }
-#door .row[aria-current="true"] > .name { color:var(--ink); font-weight:600; }
+#door .row > .dtext { flex:1 1 auto; min-width:0; display:grid; }
+#door .row .dname, #door .row .dneed { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+#door .row .dneed { font-size:11px; font-weight:400; color:var(--dim); }
+#door .dcard.on .dname { white-space:normal; overflow-wrap:anywhere; }
 #door .row .mark { font-size:10.5px; color:var(--accent); }
-#door [data-items] { flex:0 1 auto; min-height:0; overflow:auto; padding:12px 16px 14px; border-top:1px solid var(--line); }
-#door.calm [data-list]:empty, #door [data-items]:empty { display:none; }
+#door .item { padding:10px 12px 12px; animation:door-open .16s ease-out; }
+@keyframes door-open { from { opacity:0; transform:translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { #door .item { animation:none; } #door .chev { transition:none; } }
+/* Beside a bot's panel an open card gets the room it needs to be answered. */
+#right:has(> #who.bot) > #door:has(.dcard.on) { max-height:60vh; }
 #door .item .from { display:flex; align-items:center; gap:7px; margin:0; font-size:11px; color:var(--dim); }
 #door .item .from .by { display:inline-flex; align-items:center; gap:5px; min-width:0; color:var(--ink); }
 #door .item .from .ago { margin-right:auto; white-space:nowrap; }
@@ -361,16 +373,23 @@ select option { background:#1a1d30; color:var(--ink); }
 #door .lnk:last-child { margin-right:-7px; }
 #door .item .q { font-size:13px; line-height:1.5; margin-top:7px; white-space:pre-wrap; overflow-wrap:anywhere; }
 #door .item .help { color:var(--dim); font-size:11px; line-height:1.45; margin:6px 0 0; }
-#door .item .info { margin:14px 0 0; padding:12px 0 0; border-top:1px solid var(--line); font-size:12px; line-height:1.5; }
-#door .item .info > :first-child { margin-top:0; }
-#door .item .info h6 { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:14px 0 5px; font-size:12px; font-weight:650; color:var(--ink); }
+#door .item .info { margin:12px -12px -12px; font-size:12px; line-height:1.5; }
+#door .sec { border-top:1px solid var(--line); }
+#door .sec > summary { display:flex; align-items:center; gap:8px; min-height:34px; padding:5px 12px; list-style:none; font-weight:600; cursor:pointer; }
+#door .sec > summary:hover { background:rgba(255,255,255,.05); }
+#door .sec > summary::-webkit-details-marker { display:none; }
+#door .sec > summary::before { content:''; flex:none; width:6px; height:6px; margin:0 3px 0 1px; border:solid var(--dim); border-width:0 1.6px 1.6px 0; transform:rotate(-45deg); transition:transform .15s ease; }
+#door .sec[open] > summary::before { transform:rotate(45deg); }
+#door .sec > summary > span { display:inline-flex; flex-wrap:wrap; align-items:center; gap:5px; min-width:0; }
+#door .sec > summary small { margin-left:auto; font-size:11px; font-weight:400; color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+#door .sec > .in { padding:2px 12px 12px; }
 #door .item .info ol { margin:0; padding-left:18px; }
 #door .item .info li { margin:0 0 5px; overflow-wrap:anywhere; }
 #door .item .info .paper { max-height:34vh; overflow:auto; overflow-wrap:anywhere; }
 #door .item .info .paper > :first-child { margin-top:0; }
-#door .item .info details { margin-top:8px; }
-#door .item .info summary { cursor:pointer; font-size:12px; font-weight:600; }
-#door .item .info .none { color:var(--dim); font-size:11.5px; margin:6px 0 0; }
+#door .sec .in details { margin-top:8px; }
+#door .sec .in summary { cursor:pointer; color:var(--dim); font-size:11.5px; }
+#door .info .none { color:var(--dim); font-size:11.5px; margin:0; } #door .info > .none { padding:0 12px 12px; }
 #door .kind { font-size:10.5px; font-weight:650; border-radius:8px; padding:1px 8px; }
 #door .kind.approve { background:rgba(255,184,77,.2); color:var(--amber); }
 #door .kind.ask { background:rgba(255,93,93,.2); color:var(--red); }
@@ -380,9 +399,8 @@ select option { background:#1a1d30; color:var(--ink); }
 #door .item .why { margin-top:5px; font-size:12px; line-height:1.5; color:var(--dim); white-space:pre-wrap; overflow-wrap:anywhere; }
 #door .says, #door .names { margin:6px 0 0; padding:0 0 0 15px; font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
 #door .says li::marker { color:var(--dim); }
-#door .names { padding:5px 9px; list-style:none; border-radius:6px; background:rgba(255,184,77,.1); font:11px/1.65 ui-monospace, SFMono-Regular, Menlo, monospace; }
+#door .names { margin:0; padding:0; list-style:none; font:11px/1.65 ui-monospace, SFMono-Regular, Menlo, monospace; }
 #door .names li { display:flex; min-width:0; white-space:nowrap; } #door .names .dir { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; color:var(--dim); } #door .names b { flex:0 1 auto; min-width:55%; max-width:max-content; overflow:hidden; text-overflow:ellipsis; font-weight:600; }
-#door .info h6 small { margin-left:auto; font-weight:400; font-variant-numeric:tabular-nums; }
 #door .shots { display:grid; grid-template-columns:repeat(auto-fill, minmax(84px, 1fr)); gap:6px; }
 #door .shot { display:block; min-width:0; padding:0; overflow:hidden; border-radius:6px; background:#0b0d18; text-align:left; }
 #door .shot img { display:block; width:100%; height:70px; object-fit:cover; object-position:top; }

@@ -66,13 +66,13 @@ function files(card, x, live) {
   return out;
 }
 
-// One paper of a finished ticket. → the elements to show, or null when it is a paper of another kind.
+// One paper of a finished ticket. → { key, title, more, nodes }: what it is called, a word beside that, and what to
+// show; or null when it is a paper of another kind.
 // live(): whether the card is still there.
 export function reviewPaper(card, x, live) {
-  const head = (text, more = '') => { const h = make('h6', '', text); if (more) h.append(make('small', '', more)); return h; };
-  if (Array.isArray(x.pictures)) return [head(String(x.title), String(x.pictures.length)), pictures(card, x.pictures)];
-  if (Array.isArray(x.files)) return [head(String(x.title), `${many(x.files.length + (x.left ?? 0), 'file')}, +${x.added} −${x.removed}`), ...files(card, x, live)];
-  if (Array.isArray(x.commits)) { const sum = document.createElement('summary'); sum.textContent = many(x.commits.length, 'commit'); return [make('details', '', sum, make('ul', 'commits', ...x.commits.map((c) => make('li', '', make('code', '', c.sha), ` ${c.subject}`))))]; }
-  if (typeof x.note === 'string') return [head(String(x.title)), make('p', 'none', x.note)];
+  if (Array.isArray(x.pictures)) return { key: 'pictures', title: String(x.title), more: String(x.pictures.length), nodes: [pictures(card, x.pictures)] };
+  if (Array.isArray(x.files)) return { key: 'changes', title: String(x.title), more: `${many(x.files.length + (x.left ?? 0), 'file')}, +${x.added} −${x.removed}`, nodes: files(card, x, live) };
+  if (Array.isArray(x.commits)) return { key: 'commits', title: 'Commits', more: String(x.commits.length), nodes: [make('ul', 'commits', ...x.commits.map((c) => make('li', '', make('code', '', c.sha), ` ${c.subject}`)))] };
+  if (typeof x.note === 'string') return { key: 'pictures', title: String(x.title), more: '', nodes: [make('p', 'none', x.note)] };
   return null;
 }

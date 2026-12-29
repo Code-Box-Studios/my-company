@@ -1,8 +1,8 @@
 // "Needs you": what waits at JB's door, and where he answers it. An item is a card: what is wanted of him, why, each
 // way to answer with what it does, and the one that is recommended. An item without a card (raised before there were
-// cards, or a note) gets its buttons and its box from its kind. Everything that waits is a row in the list at the top;
-// one item is open below it, with the ways to answer first. "Details" brings JB to his own desk and opens what the
-// item is about: the papers the bots left, and what they last said.
+// cards, or a note) gets its buttons and its box from its kind. Everything that waits is a card
+// that folds: one is open at a time, or none, with the ways to answer first and below them what it is about, in parts
+// that fold too: the files, the papers the bots left, and what they last said. What JB folds stays folded.
 import { get, post } from './api.js';
 import { kindOf, titleOf, nameWithRole, displayName, answerWays, lastSaid, sidesOf } from './ceo-screen.js';
 import { roleBadge } from './badge.js';
@@ -18,28 +18,31 @@ const CALM = 700; // ms in which the item that opened by itself takes no press: 
 
 export function createDoor({ el, app }) {
   const made = new Map(); // id → { node, sig }
-  // Details: opened by JB (`opened`), shut by him (`shut`), and open by themselves while he sits at his desk.
-  const opened = new Set(); const shut = new Set(); const info = new Map(); // id → { state, papers, sides, err, sig }
-  const atDesk = () => app.selected === 'ceo';
-  let cur = null; let turned = 0; // the item that is open, and when another one took its place by itself
-  const shown = (d) => Boolean(d.blocking) && d.id === cur && !shut.has(d.id) && (opened.has(d.id) || atDesk());
-  el.innerHTML = '<h4 aria-live="polite">Needs you <span class="n" hidden></span></h4><p class="ok" data-calm>Nothing needs you. The bots are getting on with it.</p><nav data-list aria-label="What waits for you"></nav><div data-items></div>';
-  const items = el.querySelector('[data-items]'); const list = el.querySelector('[data-list]');
+  const info = new Map(); // id → { state, papers, sides, err, sig }
+  // What JB folded is kept in his browser: the whole panel, the card that is open, the parts of a card.
+  const KEY = 'my-company-door'; let mem = {}; try { mem = JSON.parse(localStorage.getItem(KEY) ?? '{}') ?? {}; } catch { mem = {}; }
+  const keep = (more) => { Object.assign(mem, more); try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch { /* it lasts for this visit only */ } };
+  // The open card. undefined: none was chosen, so the first one opens. null: JB folded it, and all stay folded.
+  let cur = mem.cur === null ? null : typeof mem.cur === 'string' ? mem.cur : undefined; let turned = 0; // when another one took its place by itself
+  el.innerHTML = '<h4 aria-live="polite"><button type="button" class="hd" data-fold aria-controls="door-items"><span>Needs you</span><span class="n" hidden></span><i class="chev"></i></button></h4><p class="ok" data-calm>Nothing needs you. The bots are getting on with it.</p><div data-items id="door-items"></div>';
+  const items = el.querySelector('[data-items]');
   const put = (e, words) => { if (e.textContent !== words) e.textContent = words; };
 
-  // Its line in the list: the ticket, what it is called, and what is wanted of JB.
-  function rowOf(id) {
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'row'; b.dataset.pick = id; b.setAttribute('aria-controls', `door-item-${id}`);
-    for (const cls of ['code', 'name', 'mark', 'kind']) { const s = document.createElement('span'); s.className = cls; b.append(s); }
-    return b;
+  // Its card: a head that folds it, with the ticket, what it is called and what is wanted of JB.
+  function cardOfItem(id) {
+    const wrap = document.createElement('section'); wrap.className = 'dcard'; const b = document.createElement('button'); b.type = 'button'; b.className = 'row'; b.dataset.pick = id; b.setAttribute('aria-controls', `door-item-${id}`);
+    const part = (tag, cls, ...kids) => { const s = document.createElement(tag); s.className = cls; s.append(...kids); return s; };
+    b.append(part('span', 'code'), part('span', 'dtext', part('span', 'dname'), part('span', 'dneed')), part('span', 'mark'), part('span', 'kind'), part('i', 'chev')); wrap.append(b); return { wrap, row: b };
   }
   function drawRow(m, d, kind) {
-    const t = d.ticket ? app.state.tickets?.[d.ticket] : null; const [code, name, mark, chip] = m.row.children; const on = d.id === cur;
-    put(code, t?.code ?? ''); code.hidden = !t?.code; const title = t?.title || d.ask?.need || d.question; put(name, title); if (m.row.title !== title) m.row.title = title;
+    const t = d.ticket ? app.state.tickets?.[d.ticket] : null; const [code, two, mark, chip] = m.row.children; const [name, sub] = two.children; const on = d.id === cur;
+    const need = d.ask?.need || d.question; const title = t?.title || need; put(code, t?.code ?? ''); code.hidden = !t?.code; put(name, title); put(sub, need); sub.hidden = on || title === need; if (m.row.title !== title) m.row.title = title;
     const begun = !on && Boolean(m.node.querySelector('textarea')?.value.trim()); mark.hidden = !begun; put(mark, begun ? 'your draft' : '');
     const cls = `kind ${kind}`; if (chip.className !== cls) chip.className = cls; put(chip, d.after?.text ? 'Asks again' : answerWays(d).word ?? KIND[kind]);
-    if (m.row.getAttribute('aria-current') !== String(on)) m.row.setAttribute('aria-current', String(on));
+    if (m.row.getAttribute('aria-expanded') !== String(on)) m.row.setAttribute('aria-expanded', String(on)); m.wrap.classList.toggle('on', on);
   }
+  // The card JB opened stands at the top when there is no room for all of it.
+  const bring = (id) => { const w = made.get(id)?.wrap; if (!w) return; const a = w.getBoundingClientRect(); const b = items.getBoundingClientRect(); if (a.top < b.top || a.bottom > b.bottom) items.scrollTop += a.top - b.top; };
   // A box that belongs to one way to answer ("Send it back") is there once that way is chosen, or has words in it.
   const reply = (node, on = true) => { const r = node.querySelector('.reply'); if (r) r.hidden = !on; };
   const fill = (node, words) => { const box = node.querySelector('textarea'); if (!box) return; box.value = words; if (words) reply(node); };
@@ -55,17 +58,9 @@ export function createDoor({ el, app }) {
     if (t?.code) { const open = link('Ticket', 'ticket', d.ticket, 'Open the ticket'); open.setAttribute('aria-label', `Open the ticket ${t.code}`); from.append(open); }
     const text = document.createElement('div'); text.className = ways.word ? 'q need' : 'q'; text.textContent = d.ask?.need || d.question; node.append(from, text);
     if (ways.why) { const why = document.createElement('div'); why.className = 'why'; why.textContent = ways.why; node.append(why); }
-    const bullets = (cls, all, draw = (li, x) => { li.textContent = x; }) => { const ul = document.createElement('ul'); ul.className = cls; for (const x of all) { const li = document.createElement('li'); draw(li, x); ul.append(li); } node.append(ul); };
+    const bullets = (cls, all) => { const ul = document.createElement('ul'); ul.className = cls; for (const x of all) { const li = document.createElement('li'); li.textContent = x; ul.append(li); } node.append(ul); };
     if (ways.lines) bullets('says', ways.lines);
-    // A file on one line: the folder gives way first, its name stays.
-    if (ways.files) bullets('names', ways.files.length > 6 ? [...ways.files.slice(0, 5), { more: ways.files.length - 5 }] : ways.files, (li, x) => {
-      if (x.more) { li.textContent = `and ${x.more} more`; return; } const cut = x.lastIndexOf('/') + 1; const dir = document.createElement('span'); dir.className = 'dir'; dir.textContent = x.slice(0, cut); const b = document.createElement('b'); b.textContent = x.slice(cut); li.title = x; li.append(dir, b);
-    });
-    let info = null;
-    if (d.blocking) {
-      const more = link('Details', 'details', '1'); more.setAttribute('aria-expanded', 'false'); more.setAttribute('aria-controls', `door-info-${d.id}`); from.append(more);
-      info = document.createElement('div'); info.className = 'info'; info.id = `door-info-${d.id}`; info.hidden = true; // the ways to answer stay above the papers
-    }
+    const info = document.createElement('div'); info.className = 'info'; info.hidden = !d.blocking; // the ways to answer stay above it
     if (ways.options?.length) {
       const opts = document.createElement('div'); opts.className = 'opts';
       for (const o of ways.options) {
@@ -95,7 +90,7 @@ export function createDoor({ el, app }) {
       btns.append(b);
     }
     const err = document.createElement('div'); err.className = 'err'; err.setAttribute('role', 'alert');
-    if (btns.childElementCount) node.append(btns); node.append(err); if (info) node.append(info);
+    if (btns.childElementCount) node.append(btns); node.append(err, info);
     return node;
   }
 
@@ -133,34 +128,42 @@ export function createDoor({ el, app }) {
     rec.err = papers && !papers.ok ? papers.why : ''; rec.state = 'read';
     render();
   }
+  // One part of what a card is about. It shows by itself; one that JB folded stays folded, on every card.
+  function part(key, title, more, nodes) {
+    const e = document.createElement('details'); e.className = 'sec'; let was = mem.parts?.[key] ?? true; e.open = was;
+    const sum = document.createElement('summary'); const name = document.createElement('span'); name.append(...[title].flat()); sum.append(name); if (more) { const n = document.createElement('small'); n.textContent = more; sum.append(n); }
+    e.addEventListener('toggle', () => { if (e.open !== was) { was = e.open; keep({ parts: { ...mem.parts, [key]: e.open } }); } });
+    const body = document.createElement('div'); body.className = 'in'; body.append(...nodes); e.append(sum, body); return e;
+  }
   // Drawn again only when what it shows changed, so a list JB scrolls and a text he selects stay as they are.
   function drawInfo(node, d) {
-    const box = node.querySelector('.info'); const btn = node.querySelector('[data-details]'); if (!box || !btn) return;
-    const on = shown(d); if (box.hidden === on) box.hidden = !on;
-    btn.setAttribute('aria-expanded', String(on)); const word = on ? 'Hide details' : 'Details'; if (btn.textContent !== word) btn.textContent = word;
-    if (!on) return;
+    if (d.id !== cur || !d.blocking || mem.shut) return; const box = node.querySelector('.info');
     let rec = info.get(d.id); if (!rec) { rec = { state: 'new', papers: [], sides: [], err: '', sig: null }; info.set(d.id, rec); }
     if (rec.state === 'new') load(d, rec);
-    const st = app.state;
-    const sig = JSON.stringify([rec.state, rec.papers, rec.sides, rec.err, rec.sides.map((x) => st.staff.find((b) => b.id === x.bot)?.nickname)]);
-    if (rec.sig === sig) return; rec.sig = sig;
-    const head = (...parts) => { const h = document.createElement('h6'); h.append(...parts); return h; };
-    const paper = (text) => { const e = document.createElement('div'); e.className = 'paper'; e.innerHTML = md(text); return e; };
+    const st = app.state; const ways = answerWays(d);
+    const sig = JSON.stringify([rec.state, rec.papers, rec.sides, rec.err, ways.files, rec.sides.map((x) => st.staff.find((b) => b.id === x.bot)?.nickname)]);
+    if (rec.sig === sig && rec.node === node) return; Object.assign(rec, { sig, node });
+    const paper = (text) => { const e = document.createElement('div'); e.className = 'paper'; e.innerHTML = md(text); return e; }; const none = (text) => { const p = document.createElement('p'); p.className = 'none'; p.textContent = text; return p; };
     const out = [];
-    if (rec.state !== 'read') { const p = document.createElement('p'); p.className = 'none'; p.textContent = 'Reading what this is about…'; out.push(p); }
+    // A file on one line: the folder gives way first, its name stays.
+    if (ways.files) {
+      const ul = document.createElement('ul'); ul.className = 'names';
+      for (const x of ways.files) { const li = document.createElement('li'); const cut = x.lastIndexOf('/') + 1; const dir = document.createElement('span'); dir.className = 'dir'; dir.textContent = x.slice(0, cut); const b = document.createElement('b'); b.textContent = x.slice(cut); li.title = x; li.append(dir, b); ul.append(li); }
+      out.push(part('names', 'Files in conflict', String(ways.files.length), [ul]));
+    }
+    if (rec.state !== 'read') out.push(none('Reading what this is about…'));
     for (const x of rec.papers) {
-      const own = reviewPaper(d.id, x, () => info.get(d.id) === rec); if (own) { out.push(...own); continue; }
-      if (Array.isArray(x.points)) { const ol = document.createElement('ol'); for (const point of x.points) { const li = document.createElement('li'); li.textContent = String(point); ol.append(li); } out.push(head(String(x.title ?? '')), ol); continue; }
-      const fold = document.createElement('details'); const sum = document.createElement('summary'); sum.textContent = String(x.title ?? ''); fold.append(sum, paper(String(x.text ?? '')));
-      if (x.clipped) { const p = document.createElement('p'); p.className = 'none'; p.textContent = 'The file is longer. This is its start.'; fold.append(p); }
-      out.push(fold);
+      const own = reviewPaper(d.id, x, () => info.get(d.id) === rec); if (own) { out.push(part(own.key, own.title, own.more, own.nodes)); continue; }
+      const title = String(x.title ?? '');
+      if (Array.isArray(x.points)) { const ol = document.createElement('ol'); for (const point of x.points) { const li = document.createElement('li'); li.textContent = String(point); ol.append(li); } out.push(part('points', title, String(x.points.length), [ol])); continue; }
+      out.push(part(`paper ${title}`, title, '', [paper(String(x.text ?? '')), ...(x.clipped ? [none('The file is longer. This is its start.')] : [])]));
     }
     for (const x of rec.sides) {
       const b = st.staff.find((y) => y.id === x.bot); const badge = b ? roleBadge(b) : null;
-      out.push(head(displayName(b), ...(badge ? [badge] : []), ` last said${x.said.at ? ` at ${clock(x.said.at)}` : ''}`), paper(x.said.text));
+      out.push(part('said', [displayName(b), ...(badge ? [badge] : []), ' last said'], x.said.at ? clock(x.said.at) : '', [paper(x.said.text)]));
     }
-    if (rec.state === 'read' && !rec.papers.length && !rec.sides.length) { const p = document.createElement('p'); p.className = 'none'; p.textContent = rec.err ? `The papers could not be read: ${rec.err}` : 'The company kept no more than the question above.'; out.push(p); }
-    box.replaceChildren(...out);
+    if (rec.state === 'read' && rec.err) out.push(none(`The papers could not be read: ${rec.err}`));
+    box.replaceChildren(...out); box.hidden = !out.length;
   }
 
   function render() {
@@ -171,15 +174,16 @@ export function createDoor({ el, app }) {
     el.querySelector('[data-calm]').hidden = open.length > 0; el.classList.toggle('calm', need === 0);
     const ids = new Set(open.map((x) => x.d.id));
     // The open item is gone: the one that asks on in its place opens, else the next.
-    if (!ids.has(cur)) { const was = made.get(cur)?.d; const since = was ? open.filter((x) => x.d.ticket === was.ticket && (x.d.raisedAt ?? 0) > (was.raisedAt ?? 0)) : []; const next = since.find((x) => x.d.bot === was.bot) ?? since[0] ?? open[0]; cur = next?.d.id ?? null; items.scrollTop = 0; if (was) turned = Date.now(); }
-    for (const [id, m] of made) if (!ids.has(id)) { drafts().cardGone(m.d); cardClosed(id); m.node.remove(); m.row.remove(); made.delete(id); info.delete(id); opened.delete(id); shut.delete(id); }
+    if (cur !== null && !ids.has(cur)) { const was = made.get(cur)?.d; const since = was ? open.filter((x) => x.d.ticket === was.ticket && (x.d.raisedAt ?? 0) > (was.raisedAt ?? 0)) : []; const next = since.find((x) => x.d.bot === was.bot) ?? since[0] ?? open[0]; cur = next?.d.id; items.scrollTop = 0; if (was) turned = Date.now(); }
+    const hd = el.querySelector('.hd'); hd.disabled = !open.length; hd.setAttribute('aria-expanded', String(!mem.shut && open.length > 0)); items.hidden = !open.length || Boolean(mem.shut);
+    for (const [id, m] of made) if (!ids.has(id)) { drafts().cardGone(m.d); cardClosed(id); m.wrap.remove(); made.delete(id); info.delete(id); }
     let prev = null;
     for (const { d, kind } of open) {
       const bot = d.bot ? st.staff.find((b) => b.id === d.bot) : null;
       const sig = JSON.stringify([d.question, d.choices, d.ask, d.blocking, d.kind, bot?.nickname, st.tickets?.[d.ticket]?.code]);
       let m = made.get(d.id);
-      if (!m || m.sig !== sig) { const node = build(d, kind); if (node.querySelector('textarea')) fill(node, drafts().ofCard(d)); if (m) m.node.replaceWith(node); m = { node, sig, d, row: m?.row ?? rowOf(d.id) }; made.set(d.id, m); }
-      for (const [into, e, after] of [[items, m.node, prev?.node], [list, m.row, prev?.row]]) if (after ? after.nextSibling !== e : into.firstChild !== e) into.insertBefore(e, after ? after.nextSibling : into.firstChild);
+      if (!m || m.sig !== sig) { const node = build(d, kind); if (node.querySelector('textarea')) fill(node, drafts().ofCard(d)); if (m) m.node.replaceWith(node); m = { ...(m ?? cardOfItem(d.id)), node, sig, d }; if (!node.parentNode) m.wrap.append(node); made.set(d.id, m); }
+      if (prev ? prev.wrap.nextSibling !== m.wrap : items.firstChild !== m.wrap) items.insertBefore(m.wrap, prev ? prev.wrap.nextSibling : items.firstChild);
       if (sending.has(d.id)) lock(m.node, true); if (m.node.hidden === (d.id === cur)) m.node.hidden = d.id !== cur;
       put(m.node.querySelector('.ago'), d.raisedAt ? ago(d.raisedAt) : ''); prev = m; drawRow(m, d, kind); drawAfter(m.node, d); drawInfo(m.node, d);
     }
@@ -193,19 +197,10 @@ export function createDoor({ el, app }) {
   const cardOf = (node) => (app.state?.door ?? []).find((x) => x.id === node?.closest('.item')?.dataset.id);
   el.addEventListener('input', (e) => { const d = e.target.matches('.item textarea') ? cardOf(e.target) : null; if (d) drafts().setCard(d, e.target.value); });
   el.addEventListener('click', async (e) => {
-    const pick = e.target.closest('[data-pick]'); if (pick) { if (cur !== pick.dataset.pick) { cur = pick.dataset.pick; items.scrollTop = 0; render(); } return; }
+    const pick = e.target.closest('[data-pick]'); if (pick) { cur = cur === pick.dataset.pick ? null : pick.dataset.pick; keep({ cur }); render(); if (cur) bring(cur); return; }
+    if (e.target.closest('[data-fold]')) { keep({ shut: !mem.shut }); render(); return; }
     const see = e.target.closest('[data-bot]'); if (see) return app.select(see.dataset.bot);
     const tk = e.target.closest('[data-ticket]'); if (tk) return app.openTicket?.(tk.dataset.ticket);
-    const det = e.target.closest('[data-details]');
-    if (det) {
-      // Opening the details brings JB to his own desk, where everything that waits for him is open, and puts the
-      // caret where he answers. Shutting them leaves him where he is.
-      const row = det.closest('.item'); const id = row.dataset.id; const d = (app.state?.door ?? []).find((x) => x.id === id); if (!d) return;
-      if (shown(d)) { shut.add(id); opened.delete(id); render(); return; }
-      shut.delete(id); opened.add(id); info.delete(id); app.toDesk?.(d); render();
-      (row.isConnected ? row : made.get(id)?.node)?.querySelector('textarea')?.focus({ preventScroll: true });
-      return;
-    }
     const more = e.target.closest('[data-more]');
     if (more) { const box = more.closest('.after'); const on = !box.classList.contains('open'); box.classList.toggle('open', on); more.setAttribute('aria-expanded', String(on)); more.textContent = on ? 'Show less' : 'Show all'; return; }
     const node = e.target.closest('.item'); const b = e.target.closest('button'); if (!node || !b) return;
@@ -239,7 +234,7 @@ export function createDoor({ el, app }) {
     if (!send.disabled) send.click();
   });
 
-  // open(id): the details of that item are open from now on, also away from JB's desk.
+  // open(id): that card is the open one from now on, and the panel is not folded.
   // show(id): bring it into sight.
-  return { render, open: (id) => { shut.delete(id); opened.add(id); if (cur !== id) { cur = id; items.scrollTop = 0; } }, show: (id) => made.get(id)?.row.scrollIntoView({ block: 'nearest' }) };
+  return { render, open: (id) => { cur = id; keep({ cur, shut: false }); }, show: bring };
 }
