@@ -43,6 +43,12 @@ test('the Codex models come from the list the company login keeps', () => {
   assert.deepEqual(modelsOf('codex', { models: { codex: ['gpt-mine'] } }, cache).map((m) => m.value), ['gpt-mine'], 'the config file comes first');
   assert.deepEqual(modelsOf('claude', {}, cache), MODELS.claude, 'the Codex list says nothing about Claude');
 });
+test('a choice says which model it really ran as, once a turn has shown it', () => {
+  const list = modelsOf('claude', {}, null, { 'claude:opus': 'claude-opus-5-6', 'codex:opus': 'gpt-x', 'claude:gone': 'claude-old' });
+  assert.deepEqual(list.find((m) => m.value === 'opus'), { value: 'opus', label: 'Opus', runs: 'claude-opus-5-6' }); assert.equal(list.find((m) => m.value === 'sonnet').runs, undefined);
+  assert.equal(modelsOf('claude', {}, null, { 'claude:opus': '--flag' }).find((m) => m.value === 'opus').runs, undefined, 'only a model name is shown');
+  assert.equal(modelsOf('claude').find((m) => m.value === 'opus').runs, undefined);
+});
 test('each engine has its effort values', () => { assert.deepEqual(EFFORTS.claude, ['low', 'medium', 'high', 'xhigh', 'max']); assert.ok(EFFORTS.codex.length > 0); });
 
 const dirs = [];

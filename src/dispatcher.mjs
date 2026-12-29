@@ -316,7 +316,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   // Listens to a turn: keeps the bot's feed for the office, and writes down its end.
   // `dir` is the folder the bot works in. `project` says that it is a ticket's worktree, where a command can change
   // files too: those are found by looking at the tree (a seat has no project to look at).
-  function wire(turn, { b, attempt, step, gate, ticket = null, code = null, dir = null, project = false, onSession, onEnd }) {
+  // `askedModel` is the model the turn was started with, as JB chose it ("opus"); null when the engine decides.
+  function wire(turn, { b, attempt, step, gate, ticket = null, code = null, dir = null, project = false, askedModel = null, onSession, onEnd }) {
     // `code` is the ticket's code. `edits` is what the bot is coding: the last five changes that happened.
     const feed = { bot: b.id, ticket, code, step, attempt, startedAt: now(), say: '', think: '', thinking: false, acts: [], refused: [], notes: [], edits: [], model: null, spoke: false, events: 0 };
     const cur = { turn, ticket, attempt, step, feed, injected: [] };
@@ -354,7 +355,13 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       }
       if (e.kind === 'act' && e.id != null) tools.set(e.id, e.tool);
       if (e.kind === 'refused' && e.id != null) asked.delete(e.id);
-      if (e.kind === 'session') { feed.model = e.model ?? feed.model; if (e.sessionId) Promise.resolve(onSession(e.sessionId)).catch(log); }
+      if (e.kind === 'session') {
+        feed.model = e.model ?? feed.model; if (e.sessionId) Promise.resolve(onSession(e.sessionId)).catch(log);
+        // A name such as "opus" stands for the newest model of its family the CLI knows. The first line of a turn
+        // says which one that is; it is written down for the office to show beside the choice.
+        const key = `${b.engine}:${askedModel}`;
+        if (askedModel && e.model && e.model !== askedModel && store.get().ranAs?.[key] !== e.model) Promise.resolve(store.update((st) => { st.ranAs = { ...(st.ranAs ?? {}), [key]: e.model }; })).catch(log);
+      }
       else if (e.kind === 'say') { feed.say = e.text; feed.thinking = false; feed.spoke = true; feed.events += 1; }
       else if (e.kind === 'think') { feed.thinking = true; if (e.text) feed.think = e.text; feed.spoke = true; feed.events += 1; }
       else if (e.kind === 'act') { feed.acts = [...feed.acts.slice(-19), { tool: e.tool, summary: e.summary, at: now() }]; feed.thinking = false; feed.spoke = true; feed.events += 1; }
@@ -412,7 +419,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         ...(step === 'double-check' ? { lock: cfg.heavyLock } : {}), step, ticket: t.id,
       });
       wire(turn, {
-        b, attempt, step, gate, ticket: t.id, code: t.code, dir: wt, project: true,
+        b, attempt, step, gate, ticket: t.id, code: t.code, dir: wt, project: true, askedModel: s.model ?? null,
         onSession: (id) => patch(t.id, (x) => { x.sessions = { ...x.sessions, [role]: { id, live: true } }; }),
         onEnd: (res) => { ended.set(attempt, res); },
       });
@@ -700,7 +707,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         minutes: cfg.limits.minutes, usd: cfg.limits.usd, logFile: path.join(cfg.stateDir, 'logs', 'seats', botId, `${attempt}.jsonl`), step: 'chat', ticket: null,
       });
       wire(turn, {
-        b, attempt, step: 'chat', gate, dir,
+        b, attempt, step: 'chat', gate, dir, askedModel: s.model ?? null,
         onSession: (id) => store.update((st) => { st.seats = { ...st.seats, [botId]: { id, live: true } }; }),
         onEnd: async (res) => {
           let failed = [];

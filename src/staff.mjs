@@ -47,11 +47,16 @@ export const MODELS = {
 };
 const clean = (list) => (Array.isArray(list) ? list : []).map((m) => (typeof m === 'string' ? named(m) : m && typeof m === 'object' ? named(m.value, typeof m.label === 'string' ? m.label.slice(0, 60) : '') : null))
   .filter((m) => m && typeof m.value === 'string' && MODEL_NAME.test(m.value));
-// modelsOf(engine, cfg, codexCache) → [{ value, label }]. codexCache is the parsed models_cache.json, or null.
-export function modelsOf(engine, cfg = {}, codexCache = null) {
-  const own = clean(cfg?.models?.[engine]); if (own.length) return own;
-  if (engine === 'codex') { const kept = clean((Array.isArray(codexCache?.models) ? codexCache.models : []).filter((m) => m?.visibility === 'list').map((m) => ({ value: m.slug, label: m.display_name }))); if (kept.length) return kept; }
-  return MODELS[engine] ?? [];
+// modelsOf(engine, cfg, codexCache, ranAs) → [{ value, label, runs? }]. codexCache is the parsed models_cache.json,
+// or null. ranAs is what the turns have shown ({ 'claude:opus': 'claude-opus-5-6' }): a choice whose name stands for
+// another model says in `runs` which one it last ran as.
+export function modelsOf(engine, cfg = {}, codexCache = null, ranAs = {}) {
+  const pick = () => {
+    const own = clean(cfg?.models?.[engine]); if (own.length) return own;
+    if (engine === 'codex') { const kept = clean((Array.isArray(codexCache?.models) ? codexCache.models : []).filter((m) => m?.visibility === 'list').map((m) => ({ value: m.slug, label: m.display_name }))); if (kept.length) return kept; }
+    return MODELS[engine] ?? [];
+  };
+  return pick().map((m) => { const runs = ranAs?.[`${engine}:${m.value}`]; return typeof runs === 'string' && runs !== m.value && MODEL_NAME.test(runs) ? { ...m, runs } : m; });
 }
 
 // What JB calls a bot. Letters, digits, spaces and . ' - only: the name is shown in the office and told to the bot,

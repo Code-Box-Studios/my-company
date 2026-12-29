@@ -42,7 +42,7 @@ const SKELETON = `
         <div class="f"><span class="fl">Effort</span><span data-effort></span></div>
         <div class="wide btns"><button class="pri" type="submit">Save</button></div>
       </form>
-      <p class="bp-note">A nickname shows over the bot, in the staff list and at your door. A new model or effort counts from the bot's next turn.</p>
+      <p class="bp-note">A nickname shows over the bot, in the staff list and at your door. A new model or effort counts from the bot's next turn. Fable, Opus, Sonnet and Haiku each mean the newest model of that name your Claude Code knows; once a bot has run with one, the list says which model that was.</p>
     </section>
     <div class="err" data-err role="status"></div>
   </div>`;
@@ -119,7 +119,7 @@ export function createBotPanel({ el, app }) {
     // that comes to: the one the config file names for this bot, else what the engine takes by itself.
     const own = b.own ?? { model: b.model, effort: b.effort }; const dflt = b.defaults ?? {}; const models = b.models ?? []; const engine = b.engine === 'codex' ? 'Codex' : 'Claude';
     const nameOf = (v) => models.find((m) => m.value === v)?.label ?? v;
-    const fields = [[modelF, 'model', [{ value: '', label: 'Default', hint: dflt.model ? nameOf(dflt.model) : `${engine} decides` }, ...models.map((m) => ({ value: m.value, label: m.label, hint: m.label.toLowerCase() === m.value ? '' : m.value }))]],
+    const fields = [[modelF, 'model', [{ value: '', label: 'Default', hint: dflt.model ? nameOf(dflt.model) : `${engine} decides` }, ...models.map((m) => ({ value: m.value, label: m.label, hint: m.runs ?? (m.label.toLowerCase() === m.value ? '' : m.value), mono: false }))]],
       [effortF, 'effort', [{ value: '', label: 'Default', hint: dflt.effort ? EFFORT[dflt.effort] ?? dflt.effort : `${engine} decides` }, ...(b.efforts ?? []).map((v) => ({ value: v, label: EFFORT[v] ?? v }))]]];
     for (const [field, name, options] of fields) if (field) field.set(options, dirty.has(name) || field.busy ? undefined : own[name] ?? '');
   }

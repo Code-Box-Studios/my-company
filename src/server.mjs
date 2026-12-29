@@ -63,9 +63,9 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
   // The models a bot can be given. The Codex list is the one the company's own login keeps; it is read again only
   // when its file changes.
   const codexList = { file: path.join(cfg.stateDir, 'codex-home', 'models_cache.json'), at: -1, data: null };
-  function modelsFor(engine) {
+  function modelsFor(engine, state = store.get()) {
     if (engine === 'codex') { let at = 0; try { at = fs.statSync(codexList.file).mtimeMs; } catch { at = 0; } if (at !== codexList.at) { codexList.at = at; try { codexList.data = at ? JSON.parse(fs.readFileSync(codexList.file, 'utf8')) : null; } catch { codexList.data = null; } } }
-    return modelsOf(engine, cfg, engine === 'codex' ? codexList.data : null);
+    return modelsOf(engine, cfg, engine === 'codex' ? codexList.data : null, state?.ranAs ?? {});
   }
   function staffOf(state) {
     const held = (b) => (b.team == null ? null : Object.values(state.tickets ?? {}).find((t) => t.team === b.team) ?? null);
@@ -73,7 +73,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
       const s = settings(state, cfg, b.id); const t = held(b); const cur = dispatcher.working(b.id);
       const status = cur ? 'working' : !t ? 'idle' : (t.waiting?.door || t.waiting?.jb || t.waiting?.hold) ? 'door' : 'waiting';
       return {
-        id: b.id, title: b.title, role: b.role, engine: b.engine, team: b.team ?? null, phase: b.phase ?? 1, model: s.model, effort: s.effort, efforts: EFFORTS[b.engine] ?? [], models: modelsFor(b.engine), own: { model: state.bots?.[b.id]?.model ?? null, effort: state.bots?.[b.id]?.effort ?? null }, defaults: { model: cfg.staffDefaults?.[b.id]?.model ?? null, effort: cfg.staffDefaults?.[b.id]?.effort ?? null }, nickname: nameOf(state, b.id),
+        id: b.id, title: b.title, role: b.role, engine: b.engine, team: b.team ?? null, phase: b.phase ?? 1, model: s.model, effort: s.effort, efforts: EFFORTS[b.engine] ?? [], models: modelsFor(b.engine, state), own: { model: state.bots?.[b.id]?.model ?? null, effort: state.bots?.[b.id]?.effort ?? null }, defaults: { model: cfg.staffDefaults?.[b.id]?.model ?? null, effort: cfg.staffDefaults?.[b.id]?.effort ?? null }, nickname: nameOf(state, b.id),
         status, ticket: t?.code ?? null, ticketId: t?.id ?? null, step: cur?.step ?? (t && t.turn?.bot === b.id ? t.turn.step : null), since: cur ? (dispatcher.feedOf(b.id)?.startedAt ?? null) : null,
       };
     });

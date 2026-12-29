@@ -183,6 +183,20 @@ test('an answered question resumes the same step with the answer', async () => {
   await answer(w.store, item.id, { text: 'Use the blue one' }); await w.drain(); const next = w.runner.calls[1];
   assert.equal(next.step, 'plan'); assert.ok(next.prompt.includes('Use the blue one')); assert.equal(next.resume, true); assert.equal(w.t().stage, 'built'); assert.ok(!w.runner.calls[2].prompt.includes('Use the blue one')); // the answer is for that step only
 });
+// "opus" is a name of the CLI for the newest Opus it knows. Which model that is, only a real turn says: its first
+// line names it. The company writes that down, so that the office can say it beside the choice.
+test('the model a turn really ran as is written down beside the name it was asked for', async () => {
+  const w = await world({ script: plays({ plan: [{ events: [{ kind: 'session', model: 'claude-opus-5-6' }] }] }) });
+  await w.store.update((st) => { st.bots['senior-1'] = { model: 'opus' }; }); await w.go();
+  assert.deepEqual(w.store.get().ranAs, { 'claude:opus': 'claude-opus-5-6' });
+});
+test('a turn that was asked for no model, or for a full name, teaches nothing', async () => {
+  const w = await world({ script: plays({ plan: [{ events: [{ kind: 'session', model: 'claude-fable-5-2' }] }] }) }); await w.go();
+  assert.equal(w.store.get().ranAs, undefined, 'no model was asked for');
+  const v = await world({ script: plays({ plan: [{ events: [{ kind: 'session', model: 'claude-opus-5-6' }] }] }) });
+  await v.store.update((st) => { st.bots['senior-1'] = { model: 'claude-opus-5-6' }; }); await v.go();
+  assert.equal(v.store.get().ranAs, undefined, 'the name asked for is the name it ran as');
+});
 test('settings reach the run', async () => { const w = await world(); await w.store.update((st) => { st.bots['junior-1'] = { model: 'haiku', effort: 'low' }; }); await w.go(); const j = w.runner.calls.find((c) => c.bot.id === 'junior-1'); assert.deepEqual([j.model, j.effort], ['haiku', 'low']); assert.deepEqual([w.runner.calls[0].model, w.runner.calls[0].effort], [null, null]); });
 test('the plan review that does not agree three times goes to JB, and his word goes to the Senior', async () => {
   const no = { verdict: 'CHANGES' }; const w = await world({ script: plays({ 'review-plan': [no, no, no] }) }); await w.go(); const item = open(w.store.get())[0];
