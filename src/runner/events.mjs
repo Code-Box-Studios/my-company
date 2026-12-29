@@ -53,6 +53,7 @@ const SHAPES = [
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?/g,
   /\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{16,}|pk_[A-Za-z0-9_]{16,}|xox[abeprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,})/g,
 ];
+export const holdsKey = (text) => SHAPES.some((s) => new RegExp(s.source).test(text)); // a key of a known shape, not a word that only sounds like one
 const VALUE = `"(?:[^"\\\\]|\\\\[\\s\\S])*(?:"|$)|'[^']*(?:'|$)`; // a quoted value may run over lines, and one that is never closed ends with the text
 export function redact(text) {
   let s = String(text ?? '');

@@ -1,0 +1,92 @@
+// What a finished branch would publish, and what `development` would get. Read from git's objects only, in the
+// company's own repository (src/merge.mjs). Two bases, each for one question: `base`, where the ticket left main, says
+// whose commits these are; `against`, the tip of development when JB was asked, says what development gets.
+import path from 'node:path';
+import { holdsKey } from './runner/events.mjs';
+
+const DEPS = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml'];
+const PLAIN = ['--no-ext-diff', '--no-textconv', '--no-color'];
+const DIFF_MAX = 60 * 1024; const LOOK_MAX = 300;
+const count = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+// A file that has no business outside this PC.
+export const isPrivate = (name) => { const b = path.posix.basename(name); return (/^\.env(\..+)?$/.test(b) && b !== '.env.example') || b === '.npmrc' || /\.(pem|key)$/i.test(b) || /^id_[a-z0-9]+$/i.test(b) || /(^|\/)\.claude\/settings\.local\.json$/.test(name) || /(^|\/)\.superpowers\//.test(name); };
+
+export function createWork(merge) {
+  const lines = async (at, args) => { const r = await merge.git(at, args); if (!r.ok) throw new Error(`git ${args[0]}: ${r.err.trim().split('\n').at(-1)}`); return r.out; };
+  const shas = async (at, args) => (await lines(at, ['rev-list', ...args])).split('\n').filter(Boolean);
+  const subjects = async (at, list) => (list.length ? (await lines(at, ['log', '--no-walk=unsorted', '-z', '--format=%s', ...list])).split('\0').filter(Boolean) : []);
+  const names = async (at, cmd, rest) => (await lines(at, [...cmd, ...PLAIN, '--no-renames', '--name-only', '-z', ...rest])).split('\0').filter(Boolean);
+  // One commit by itself. Of a merge that is only what is in neither of its parents: the rest are commits of their own.
+  const ONE = ['diff-tree', '-r', '-c', '--root', '--no-commit-id'];
+
+  // The added lines of a commit, with their file. Outside a hunk a line is a heading, inside it never is.
+  async function added(at, sha) {
+    const parents = (await lines(at, ['rev-list', '--parents', '-1', sha])).trim().split(' ').length - 1; const plus = '+'.repeat(Math.max(1, parents)); const out = []; let file = ''; let inside = false;
+    for (const l of (await lines(at, [...ONE, '-p', ...PLAIN, '--no-renames', '--unified=0', sha])).split('\n')) {
+      if (l.startsWith('diff ')) inside = false; else if (l.startsWith('@@')) inside = true;
+      else if (!inside) { if (l.startsWith('+++ ')) file = l.slice(4).replace(/\t$/, '').replace(/^("?)b\//, '$1'); } else if (l.startsWith(plus)) out.push([file, l.slice(plus.length)]);
+    }
+    return out;
+  }
+
+  // Every commit of the ticket, newest first, whether the address has it already or not. What JB's word covers.
+  const ownLine = (at, { base, tip }) => shas(at, ['--first-parent', `${base}..${tip}`]);
+  // Every commit a push of the tip would send. there: the tips the address has; one that is not here is left out,
+  // which can only make the list longer.
+  async function outgoing(at, tip, there) {
+    const known = []; for (const sha of there) if ((await merge.git(at, ['cat-file', '-e', `${sha}^{commit}`])).ok) known.push(sha);
+    return shas(at, [tip, ...(known.length ? ['--not', ...known] : [])]);
+  }
+  // What a write would send that JB was not shown. The merge commit itself, checked by its parents and its tree
+  // (merge.impure), is the one exception, and only for development.
+  const extraOf = async (at, { name, branch, sha, approved }, there) => (await outgoing(at, sha, there)).filter((x) => !approved.commits.includes(x) && !(x === sha && name !== branch));
+
+  const commitsOf = async (at, list) => (list.length ? (await lines(at, ['log', '--no-walk=unsorted', '-z', '--format=%H%x1f%s%x1f%cI', ...list])).split('\0').filter(Boolean).map((l) => { const [sha, subject, when] = l.split('\x1f'); return { sha, subject, at: Date.parse(when) }; }) : []);
+
+  async function merged(at, { against, tip }) { const p = await merge.preview(at, { development: against, tip }); if (!p.ok) throw new Error(p.why); return p; }
+
+  // What development gets: the difference between it and the merged files.
+  async function gainOf(at, { base, against, tip }) {
+    const { tree } = await merged(at, { against, tip }); const own = new Set(); const line = await ownLine(at, { base, tip });
+    for (const sha of await shas(at, ['--first-parent', '--no-merges', `${base}..${tip}`])) for (const n of await names(at, ONE, [sha])) own.add(n);
+    const parts = (await lines(at, ['diff', ...PLAIN, '-M', '--numstat', '-z', against, tree])).split('\0'); const files = [];
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      const m = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(parts[i]); if (!m) throw new Error('git diff: an answer that cannot be read');
+      const from = m[3] ? null : parts[i + 1]; const name = m[3] || parts[i + 2]; if (!m[3]) i += 2;
+      files.push({ name, ...(from ? { from } : {}), added: Number(m[1]) || 0, removed: Number(m[2]) || 0, binary: m[1] === '-', own: own.has(name) });
+    }
+    files.sort((a, b) => Number(b.own) - Number(a.own)); const sum = (k) => files.reduce((n, f) => n + f[k], 0); const all = await shas(at, [`${against}..${tip}`]);
+    return { files, added: sum('added'), removed: sum('removed'), more: all.filter((x) => !line.includes(x)).length };
+  }
+
+  async function diffOf(at, { against, tip, file }) {
+    const { tree } = await merged(at, { against, tip }); const r = await lines(at, ['--literal-pathspecs', 'diff', ...PLAIN, against, tree, '--', file]);
+    return Buffer.byteLength(r) > DIFF_MAX ? { text: Buffer.from(r).subarray(0, DIFF_MAX).toString('utf8').replace(/\uFFFD$/, ''), clipped: true } : { text: r, clipped: false };
+  }
+
+  // What stands in the way of sending this branch, in JB's words. Contents are never shown.
+  // against: development as it is now. published: packages that have to come from the registry.
+  async function problems(at, { base, against, tip, there, published = [] }) {
+    if (!base || !(await merge.git(at, ['merge-base', '--is-ancestor', base, tip])).ok) return ['The branch no longer starts where the ticket began, so it is not known which commits are the ticket\'s.'];
+    const out = []; const line = await ownLine(at, { base, tip }); const sent = await outgoing(at, tip, there); const foreign = sent.filter((x) => !line.includes(x));
+    if (foreign.length) { const s = await subjects(at, foreign.slice(0, 5)); out.push(`It would also publish ${count(foreign.length, 'commit')} that came in from elsewhere: ${s.map((x) => `"${x.slice(0, 80)}"`).join(', ')}${foreign.length > 5 ? ' and more' : ''}.`); }
+    const hidden = new Map(); const keys = new Map(); const note = (map, name, sha) => { if (!map.has(name)) map.set(name, sha.slice(0, 7)); };
+    const look = [...new Set([...line, ...sent])].reverse(); if (look.length > LOOK_MAX) return [...out, `It has ${look.length} commits, more than the company looks through.`];
+    for (const sha of look) {
+      for (const n of await names(at, ONE, [sha])) if (isPrivate(n) && (await merge.git(at, ['cat-file', '-e', `${sha}:${n}`])).ok) note(hidden, n, sha); // taken away is no harm
+      for (const [file, text] of await added(at, sha)) if (holdsKey(text)) note(keys, file, sha);
+    }
+    for (const [name, sha] of hidden) out.push(`Commit ${sha} holds ${name}, a file that belongs on this PC only.`);
+    for (const [name, sha] of keys) if (!hidden.has(name)) out.push(`Commit ${sha} puts something that looks like a secret key into ${name}.`);
+    const { tree, clean } = await merged(at, { against, tip }); if (!clean) return out;
+    const deps = await names(at, ['diff'], [against, tree, '--', ...DEPS]);
+    if (deps.length) out.push(`It changes dependencies (${deps.join(', ')}). Whether ${published.length ? published.join(', ') : 'a new version'} is published cannot be checked here.`);
+    for (const file of ['package.json', 'pnpm-workspace.yaml']) {
+      const text = published.length ? (await merge.git(at, ['cat-file', 'blob', `${tree}:${file}`])).out : '';
+      for (const name of published) { const m = new RegExp(`${name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}["']?\\s*:\\s*["']?(link|file|workspace|portal):`).exec(text); if (m) out.push(`${file} takes ${name} from a folder on this PC (${m[1]}:), so it would not build anywhere else.`); }
+    }
+    return out;
+  }
+
+  return { ownLine, outgoing, extraOf, commitsOf, gainOf, diffOf, problems };
+}
