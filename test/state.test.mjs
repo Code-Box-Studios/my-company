@@ -60,6 +60,22 @@ test('a state file that cannot be read stops the start and is left as it is', as
   const dir = newDir(); fs.mkdirSync(dir, { mode: 0o700 }); fs.writeFileSync(path.join(dir, 'state.json'), '{"queue":');
   await assert.rejects(openState(dir), /state\.json/); assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), '{"queue":');
 });
+test('a state that a power cut left damaged is taken from its copy, once, and the damaged one is kept', async () => {
+  const dir = newDir(); const file = path.join(dir, 'state.json'); const a = await openState(dir); assert.equal(a.restored, null); await a.update((st) => { st.queue = ['kept']; });
+  assert.equal(fs.statSync(path.join(dir, 'state.json.bak')).mode & 0o777, 0o600);
+  for (const damaged of ['', '{"queue":["ke', '\0\0\0\0', '[]', null]) {
+    const at = fs.statSync(path.join(dir, 'state.json.bak')).mtimeMs; if (damaged === null) fs.rmSync(file); else fs.writeFileSync(file, damaged); const b = await openState(dir); assert.deepEqual(b.get().queue, ['kept'], JSON.stringify(damaged)); assert.deepEqual(b.restored, { at: Math.round(at) });
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).queue, ['kept'], 'it stands in its place before anything else happens'); assert.equal((await openState(dir)).restored, null);
+  }
+  const old = fs.readdirSync(dir).filter((f) => f.startsWith('state.damaged-')); assert.equal(old.length, 4); assert.ok(old.some((f) => fs.readFileSync(path.join(dir, f), 'utf8') === '{"queue":["ke'));
+});
+test('a damaged state with a damaged copy stops the start, and both are left as they are', async () => {
+  const dir = newDir(); fs.mkdirSync(dir, { mode: 0o700 }); for (const f of ['state.json', 'state.json.bak']) fs.writeFileSync(path.join(dir, f), '{"queue":'); await assert.rejects(openState(dir), /state\.json cannot be read/); assert.deepEqual(fs.readdirSync(dir).sort(), ['state.json', 'state.json.bak']);
+});
+test('the copy is not written on every change, and the last change gets into it without another one', async () => {
+  const dir = newDir(); const s = await openState(dir, { copyMs: 80 }); const copy = () => JSON.parse(fs.readFileSync(path.join(dir, 'state.json.bak'), 'utf8')).queue; await s.update((st) => { st.queue = [1]; }); await s.update((st) => { st.queue = [2]; }); await s.update((st) => { st.queue = [3]; }); assert.deepEqual(copy(), [1]);
+  await new Promise((r) => setTimeout(r, 160)); assert.deepEqual(copy(), [3]); assert.ok(!fs.readdirSync(dir).some((f) => f.endsWith('.tmp')));
+});
 test('a state folder that others could read is closed', async () => {
   const dir = newDir(); fs.mkdirSync(dir, { mode: 0o755 }); await openState(dir); assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
 });

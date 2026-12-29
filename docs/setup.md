@@ -145,7 +145,18 @@ looked up, so the ticket does not stay stuck.
 The company uses the key your own `git fetch` uses, without asking for a passphrase. Your own `origin/development`
 moves at your next fetch. Start the company again after a change of the config file.
 
-## 7. A second repository
+## 7. When the PC goes off
+
+Tickets, cards, answers and chats are in `~/.local/state/my-company/`, and the work is in git. Start the company again
+with `npm start`: a bot that was at work goes on with its step in the same conversation. The company does not start by
+itself when you log in.
+
+- `state.json` is what the company knows. `state.json.bak` is a copy of it, at most a minute behind.
+- When the PC went off in the middle of a save and `state.json` is damaged, the company goes on from the copy. A card
+  says so, with the time of the copy: what you pressed after it has to be pressed again. The damaged file is kept as
+  `state.damaged-….json`.
+
+## 8. A second repository
 
 Each entry of `repos` in the config file is one repository the bots work in. Give each its own `path` and `worktreeDir`,
 the `clickupLists` its tickets come from, and `about`, one line that says what is in it:

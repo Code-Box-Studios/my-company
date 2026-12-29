@@ -20,7 +20,7 @@ import { createLimits } from './limits.mjs';
 import { createServer } from './server.mjs';
 import { listenOnce } from './listener.mjs';
 import { handSessions } from './hand.mjs';
-import { notify as desktopNote } from './door.mjs';
+import { notify as desktopNote, raise } from './door.mjs';
 import { settings } from './staff.mjs';
 import { staffedRepos, officesOf } from './offices.mjs';
 import { startTurn, stopAttempt as realStopAttempt, onPath } from './runner/turn.mjs';
@@ -178,6 +178,9 @@ export async function realParts(given) {
   };
 }
 
+// The state was damaged, as when the PC went off in the middle of a save, and the company went on from its copy.
+export const restoredNote = (at) => ({ ticket: null, bot: null, kind: 'restored', key: String(at), blocking: false, choices: ['OK'], question: `The file with what the company knows was damaged, most likely because the PC went off suddenly. The company went on from its copy of ${new Date(at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}. Look through your cards and messages: what you pressed or wrote after that time is not known any more, and has to be given again.` });
+
 // Puts the parts together and opens the office. → { server, dispatcher, port, link, stop() }
 export async function startCompany(parts, { log = () => {} } = {}) {
   const { cfg, store, admission, runner, clickup, git, memory = null, home = os.homedir(), hand = () => [], setup = () => [], blockers = () => [], lists = () => [], notify = () => {}, stopAttempt = realStopAttempt } = parts;
@@ -229,6 +232,7 @@ export async function startCompany(parts, { log = () => {} } = {}) {
   const port = server.address().port;
 
   await dispatcher.recover();
+  if (store.restored) await raise(store, restoredNote(store.restored.at));
   if (!stopped) {
     timers.push(setInterval(tick, parts.tickMs ?? TICK_MS));
     planListen(parts.firstListenMs ?? 2000);

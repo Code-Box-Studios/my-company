@@ -10,6 +10,7 @@ import { demoParts } from '../src/demo.mjs';
 import { startCompany } from '../src/main.mjs';
 
 const demo = await demoParts({ turnMs: 120, port: 0 });
+demo.store.restored = { at: Date.UTC(2026, 0, 5, 9, 30) }; // as if the state had come from its copy
 const company = await startCompany(demo, { log: (e) => { console.error(e?.stack ?? e); } });
 const origin = `http://localhost:${company.port}`; const cookie = `office_key_${company.port}=${company.key}`;
 test.after(async () => { await company.stop(); await demo.cleanup(); });
@@ -33,6 +34,9 @@ const letGo = async (id) => { const r = await post(`/api/ticket/release?id=${id}
 // The list of tickets, read once through the office before anything is queued.
 await until(async () => { await post('/api/tickets/refresh'); return (await tickets()).rows.length === 8; }, 20000);
 
+test('an office that went on from its copy says so once, with the time', async () => {
+  const notes = (await state()).door.filter((d) => d.kind === 'restored'); assert.equal(notes.length, 1); assert.equal(notes[0].blocking, false); assert.match(notes[0].question, /its copy of 5 Jan.*:30\. Look through your cards/); assert.equal((await post('/api/door/answer', { id: notes[0].id, choice: 'OK' })).status, 200);
+});
 test('queue to built through the office', async () => {
   assert.equal((await post('/api/queue?id=demo-happy')).status, 200); await until(async () => (await state()).tickets['demo-happy']?.stage === 'built', 60000);
   const s = await state(); assert.equal(s.tickets['demo-happy'].team, null); assert.deepEqual(demo.clickup.moves, [['demo-happy', 'in progress'], ['demo-happy', 'dev review']]);
