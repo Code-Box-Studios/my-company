@@ -1,5 +1,10 @@
 // The environment every bot run starts with: no herdr, no tokens, no ssh agent, and git remotes that lead nowhere.
+import os from 'node:os';
 import path from 'node:path';
+
+// How many workers one test run of a bot may start: a quarter of the processor. Vitest takes this over its own setting.
+// Without it one run takes every core and about 400 MB for each.
+export const TEST_WORKERS = Math.max(2, Math.floor(os.availableParallelism() / 4));
 
 export const DEAD_URL = 'file:///dev/null/company-bots-do-not-push/';
 export const DEFAULT_DEAD_PREFIXES = ['https://github.com/', 'git@github.com:', 'ssh://git@github.com/', 'github-o2ht:'];
@@ -25,6 +30,7 @@ export function botEnv(base, { stateDir, deadPrefixes = DEFAULT_DEAD_PREFIXES, a
   env.GIT_ASKPASS = '/bin/false';
   env.GIT_SSH_COMMAND = '/bin/false';
   env.GH_CONFIG_DIR = path.join(stateDir, 'no-gh');
+  env.VITEST_MAX_WORKERS = String(TEST_WORKERS);
   if (attempt) env.COMPANY_ATTEMPT = attempt;
 
   // insteadOf also rewrites a remote's own push address, which pushInsteadOf leaves alone.

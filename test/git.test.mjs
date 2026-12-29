@@ -76,7 +76,7 @@ test('the install runs in a trusted folder that holds the base commit\'s depende
   assert.ok(call.cwd.startsWith(path.join(w.stateDir, 'deps'))); assert.deepEqual(call.listing, ['package.json', 'pnpm-lock.yaml']);
   assert.deepEqual(fs.readdirSync(w.depsDirOf(r)).sort(), ['installed.json', 'node_modules', 'package.json', 'pnpm-lock.yaml']);
   assert.equal(call.env.SCHEDULING_GITHUB_TOKEN, 'fake-secret-1'); for (const k of ['OTHER_KEY', 'GH_TOKEN', 'SSH_AUTH_SOCK', 'HERDR_PANE_ID', 'CONTEXT7_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'npm_config_registry']) assert.equal(call.env[k], undefined);
-  const known = /^(HOME|LANG|PATH|PNPM_HOME|XDG_(CACHE|CONFIG|DATA|STATE)_HOME|CODEX_HOME|GH_CONFIG_DIR|COMPANY_ATTEMPT|GIT_[A-Z_0-9]+|SCHEDULING_GITHUB_TOKEN)$/;
+  const known = /^(HOME|LANG|PATH|PNPM_HOME|XDG_(CACHE|CONFIG|DATA|STATE)_HOME|CODEX_HOME|GH_CONFIG_DIR|COMPANY_ATTEMPT|VITEST_MAX_WORKERS|GIT_[A-Z_0-9]+|SCHEDULING_GITHUB_TOKEN)$/;
   assert.deepEqual(Object.keys(call.env).filter((k) => !known.test(k)), []); assert.equal(call.env.PATH, '/usr/local/bin:/usr/bin:/bin');
   assert.equal(call.network, true); assert.ok(![...call.rw, ...call.ro].some((p) => p.startsWith(r.worktree) || p.startsWith(w.repo)));
   assert.ok(call.env.PNPM_HOME.startsWith(path.join(w.stateDir, 'toolhome'))); assert.deepEqual(call.rw, [path.join(w.stateDir, 'toolhome', 'scratch')]);

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { botEnv } from '../src/runner/env.mjs';
+import { botEnv, TEST_WORKERS } from '../src/runner/env.mjs';
 
 // A scratch repo with remote "o" and remote "p", which has its own push address. Hosts are made up.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'company-env-'));
@@ -33,5 +33,8 @@ test('the attempt id is in the environment', () => assert.equal(env().COMPANY_AT
 test('the credential helper list is emptied', () => assert.equal(git(['config', '--get-all', 'credential.helper'], env()), ''));
 test('git settings handed in from outside do not survive', () => { const e = botEnv({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'credential.helper', GIT_CONFIG_VALUE_0: 'store', GIT_CONFIG_KEY_9: 'x.y', GIT_CONFIG_VALUE_9: 'z' }, { stateDir, attempt: 'a' }); assert.equal(e.GIT_CONFIG_KEY_9, undefined); assert.equal(e.GIT_CONFIG_VALUE_0, ''); });
 test('the default dead prefixes cover GitHub and the o2ht ssh alias', () => { const e = botEnv({}, { stateDir, attempt: 'a' }); const vals = Object.entries(e).filter(([k]) => k.startsWith('GIT_CONFIG_VALUE_')).map(([, v]) => v); for (const p of ['https://github.com/', 'git@github.com:', 'ssh://git@github.com/', 'github-o2ht:']) assert.ok(vals.includes(p), p); });
+test('a test run of a bot takes a part of the processor, never all of it', () => {
+  assert.equal(botEnv({}, { stateDir, attempt: 'a' }).VITEST_MAX_WORKERS, String(Math.max(2, Math.floor(os.availableParallelism() / 4)))); assert.equal(botEnv({ VITEST_MAX_WORKERS: '99' }, { stateDir, attempt: 'a' }).VITEST_MAX_WORKERS, String(TEST_WORKERS));
+});
 test('every bot run points Codex at the company home', () => assert.equal(botEnv({}, { stateDir: '/st', attempt: 'a' }).CODEX_HOME, '/st/codex-home'));
 test('a parent Claude session leaves nothing behind', () => { const e = botEnv({ CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's', CLAUDE_CODE_MESSAGING_SOCKET: '/x', CLAUDE_EFFORT: 'max', CLAUDE_PID: '1', PATH: '/bin' }, { stateDir, attempt: 'a' }); for (const k of ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_EFFORT', 'CLAUDE_PID']) assert.equal(e[k], undefined, k); assert.equal(e.PATH, '/bin'); });
