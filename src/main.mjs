@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig, CONFIG_FILE } from './config.mjs';
 import { openState, acquireLock } from './state.mjs';
 import { readPc } from './capacity.mjs';
+import { createHubstaff } from './hubstaff.mjs';
 import { createAdmission } from './admission.mjs';
 import { createDispatcher } from './dispatcher.mjs';
 import { createClickup } from './clickup.mjs';
@@ -165,6 +166,8 @@ export async function realParts(given) {
   return {
     cfg, store, admission, runner, clickup, memory, home, readPc, setup, blockers, lists,
     hand: ({ offices }) => handSessions({ offices, home }),
+    // What JB tracks in Hubstaff: asked of the app on this PC, read only.
+    makeTracking: (onChange) => createHubstaff({ onChange }).get,
     makeLimits: (onChange) => createLimits({ cfg, store, admission, onChange }),
     notify: desktopNote,
   };
@@ -207,7 +210,7 @@ export async function startCompany(parts, { log = () => {} } = {}) {
     } catch (e) { log(e); return { ok: false, why: String(e?.message ?? e) }; } finally { listening = false; }
   };
 
-  const server = createServer({ cfg, store, dispatcher, clickup, memory, limits, key, keyFile: parts.key ? null : path.join(cfg.stateDir, 'office.key'), deps: { home, readPc: parts.readPc ?? readPc, hand, listen, poke, setup, blockers, ...(parts.now ? { now: parts.now } : {}) } });
+  const server = createServer({ cfg, store, dispatcher, clickup, memory, limits, key, keyFile: parts.key ? null : path.join(cfg.stateDir, 'office.key'), deps: { home, readPc: parts.readPc ?? readPc, hand, listen, poke, setup, blockers, tracking: parts.tracking ?? parts.makeTracking?.(() => server.announce({ type: 'tracking' })) ?? (() => null), ...(parts.now ? { now: parts.now } : {}) } });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(parts.port ?? cfg.port, '127.0.0.1', resolve); });
   const port = server.address().port;
 

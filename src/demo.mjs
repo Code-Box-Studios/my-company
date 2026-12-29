@@ -277,6 +277,8 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
     demo: true, cfg, store, admission, runner, clickup, memory, home, hand, readPc, lists, stateDir, root, port,
     acmeDir: path.join(home, 'Clients', 'acme'),
     makeLimits: (onChange) => { onLimits = onChange; return limits; },
+    // A made-up Hubstaff: the demo asks no app on this PC.
+    tracking: () => ({ at: Date.now() - 4000, ok: true, tracking: true, task: { id: 107, name: '[DM-107] Round prices to two decimals' }, project: { id: 1, name: 'Demo shop / Development' }, todayMin: 133 }),
     setup: () => [], blockers: () => [], notify: () => {}, stopAttempt: async () => {}, firstListenMs: 150, tickMs: Math.min(3000, Math.max(200, turnMs)),
     // How many real processes carry one of the demo's attempts: none, ever.
     get realStarts() { return [...new Set([...fake.calls.map((c) => c.attempt), ...world.specs.map((s) => s.attempt)])].reduce((n, a) => n + findAttempt(a).length, 0); },

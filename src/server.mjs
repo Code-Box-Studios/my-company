@@ -36,7 +36,7 @@ const refuse = (status, why, more) => { throw new Refusal(status, why, more); };
 const sameText = (a, b) => { const x = Buffer.from(String(a)); const y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 export function createServer({ cfg, store, dispatcher, clickup, memory = null, limits = null, key, keyFile = null, deps = {} }) {
-  const { home = os.homedir(), readPc = async () => null, hand = () => [], now = Date.now, listen = async () => ({ ok: false, why: 'the listener is not running' }), poke = () => {}, chat = realChat, officeDir = OFFICE, setup = () => [], blockers = () => [] } = deps;
+  const { home = os.homedir(), readPc = async () => null, hand = () => [], now = Date.now, listen = async () => ({ ok: false, why: 'the listener is not running' }), poke = () => {}, chat = realChat, officeDir = OFFICE, setup = () => [], blockers = () => [], tracking = () => null } = deps;
   if (typeof key !== 'string' || key.length < 32) throw new Error('the office key must be at least 32 characters');
   const env = { cfg, home };
   const streams = new Set();           // open event streams
@@ -93,8 +93,9 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     const state = store.get(); const all = offices();
     let pc = null; try { pc = await readPc(); } catch { /* the page says the PC could not be read */ }
     let sessions = []; try { sessions = hand({ offices: all }); } catch { /* none shown */ }
+    let tracked = null; try { tracked = tracking(); } catch { /* nothing shown */ } // what JB tracks in Hubstaff, when this PC has it
     return {
-      at: now(), ready: dispatcher.ready(), paused: Boolean(state.paused), pc, room: pc ? room(pc, cfg.floors) : { ok: false, why: ['the PC could not be read'] },
+      at: now(), ready: dispatcher.ready(), paused: Boolean(state.paused), hubstaff: tracked ?? null, pc, room: pc ? room(pc, cfg.floors) : { ok: false, why: ['the PC could not be read'] },
       staff: staffOf(state), tickets: Object.fromEntries(Object.values(state.tickets ?? {}).filter((t) => t?.id && t.code).map((t) => [t.id, ticketView(t, all)])),
       door: openDoor(state), queue: (state.queue ?? []).filter((id) => state.tickets?.[id]), hand: sessions, offices: all,
       repos: (cfg.repos ?? []).map((r) => r.name), setup: setup(),

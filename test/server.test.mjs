@@ -44,7 +44,7 @@ async function office(o = {}) {
   };
   f.key = 'k'.repeat(40);
   f.server = createServer({ cfg, store, dispatcher: f.dispatcher, clickup: cu.clickup, memory: f.memory, limits: f.limits, key: f.key,
-    deps: { home, chat, readPc: async () => ({ availGb: 20, memPct: 30, pressure: 0, load1: 1, cores: 16 }), hand: () => [{ pid: 9, kind: 'claude', cwd: path.join(home, 'Documents/cbs/x'), office: 'cbs', repo: null, working: true }], setup: () => o.missing ?? [], blockers: () => (o.missing ?? []).map((x) => `${x.what} (${x.fix})`), listen: async () => { f.listens += 1; return o.listenBusy ? { ok: false, busy: true, why: 'a ClickUp run is already going' } : { ok: true, events: 0 }; }, poke: () => { f.pokes += 1; }, now: () => 5000 } });
+    deps: { home, chat, readPc: async () => ({ availGb: 20, memPct: 30, pressure: 0, load1: 1, cores: 16 }), hand: () => [{ pid: 9, kind: 'claude', cwd: path.join(home, 'Documents/cbs/x'), office: 'cbs', repo: null, working: true }], ...(o.tracking ? { tracking: o.tracking } : {}), setup: () => o.missing ?? [], blockers: () => (o.missing ?? []).map((x) => `${x.what} (${x.fix})`), listen: async () => { f.listens += 1; return o.listenBusy ? { ok: false, busy: true, why: 'a ClickUp run is already going' } : { ok: true, events: 0 }; }, poke: () => { f.pokes += 1; }, now: () => 5000 } });
   servers.push(f.server); await new Promise((r) => f.server.listen(0, '127.0.0.1', r)); f.port = f.server.address().port; f.origin = `http://localhost:${f.port}`;
 
   // A request as a browser on the office's own page would send it, unless the test says otherwise. A header set to
@@ -286,4 +286,11 @@ test('a second Dispatcher on the same state folder exits before it recovers anyt
 test('a ticket is not queued while something the bots need is missing, and the state says what', async () => {
   const f = await office({ missing: [{ id: 'socat', what: 'socat is not installed', fix: 'sudo dnf install socat', blocks: true }] }); const r = await f.post('/api/queue?id=abc123xyz'); assert.equal(r.status, 409); assert.match(r.json().why, /socat is not installed/); assert.equal(f.queued.length, 0);
   assert.deepEqual((await f.get('/api/state')).json().setup.map((x) => x.id), ['socat']); const g = await office(); assert.deepEqual((await g.get('/api/state')).json().setup, []);
+});
+
+test('the state carries what JB tracks in Hubstaff when this PC has it, and nothing when it has not or the reader breaks', async () => {
+  const reading = { at: 5, ok: true, tracking: true, task: { id: 1, name: '[DM-1] A made-up task' }, project: { id: 2, name: 'Made-up' }, todayMin: 10 };
+  const f = await office({ tracking: () => reading }); assert.deepEqual((await f.get('/api/state')).json().hubstaff, reading);
+  const g = await office(); assert.equal((await g.get('/api/state')).json().hubstaff, null);
+  const h = await office({ tracking: () => { throw new Error('the reader broke'); } }); const r = await h.get('/api/state'); assert.equal(r.status, 200); assert.equal(r.json().hubstaff, null);
 });

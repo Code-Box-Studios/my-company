@@ -615,3 +615,22 @@ button.busy::before { content:''; width:11px; height:11px; border-radius:50%; bo
 #brand .use .lnk { font:inherit; padding:0; border:0; background:none; color:var(--amber); cursor:pointer; text-decoration:underline; text-underline-offset:2px; }
 #brand .use .lnk:hover { color:var(--ink); }
 #brand .use .lnk:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:3px; }
+
+/* ---------- the head card: what JB tracks in Hubstaff ---------- */
+#brand .trk { margin-top:12px; padding:8px 10px; border:1px solid var(--line); border-radius:10px; background:rgba(255,255,255,.04); font-size:11px; color:var(--dim); min-width:0; }
+#brand .trk .th { display:flex; align-items:center; gap:6px; min-width:0; }
+#brand .trk .th i { width:8px; height:8px; border-radius:50%; background:var(--dim); flex:none; }
+#brand .trk.on .th i { background:var(--green); }
+#brand .trk.off .th i { background:var(--amber); }
+#brand .trk .h { color:var(--ink); font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#brand .trk.off .h { color:var(--amber); }
+#brand .trk .td { margin-left:auto; padding-left:8px; white-space:nowrap; color:var(--ink); font-variant-numeric:tabular-nums; }
+#brand .trk .tw { display:flex; align-items:baseline; gap:6px; width:100%; min-width:0; margin-top:6px; padding:0; border:0; background:none; font:inherit; font-size:12px; color:var(--ink); text-align:left; }
+#brand .trk.none .tw { color:var(--amber); }
+#brand .trk button.tw { cursor:pointer; border-radius:5px; }
+#brand .trk button.tw:hover .tt { text-decoration:underline; text-underline-offset:2px; }
+#brand .trk button.tw:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+#brand .trk .tw .code { flex:none; font:10.5px ui-monospace, monospace; color:var(--ink); background:rgba(255,255,255,.1); border-radius:5px; padding:1px 5px; }
+#brand .trk .tw .tt { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#brand .trk.none .tw .tt { white-space:normal; }
+#brand .trk .tp { margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
