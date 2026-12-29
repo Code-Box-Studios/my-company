@@ -734,6 +734,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       await patch(t.id, (x, st) => {
         Object.assign(x, { stage: 'dropped', team: null, kept: null, step: null, waiting: null, pending: null, why: 'JB dropped it' }); // its bots are free of it
         for (const m of st.chat ?? []) if (m.ticket === t.id && m.state === 'waiting') m.state = 'failed'; // no bot will read them now
+        for (const d of st.door ?? []) if (d.ticket === t.id && d.blocking && !d.answer) d.answer = { text: null, choice: null, at: now(), gone: 'the ticket was dropped' }; // nothing waits on them now
       });
       emit({ type: 'ticket', id: t.id });
       return 'wait';
@@ -994,7 +995,11 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const attempts = await admission.holdTicket(ticketId, kind ?? 'held'); // from here on nothing of the ticket is admitted
     for (const a of attempts) await stopOne(a);
     const id = await raise(store, { ticket: ticketId, bot: null, kind: kind ?? 'held', question: String(question ?? ''), choices, blocking: true }, now());
-    await patch(ticketId, (x) => { x.waiting = { hold: kind ?? 'held', door: id }; x.pending = null; });
+    await patch(ticketId, (x, st) => {
+      x.pending = null;
+      if (x.stage !== 'dropped') { x.waiting = { hold: kind ?? 'held', door: id }; return; }
+      x.waiting = null; const d = st.door.find((y) => y.id === id); if (d && !d.answer) d.answer = { text: null, choice: null, at: now(), gone: 'the ticket was dropped' }; // JB dropped it meanwhile
+    });
     record('hold', { ticket: ticketId, kind, stopped: attempts.length });
     emit({ type: 'door', id, ticket: ticketId }); emit({ type: 'ticket', id: ticketId });
     // What the stopped processes left is taken in now, so no record of them outlives the hold.
@@ -1045,13 +1050,14 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     return { ok: true, step: at };
   }
 
-  // For an item of an older form: what it was about, 'plan' or 'work', or null when it is about neither. And whether
-  // that is beyond doubt the one of then: the plan file was written, or the commit made, before the item was raised.
+  // For an item of the first form: what it was about, 'plan' or 'work', or null when it is about neither. And whether
+  // that is beyond doubt the one of then: the TA/QA's verdict that led to it names this very plan, or git's log says
+  // that the worktree has stood at this commit since before the item was raised.
   const aboutOf = (t, d) => { const has = (label) => (d.choices ?? []).includes(label);
     return d.kind === 'deadlock' ? (has(KEEP_PLAN) || (!has(ACCEPT_WORK) && t.step === 'review-plan') ? 'plan' : 'work') : d.kind === 'pictures' || (d.kind === 'question' && (has(ACCEPT_WORK) || t.step === 'double-check')) ? 'work' : null; };
   function sameSince(t, about, at) {
     if (t.step !== (about === 'plan' ? 'review-plan' : 'double-check')) return false; // JB gave it back since, and it was placed anew
-    if (about === 'plan') { try { return fs.lstatSync(path.join(ticketDir(t.worktree, t.code), FILES.plan)).mtimeMs <= at; } catch { return false; } }
+    if (about === 'plan') return factsOf(t, { taken: {} }).planVerdict === 'CHANGES';
     const moved = movedAt(t.worktree); return moved != null && moved + 1000 <= at && git.isClean(t.worktree);
   }
 
@@ -1082,12 +1088,15 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       try {
         // It did not say which plan or commit it was about. The one that is there now, when that was there before the
         // item was: any other, and the item goes. An answer that JB has given by then decides nothing by itself.
-        const about = aboutOf(t, d); const sure = about && sameSince(t, about, d.raisedAt);
+        // The second form did say it, and only its options could bear the same name twice.
+        const said = d.ask?.v === 2; const twice = new Set((d.choices ?? []).map((c) => c.toLowerCase())).size !== (d.choices ?? []).length;
+        if (said && (d.answer || !twice)) { await store.update((st) => { st.door.find((y) => y.id === d.id).ask.v = CARD; }); continue; }
+        const about = said ? null : aboutOf(t, d); const sure = about && sameSince(t, about, d.raisedAt);
         const of = about ? { [about]: !sure ? null : about === 'plan' ? sha(path.join(ticketDir(t.worktree, t.code), FILES.plan)) : git.head(t.worktree) } : null;
         if (d.answer) { await store.update((st) => { const x = st.door.find((y) => y.id === d.id); x.ask = upgraded(x.ask, x.kind, of); }); continue; }
         if (about && !sure) { await patch(t.id, (x, st) => { leave(x, st, d); }); record('door-gone', { ticket: t.id, door: d.id }); continue; }
         const card = askFor({ kind: d.kind, question: bare, choices: d.choices, step: t.step, facts: factsOf(t, { step: t.step }), who: whoOf(d.bot) });
-        await store.update((st) => { const x = st.door.find((y) => y.id === d.id); if (x && !x.answer) Object.assign(x, { question: `${t.code}: ${card.question}`, choices: card.choices, ...(card.ask ? { ask: card.ask } : {}) }); });
+        await store.update((st) => { const x = st.door.find((y) => y.id === d.id); if (x && !x.answer) Object.assign(x, { question: `${t.code}: ${card.question}`, choices: card.choices, ...(card.ask ? { ask: said && d.ask.of ? { ...card.ask, of: d.ask.of } : card.ask } : {}) }); });
       } catch (e) { log(e); } // the item stays as it was
     }
     // A turn the state names with no attempt record behind it cannot be finished.

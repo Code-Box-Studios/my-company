@@ -114,6 +114,25 @@ test('a card of the first form goes at a restart when the plan is not surely the
   const w = await world({ script: stuck() }); await w.go(); await w.store.update(older); await w.d.takeOver('t1'); const later = Date.now() / 1000 + 5; fs.writeFileSync(planFile(w), '# another plan\n'); fs.utimesSync(planFile(w), later, later);
   await w.restart(plays({ 'review-plan': ['hang'] })); assert.equal(open(w.store.get()).length, 0); assert.deepEqual(w.t().waiting, { jb: true }); await w.d.giveBack('t1'); await w.drain(); assert.deepEqual(w.runner.calls.map((c) => c.step), ['review-plan']);
 });
+test('an old copy put in the plan\'s place is not taken for the plan a first-form card was about', async () => {
+  const w = await world({ script: stuck() }); await w.go(); await w.store.update(older); await w.d.takeOver('t1'); fs.writeFileSync(planFile(w), '# an older plan\n'); fs.utimesSync(planFile(w), 1, 1);
+  await w.restart(plays({ 'review-plan': ['hang'] })); assert.equal(open(w.store.get()).length, 0); await w.d.giveBack('t1'); await w.drain(); assert.deepEqual(w.runner.calls.map((c) => c.step), ['review-plan']);
+});
+for (const when of ['before', 'after']) test(`"Drop it" and a hold that lands just ${when} it leave no card behind`, async () => {
+  const w = await world({ script: stuck() }); await w.go(); const real = w.store.update; let held = null; const other = () => w.store.get().door.find((d) => d.kind === 'taken-away');
+  const land = async () => { held = w.d.hold('t1', { kind: 'taken-away', question: 'reassigned', choices: ['Carry on with it', 'Drop it'] }); for (let i = 0; i < 200 && !(other() && (when === 'after' || w.t().waiting?.door === other().id)); i++) await new Promise((r) => setImmediate(r)); };
+  w.store.update = async (fn) => {
+    const probe = structuredClone(w.store.get()); if (!held) fn(probe); const drops = !held && probe.tickets.t1.stage === 'dropped';
+    if (drops) w.store.update = real; if (drops && when === 'before') await land(); const r = await real(fn); if (drops && when === 'after') await land(); return r;
+  };
+  await answer(w, { choice: 'Drop it' }); w.store.update = real; await held; await w.drain(); assert.equal(w.t().stage, 'dropped'); assert.equal(w.t().waiting, null); assert.deepEqual(open(w.store.get()), []);
+});
+test('a saved card with two options of one name gets distinct ones at a restart, and stays about the same work', async () => {
+  const same = `${ACCEPT_WORK} (as the bot means it)`; const card = { after: (o) => fs.writeFileSync(path.join(dirOf(o), 'double-check.json'), JSON.stringify({ result: 'blocked', summary: 's', question: 'Which?', options: [{ label: same, means: 'one' }, { label: ACCEPT_WORK, means: 'two' }], recommended: ACCEPT_WORK, because: 'b' })) };
+  const w = await world({ script: plays({ 'double-check': [card] }) }); await w.go(); const of = open(w.store.get())[0].ask.of;
+  await w.store.update((st) => { const d = st.door[0]; d.ask.v = 2; d.ask.options[0].label = same; d.ask.options[1].label = same; d.ask.recommended = same; d.choices = d.ask.options.map((o) => o.label); });
+  await w.restart(plays({})); const item = open(w.store.get())[0]; assert.equal(new Set(item.choices).size, 3); assert.equal(item.ask.options.filter((o) => o.label === item.ask.recommended).length, 1); assert.equal(item.ask.options.find((o) => o.label === item.ask.recommended).means, 'two'); assert.deepEqual(item.ask.of, of);
+});
 test('a card of the first form that is surely about this plan keeps its choices at a restart', async () => {
   const w = await world({ script: stuck() }); await w.go(); await w.store.update(older); await w.restart(plays({ implement: ['hang'] })); assert.match(open(w.store.get())[0].ask.of.plan, /^[0-9a-f]{64}$/);
   await answer(w, { choice: KEEP_PLAN }); assert.deepEqual(w.runner.calls.map((c) => c.step), ['implement']);

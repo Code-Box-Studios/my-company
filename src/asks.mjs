@@ -19,7 +19,7 @@ const ACCEPTED = 'No further check runs. The ticket moves to dev review with the
 // The names the company's options have. A bot's option with such a name is shown as the bot's.
 const OURS = new Set([SKIP_PICTURES, TAKE_PICTURES, FOLLOW_CHECK, KEEP_PLAN, ACCEPT_WORK, FIX_WORK, 'Drop it', 'Drop the ticket', 'Try again'].map((x) => x.toLowerCase()));
 // The card's form. An open item with an older one gets a new card when the company starts.
-export const CARD = 2;
+export const CARD = 3;
 // What JB's answer to an item does by itself. Only a bot's question can hold options that are not the company's.
 export function actOf(item) {
   const choice = item?.answer?.choice; if (choice == null) return null;
