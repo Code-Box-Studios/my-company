@@ -158,15 +158,16 @@ export function createBotPanel({ el, app }) {
   el.addEventListener('submit', async (e) => {
     if (!id) return; e.preventDefault(); say(''); const of = id; // an answer for a bot JB has left is not shown on the next one
     if (e.target.matches('[data-say]')) {
-      // One message for one Enter, however long the key is held and however slow the answer. What JB writes while
-      // a message is on its way stays in the box: it is not sent with it and not cleared with it.
+      // One message for one Enter, however long the key is held and however slow the answer.
       if (sending) return say('Your last message is still on its way. This one stays in the box: send it when that one is sent.');
       const box = e.target.querySelector('textarea'); const raw = box.value; const text = raw.trim(); if (!text) return say('Write something first.');
-      sending = true; say('Sending…'); let r; try { r = await post('/api/chat', { bot: of, text }); } finally { sending = false; }
+      // The words leave the box when they are sent, so whatever is in it afterwards is what JB wrote since, whole. A
+      // message that was not sent comes back, in front of what he wrote since: nothing of either is lost.
+      sending = true; box.value = ''; say('Sending…'); let r; try { r = await post('/api/chat', { bot: of, text }); } finally { sending = false; }
+      if (!r.ok) { const since = box.value; box.value = since.trim() ? `${raw}\n${since}` : raw; }
       if (id !== of) return app.refresh();
       if (r.ok) {
-        const now = box.value; box.value = now === raw ? '' : now.startsWith(raw) ? now.slice(raw.length).trimStart() : now; // only the words that were sent leave the box
-        say(`${r.data?.why ? `Sent. It waits: ${r.data.why}.` : HOW[r.data?.how] ?? 'Sent.'}${box.value ? ' What you wrote since is still in the box.' : ''}`);
+        say(`${r.data?.why ? `Sent. It waits: ${r.data.why}.` : HOW[r.data?.how] ?? 'Sent.'}${box.value.trim() ? ' What you wrote since is still in the box.' : ''}`);
         app.refresh(); await load(); $('.bp-body').scrollTop = $('.bp-body').scrollHeight;
       } else say(`Not sent: ${r.why}`);
     } else if (e.target.matches('[data-set]')) {
