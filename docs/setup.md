@@ -133,8 +133,28 @@ have it merged on your word, give the repository a `land` part in the config fil
   ```
 
 A finished ticket then waits in "Needs you" with its screenshots, its files and what the check said. "Merge into
-development" sends its branch and one merge commit, and nothing else. It is used once, for the commit you saw. A
-ticket that conflicts with `development` is not merged: the card names the files, and you merge it yourself.
+development" sends its branch and one merge commit, and nothing else. It is used once, for the commit you saw.
+
+A ticket that conflicts with `development` goes to the Development Claude first. It solves the files in a folder of
+the company's own, without network and without git. The company reads the result back, looks through it, and runs the
+`checks` on exactly the files that would be sent. Then you are asked, and the card says how each file was solved:
+
+- "Merge into development" merges what you were shown. It is recommended only when every check passed. Without
+  `checks` nothing is run on the solved files, and nothing is recommended.
+- "Solve it differently" sends your words to the Development Claude. "Send it back" sends them to the ticket's bots.
+- "I merge it myself" ends the solving.
+
+Some conflicts stay with you, and the card says why: a file that was renamed or deleted on one side, a link, a
+picture, and the files that say which packages are installed. So does one that the bot could not solve in three tries.
+
+Solving makes two folders with the packages in them. On a btrfs disk that needs about 200 MB of the room for small
+files, which `df` does not show. When there is less, the company does not begin and says so. This shows the room
+(`Metadata`: `total` less `used`, less the `GlobalReserve`), and the second command makes more of it:
+
+```sh
+btrfs filesystem df /home
+sudo btrfs balance start -dusage=75,limit=10 /home
+```
 
 A ticket is also held when its branch has a commit that came in from another branch, or a file that looks private
 (`.env*`, `id_*`, keys). When there is a newer commit by the time of the merge, you are asked again about that one.
