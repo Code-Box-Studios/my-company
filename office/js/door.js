@@ -25,7 +25,7 @@ export function createDoor({ el, app }) {
       d.choices.forEach((c, i) => { const b = document.createElement('button'); b.type = 'button'; b.dataset.choice = c; b.textContent = c; if (i === 0) b.className = 'pri'; btns.append(b); });
     } else if (d.blocking) {
       const label = document.createElement('label'); label.className = 'sr'; label.htmlFor = `door-${d.id}`; label.textContent = 'Your answer';
-      const box = document.createElement('textarea'); box.id = `door-${d.id}`; box.maxLength = 4000; box.placeholder = 'Your answer';
+      const box = document.createElement('textarea'); box.id = `door-${d.id}`; box.maxLength = 4000; box.enterKeyHint = 'send'; box.placeholder = 'Your answer. Enter sends, Shift+Enter makes a new line.';
       const send = document.createElement('button'); send.type = 'button'; send.className = 'pri'; send.dataset.send = '1'; send.textContent = 'Send answer';
       node.append(label, box); btns.append(send);
     } else { const ok = document.createElement('button'); ok.type = 'button'; ok.dataset.seen = '1'; ok.textContent = 'OK, seen'; btns.append(ok); }
@@ -88,6 +88,14 @@ export function createDoor({ el, app }) {
     const r = await post('/api/door/answer', body);
     if (!r.ok) { for (const x of node.querySelectorAll('button')) x.disabled = false; err.textContent = `Not answered: ${r.why}`; return; }
     await app.refresh();
+  });
+
+  // Enter sends the answer, Shift+Enter makes a new line, as in the chat with a bot. An Enter that only picks a word
+  // while writing with an input method sends nothing, and neither does a held key or an answer on its way.
+  el.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.isComposing || e.keyCode === 229 || !e.target.matches('.item textarea')) return;
+    e.preventDefault(); if (e.repeat) return;
+    const send = e.target.closest('.item').querySelector('[data-send]'); if (send && !send.disabled) send.click();
   });
 
   return { render };
