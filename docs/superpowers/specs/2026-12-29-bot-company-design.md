@@ -49,6 +49,7 @@ Found on the machine, not proposed:
 - **JB can give each bot a nickname** (2026-12-28): "allow also to add nicknames to this agents".
 - **The point of view comes with a panel of what the bot is thinking, doing and coding** (2026-12-28): "it will be a pov like im directly have the eyes of the bot and show a panel where i see what its thinking, doing and coding".
 - **JB's own point of view shows his screen** (2026-12-28): "when i click my pov i would see whats on my screen in the office like what i need to approve and what my agents are asking me".
+- **JB approves the plan before it is built** (2026-12-29): "let me see the final plan but summarize before it will be implemented so i should be able to approve and add comments and chat with the agent with some changes i would like to add. I should be able to see what are the problem and how you are going to solve it and also see design changes. Whats left to decide also if you dont know what to do."
 - **The bots must not all look the same, and the office must look better** (2026-12-28): "improve the looks of our bots. They have the same look. Be more creative and also the office improve it more".
 
 ## Changed at the plan review (2026-12-29)
@@ -178,7 +179,8 @@ Thirteen bots, a number JB set, all working for Browns Office. The office shows 
 | Setup | Dispatcher | A team is free and the PC has room | Worktree exists on the ticket's branch with upstream unset | unchanged |
 | Plan | Senior | Setup done | Plan file exists in the hand-off folder | `in progress` (set by the Dispatcher when Setup succeeds, and read back) |
 | Plan review | TA/QA, then the Senior to revise | Plan written | The TA/QA's verdict file says `APPROVED` | unchanged |
-| Implement | Junior, from the Senior's instructions. The Dispatcher commits | Plan approved | A new commit exists and the tree is clean | unchanged |
+| Plan approval | The Senior writes a summary of the approved plan. JB reads it at the CEO door and approves, or writes to the Senior | The TA/QA's verdict says `APPROVED` | JB's approval is recorded with the plan he read (its hash) | unchanged |
+| Implement | Junior, from the Senior's instructions. The Dispatcher commits | JB approved the plan | A new commit exists and the tree is clean | unchanged |
 | Code review | Senior, then the Junior to correct | Work committed | The Senior's review file says accepted | unchanged |
 | Double check | TA/QA. The Senior decides each fix, the Junior writes it | Code review accepted | The TA/QA's verdict file says clean for the current commit; pictures exist when something visible changed (shown in the office in phase 1, published as the preview page from phase 2) | `dev review` (set by the Dispatcher, and read back) |
 | CEO review | JB | Double check clean. The ticket waits at the CEO door with its pictures, its summary and its diff | JB's confirmation is recorded with the commit he reviewed | unchanged |
@@ -196,12 +198,41 @@ Notes on the table:
 - **Review rounds.** The Dispatcher is the messenger between the Senior and the TA/QA, in place of the pane messages. A round is: the Senior writes its plan or its fix summary to the hand-off folder, the TA/QA reads it and the code and writes a verdict file, the Senior reads the verdict. After three rounds without `APPROVED` or clean, the disputed point goes to JB. The rules for what the TA/QA checks, how screenshots are taken and how the preview page is built are the ones in JB's two Codex skills.
 - **Repos without Codex review.** A per-repo switch turns the TA/QA off. Plan review and Double check are then skipped, as JB does today for `oxygenrx-scheduling`.
 - **Branch.** A new ticket gets `<CODE>/<kebab-title>` cut from `origin/main`, in a new worktree under the company's own worktree folder. When the ticket already has a branch (a `qa failed` ticket, a feedback ticket whose parent's PR is still open), the Dispatcher adopts that branch and works in the worktree where it is already checked out. It does so only when that worktree is clean and no other process is working in it. Otherwise the ticket waits at the CEO door. An adopted branch is recorded in the state file, which is what lets the push guard accept it.
+- **Plan approval** (2026-12-29). No code is written for a plan JB has not approved. See "JB approves the plan" below.
 - **CEO review** (2026-12-29). JB reads the finished work before any of it leaves the PC. At the door he confirms, or sends it back with his words, which go to the Senior as a rework of the same ticket on the same branch. A confirmation covers the commit he reviewed. Until JB says otherwise (open question 6), a later commit on the branch waits for him again before it goes into `development`.
 - **PR check runs beside "With QA"**, not after it. CodeRabbit comments arrive minutes after the PR opens.
 - **The pipeline is a loop, not a line.** Any new commit on a ticket branch after it was published (a CodeRabbit fix, a `qa failed` rework, something JB asked for in chat) sends the ticket back through Publish branch and Into development, and through Into qa when the ticket is already on qa.
 - `qa failed`, seen by the Ticket listener, sends the ticket back to Plan with QA's comment as the brief, on the same branch and in the same conversations, with the next free team.
 - A ticket with subtasks runs them in order in the same Senior and Junior conversations, as the repo notes already describe.
 - **The Dispatcher believes git, `gh` and ClickUp. It never believes a sentence.** Each brief ends by asking the bot to write `.superpowers/company/<TICKET>/<stage>.json` with `result` (done, blocked or failed), a one-line summary and, when blocked, the question. That file and the run's exit only say "look now". The proof is always read from git, `gh` or the Ticket listener.
+
+### JB approves the plan
+
+Between Plan review and Implement the ticket waits for JB. He reads a summary, not the plan file, and decides.
+
+**What he reads.** After the TA/QA approved the plan, the Senior writes a summary of that plan in a short turn of its own, as a file in the hand-off folder (`plan-brief.json`). It is written for someone who does not open the code, and it has four parts:
+
+| Part | What it says |
+|---|---|
+| The problem | What is wrong or wanted, in plain words |
+| How it will be solved | The steps of the plan, a line each, without file lists |
+| What will look different | Each screen that changes and what changes on it. "Nothing people can see changes" when that is so |
+| Left to decide | What the ticket did not settle: the question, and what the Senior chose. Empty when nothing is left |
+
+The summary names the plan it is for (the hash of the plan file). The Dispatcher uses a summary only for the plan that is there: a summary of an older plan counts as none and is written again. The whole plan is one click away in the same view.
+
+**What he can do.** One view in the office, opened from the item at the CEO door ("Review the plan") and from the ticket itself:
+
+- **Approve the plan.** The approval is recorded with the hash of the plan he read. The Junior starts. Where something was left to decide, approving means the Senior's choice stands.
+- **Write to the Senior.** One box for a change, a comment, a question, or an answer to what was left to decide. The Senior answers in the same view. When it changed the plan, the TA/QA reviews the plan again, the Senior writes a new summary, and the ticket comes back to JB with the Senior's reply above the new summary. When it only answered, the ticket comes straight back with the reply. JB's words and the Senior's replies stay in the view as a thread.
+
+**Fewer stops while planning.** The Senior asks at the door during the Plan step only for what it cannot plan without. Everything that has a sensible answer it settles itself, plans with that choice, and lists it under "Left to decide", where JB can overrule it in the review.
+
+**An approval is for one plan.** When the plan changes after JB approved it and before any code exists (a chat with the Senior, JB's own hand), the approval no longer matches and the ticket waits for him again. Once code exists the plan approval is behind the ticket: the reviews of the code take over. A ticket that comes back from QA gets a new plan, and that plan waits for JB like the first.
+
+**The switch.** `planApproval`, on by default, for the company and for one repository. Off: a plan the TA/QA approved goes to the Junior as before.
+
+**What it is not.** It shows no pictures: nothing is built yet, so "What will look different" is words. Pictures come at the Double check. It is not the CEO review of the finished work, which stays where it is in the table.
 
 ### Shared memory
 
@@ -398,6 +429,10 @@ Each phase gets its own plan and is usable alone.
 JB has not confirmed any of these:
 
 - Only the Dispatcher pushes; bots merge locally.
+- Plan approval (2026-12-29): JB reads the plan after the TA/QA approved it, not before. A plan he had changed is reviewed by the TA/QA again before it returns to him.
+- Plan approval: the summary is a turn of its own by the Senior, so it is always of the plan as approved. It costs one short turn for a ticket, and one more after each change.
+- Plan approval: approving with something left to decide means the Senior's choice stands. The plan was already written with that choice.
+- Plan approval: the item at the door has one button, "Review the plan". The approval is given in the view, with the summary in front of him, never from the list.
 - ClickUp is read through restricted headless Claude runs. No API token.
 - The Dispatcher runs the Senior and TA/QA rounds itself, by the rules in JB's two Codex skills, three rounds at most.
 - "Cannot be touched" is read as: the two branch engineers never get ticket work. JB's own `development` and `qa` worktrees are left alone as well, because merges happen in worktrees the company owns.
@@ -451,6 +486,8 @@ JB has not confirmed any of these:
 4. **PR conflicts with `main`.** Clearing one means merging `origin/main` into the ticket branch, which JB's rule puts outside the bots' permission. Escalate every time, or allow that one merge direction?
 5. **`dev review` and the review at the door.** Today the Dispatcher moves the ticket to `dev review` when the Double check is clean. In JB's own routine that status comes with the merge into `development`. Once the review exists, does the ticket stay `in progress` until JB has confirmed and the branch is in `development`?
 6. **Later commits.** A CodeRabbit fix or a `qa failed` rework adds a commit after JB confirmed. Does it go into `development` by itself, or does it wait for his review again? The design takes the careful reading until he says: it waits.
+7. **Plans that need no review.** Every plan waits for JB while `planApproval` is on. Should "Put a bot on it" get a box "build without my plan review" for a small ticket?
+8. **Talk while the plan waits.** JB writes to the Senior in the plan view. A message written in the bot's own chat while its ticket stands at the door waits until the door is answered, as for every other item. Should chat with that Senior be answered while its plan waits?
 
 ## Left to the builder
 
