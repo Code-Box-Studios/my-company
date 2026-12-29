@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { plays, cleanupWorlds, target } from './helpers/world.mjs';
-import { rig, id, MERGE, MINE, FINISH } from './helpers/landing-rig.mjs';
+import { rig, id, MERGE, BACK, MINE, FINISH } from './helpers/landing-rig.mjs';
 import { git } from './helpers/repo.mjs';
 import { answer, open } from '../src/door.mjs';
 import { TAKE_PICTURES } from '../src/asks.mjs';
@@ -92,6 +92,9 @@ test('another address since the card: nothing there ends the ticket before JB sa
   }
 });
 test('"I merge it myself" at the new address is the end of that question', async () => { const w = await rig(); await w.build(); move(w); await w.listed(); await w.rest(); assert.match(w.card().ask.why, /another address/); await w.press(MINE); await w.listed(); await w.rest(); assert.deepEqual([w.cards().length, w.t().land.state], [0, 'mine']); });
+test('sent back, and another address by the time the bots are done: JB is asked about the address first', async () => {
+  const w = await rig(); await w.build(); await w.d.pause(true); await w.press(BACK, 'one more thing'); assert.equal(w.t().stage, 'queued'); move(w); await w.again(plays()); await w.d.pause(false); await w.rest(); assert.deepEqual([w.t().stage, w.card().kind], ['built', 'merge-held']); assert.match(w.card().ask.why, /another address/); await w.press('Try again'); assert.equal(w.card().kind, 'review');
+});
 test('the first address is back while the question is open: the question goes, and what was merged there still counts', async () => {
   const { w } = await gone(); const url = w.r.remote; move(w); await w.listed(); await w.rest(); assert.match(w.card().ask.why, /another address/); git(w.r.repo, 'config', 'remote.origin.url', url); w.cfg.repos[0].land = { ...w.cfg.repos[0].land, url }; await w.listed(); await w.rest(); assert.match(w.card().ask.why, /is not on GitHub any more/); assert.equal(w.t().merged.by, 'company'); await w.press(FINISH); assert.deepEqual([w.t().land.state, w.t().merged.by], ['done', 'company']);
 });

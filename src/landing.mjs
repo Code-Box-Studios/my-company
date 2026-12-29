@@ -29,8 +29,8 @@ export function landed(st, x, tip, at) {
   const card = x.land?.state === 'ask' ? find(st, x.land.card) : null; if (card && !card.answer?.gone && ((tip && x.land.tip === tip) || (card.answer?.text && actOf(card) === 'back'))) return;
   away(st, x, 'what it was about has changed', at); x.land = blank(x.land, { tip });
 }
-// The ticket goes back to work. Only a write that may be on its way is remembered.
-export function unland(st, x, at) { away(st, x, 'the ticket went back to its bots', at); x.land = x.land?.writing || x.land?.written?.length ? blank(x.land, { state: 'away' }) : null; }
+// The ticket goes back to work. What was sent, and the address it was read at, are remembered.
+export function unland(st, x, at) { away(st, x, 'the ticket went back to its bots', at); x.land = x.land?.writing || x.land?.written?.length || x.land?.at ? blank(x.land, { state: 'away' }) : null; }
 
 // Why a ticket may not be merged now, from a fresh read of it. → null | a sentence
 export function whyNot(ticket, me, repo) {

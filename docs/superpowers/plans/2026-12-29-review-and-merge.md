@@ -233,4 +233,4 @@ After the re-check of `f7c3cf5` (one finding, right):
 After the re-check of `d87e7aa` (two findings, right). Both checks now stand in one place for every way a ticket can end:
 
 - `done()` is the only update that ends a ticket, and it reads the folder in that same update. A commit made while the address was being read is newer work: the merge is on record and the ticket is up for review again.
-- A landing remembers the repository and address it was first read at (`land.at`). When the settings name another one, nothing is fetched there: JB gets a card, and "Try again" goes on with the new address (`land.may`). What was merged at the old address counts no longer then. When the old address is back, the question goes.
+- A landing remembers the repository and address it was first read at (`land.at`). When the settings name another one, nothing is fetched there: JB gets a card, and "Try again" goes on with the new address (`land.may`). What was merged at the old address counts no longer then. When the old address is back, the question goes. The address is kept over rework too.
