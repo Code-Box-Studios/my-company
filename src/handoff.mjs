@@ -102,8 +102,8 @@ function picturesNewerThanHead(worktree, dir) {
 
 // opts: { step, attempt, proven, headAtStart, planShaAtStart, base, uiGlobs, startedAt }. `attempt` is given only while the turn
 // that wrote the files is being finalized with an ok receipt; `proven` is the ticket's recorded attempts.
-// taken: what JB decided himself: { pictures: true (finish without screenshots), plan: <planSha>, work: <head> }. A plan
-// or a commit he took counts as approved for as long as it is that very plan or commit.
+// taken: what JB decided himself: { pictures: <head> (finish without screenshots), plan: <planSha>, work: <head> }.
+// Each counts for as long as it is that very plan or commit.
 export function readFacts(worktree, code, opts = {}) {
   const { step, attempt, proven = {}, headAtStart, planShaAtStart, base, uiGlobs = [], startedAt, taken = {} } = opts;
   const dir = ticketDir(worktree, code);
@@ -138,7 +138,7 @@ export function readFacts(worktree, code, opts = {}) {
     clean: status === '',
     review, check, workTaken,
     visible: changedSince(worktree, base).some((f) => globs.some((g) => g.test(f))),
-    pictures: Boolean(taken.pictures) || workTaken || picturesNewerThanHead(worktree, path.join(dir, FILES.pictures)),
+    pictures: (Boolean(head) && taken.pictures === head) || workTaken || picturesNewerThanHead(worktree, path.join(dir, FILES.pictures)),
     // Why the TA/QA took no pictures, when it said so with its verdict; and how many points each verdict lists.
     noPictures: check && typeof cv?.noPictures === 'string' ? cv.noPictures.trim().slice(0, 500) : '',
     planPoints: Array.isArray(pv?.points) ? pv.points.length : 0, checkPoints: Array.isArray(cv?.points) ? cv.points.length : 0,

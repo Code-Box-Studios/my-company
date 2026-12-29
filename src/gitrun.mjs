@@ -41,6 +41,14 @@ export function trust(worktree, repo) {
   return gitDir;
 }
 
+// When the worktree's HEAD came to be where it is, in ms, by git's own log of its moves. null when that is not known.
+export function movedAt(worktree) {
+  const gitDir = trusted.get(real(worktree)); if (!gitDir) return null;
+  let last; try { last = fs.readFileSync(path.join(gitDir, 'logs', 'HEAD'), 'utf8').trimEnd().split('\n').at(-1); } catch { return null; }
+  const m = /^[0-9a-f]+ ([0-9a-f]+) [^\t]*> (\d+) [+-]\d{4}(\t|$)/.exec(last ?? ''); const head = worktreeGit(worktree, ['rev-parse', 'HEAD']);
+  return m && head.ok && head.out === m[1] ? Number(m[2]) * 1000 : null;
+}
+
 // What a new process knows: nothing. For the tests, whose "restart" stays in one process.
 export const forget = () => trusted.clear();
 

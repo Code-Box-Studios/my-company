@@ -10,11 +10,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import * as realGit from './git.mjs';
 import { staffedRepos } from './offices.mjs';
-import { worktreeGit, repoGit } from './gitrun.mjs';
+import { worktreeGit, repoGit, movedAt } from './gitrun.mjs';
 import { STEPS, nextMove, placeTicket } from './stages.mjs';
 import { INSTRUCTIONS_MAX, brief, seatBrief, whileWorking } from './briefs.mjs';
 import { readFacts, ticketDir, FILES, clear, sha, readCapped } from './handoff.mjs';
-import { askFor, actOf, saidOf, whyFailed, CARD, TAKE_PICTURES } from './asks.mjs';
+import { askFor, actOf, saidOf, upgraded, whyFailed, ACCEPT_WORK, CARD, KEEP_PLAN, TAKE_PICTURES } from './asks.mjs';
 import { team, teamFor, settings, bot as staffBot, nameOf, writable } from './staff.mjs';
 import { setStatus, owned } from './status.mjs';
 import { raise, find } from './door.mjs';
@@ -544,7 +544,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         code: t.code, title: t.title, ticketText: t.text, worktree: wt, repoName: repo.name, memoryPreamble: memory?.preamble(repo) ?? '', attempt, planSha: planShaAtStart, head: headAtStart, base: t.base,
         round: step === 'revise-plan' ? t.rounds?.plan : step === 'correct' ? t.rounds?.code : t.rounds?.check, reworkNote: step === 'plan' ? t.reworkNote : null, run: repo.run, role,
         answer: t.answer ?? null, question: t.question ?? null, answered: Boolean(t.answered), messages: messages.map((m) => m.text), nickname: nameOf(store.get(), b.id), clickupDir, instructions: tk(t.id)?.instructions?.text ?? null,
-        lastTry: t.failures && !due ? t.lastTry ?? null : null, noPictures: Boolean(t.taken?.pictures),
+        lastTry: t.failures && !due ? t.lastTry ?? null : null, noPictures: Boolean(headAtStart) && t.taken?.pictures === headAtStart,
       });
       const turn = runner.startTurn({
         bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', ctx: ctxOf(t, repo), cwd: wt, prompt, attempt, sessionId, resume, model: s.model, effort: s.effort,
@@ -725,6 +725,9 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
 
   // ---------- JB's answers ----------
 
+  // What a ticket waits for once an item is settled: nothing, or still a hold or a take-over that is not that item's.
+  const past = (x, item) => (x.waiting?.hold && !(x.waiting.hold === item.kind && x.waiting.door === item.id) ? x.waiting : x.waiting?.jb ? { jb: true } : null);
+
   async function answered(t, item) {
     const choice = item.answer.choice; const words = item.answer.text; const said = saidOf(item.answer) || '';
     if (DROP.has(choice) && item.kind !== 'question') { // a bot's own option may be called anything
@@ -739,12 +742,14 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     // the ticket is placed again by its facts with that decision among them.
     // It counts for the plan or the commit the card was about, whatever is in the folder by now.
     const act = actOf(item); const of = item.ask?.of ?? {};
-    let taken = act === 'skip-pictures' ? { pictures: true } : act === 'keep-plan' ? { plan: of.plan ?? null } : act === 'accept-work' ? { work: of.work ?? null } : null;
-    if (taken) {
+    let taken = act === 'skip-pictures' ? { pictures: of.work ?? null } : act === 'keep-plan' ? { plan: of.plan ?? null } : act === 'accept-work' ? { work: of.work ?? null } : null;
+    // A choice about a plan or a check that JB has since overtaken by hand: the ticket goes on from what is there now.
+    const stale = outdated(t, item) && ['deadlock', 'pictures'].includes(item.kind);
+    if (taken || stale) {
       taken = { ...t.taken, ...taken }; const at = placeTicket(factsOf({ ...t, taken }), t, repoOf(t));
       record('decided', { ticket: t.id, choice });
       await patch(t.id, (x) => {
-        x.waiting = x.waiting?.jb ? { jb: true } : null; x.pending = null; x.taken = taken; x.failures = 0; x.lastTry = null; x.asks = 0; x.returnTo = null;
+        x.waiting = past(x, item); x.pending = null; x.taken = taken; if (stale) x.rounds = {}; x.failures = 0; x.lastTry = null; x.asks = 0; x.returnTo = null;
         x.answer = words ? { question: item.question, text: said } : null;
         Object.assign(x, at === 'finish' ? { stage: 'finish', step: null, answer: null } : { step: at });
       });
@@ -752,7 +757,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       return 'again';
     }
     await patch(t.id, (x) => {
-      x.waiting = x.waiting?.jb ? { jb: true } : null; x.pending = null;
+      x.waiting = past(x, item); x.pending = null;
       if (item.kind === 'question') { x.answer = { question: x.question ?? item.question, text: said }; x.contextDue = item.id; } // JB may have added to the ticket: it is read again first
       else if (item.kind === 'failed') { x.failures = 0; if (words) x.answer = { question: item.question, text: words }; }
       else if (item.kind === 'pictures') { x.failures = 0; x.askedPictures = true; x.answer = { question: item.question, text: choice === TAKE_PICTURES ? said : words }; } // the check runs again, with his words
@@ -771,13 +776,20 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   // Whether the plan or the commit an item is about is no longer the one in the ticket's folder: JB changed it by hand.
   function outdated(t, item) {
     const of = item.ask?.of; if (!of || !t.worktree) return false;
-    return of.plan ? sha(path.join(ticketDir(t.worktree, t.code), FILES.plan)) !== of.plan : of.work ? git.head(t.worktree) !== of.work : false;
+    return 'plan' in of ? sha(path.join(ticketDir(t.worktree, t.code), FILES.plan)) !== of.plan : 'work' in of ? git.head(t.worktree) !== of.work : false;
+  }
+  // Inside a state update: the item goes without an answer. → false when JB has just answered it: nothing is changed then.
+  function leave(x, st, item) {
+    const d = (st.door ?? []).find((y) => y.id === item.id); if (!d || d.answer) return false;
+    d.answer = { text: null, choice: null, at: now(), gone: 'what it was about has changed' };
+    x.waiting = past(x, item); x.pending = null; x.rounds = {}; x.failures = 0; x.lastTry = null;
+    return true;
   }
   // The item goes, and the ticket goes on from where its facts put it, with its rounds counted anew.
   async function withdraw(t, item) {
-    await store.update((st) => { const x = (st.door ?? []).find((d) => d.id === item.id); if (x && !x.answer) x.answer = { text: null, choice: null, at: now(), gone: 'what it was about has changed' }; });
-    const placed = await replace(t.id); if (!placed.ok) return 'wait';
-    await patch(t.id, (x) => { x.waiting = null; x.pending = null; x.rounds = {}; x.lastTry = null; });
+    // In one step with the placing: a hold or a take-over that lands meanwhile stays, and an answer JB gives meanwhile is read.
+    const placed = await replace(t.id, (x, st) => leave(x, st, item)); if (!placed.ok) return 'wait';
+    if (!find(store.get(), item.id)?.answer?.gone) return 'again';
     record('door-gone', { ticket: t.id, door: item.id }); emit({ type: 'door', id: item.id, ticket: t.id });
     return 'again';
   }
@@ -1017,7 +1029,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   }
 
   // Puts a ticket where its facts say it stands: after a chat, after JB gave it back.
-  async function replace(ticketId) {
+  // also(ticket, state): changed in the same update; when it gives false, nothing is changed.
+  async function replace(ticketId, also = null) {
     const t = tk(ticketId); const repo = repoOf(t);
     if (!t?.worktree || !repo || t.turn) return { ok: false, why: 'the ticket cannot be placed now' };
     git.trust(t.worktree, repo.path);
@@ -1027,9 +1040,19 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       clear(t.worktree, t.code, 'commitMsg');
     }
     const at = placeTicket(factsOf(t), t, repo);
-    await patch(ticketId, (x) => { Object.assign(x, at === 'finish' ? { stage: 'finish', step: null } : { stage: 'steps', step: at }, { failures: 0, asks: 0, returnTo: null, returning: null }); });
+    await patch(ticketId, (x, st) => { if (also && also(x, st) === false) return; Object.assign(x, at === 'finish' ? { stage: 'finish', step: null } : { stage: 'steps', step: at }, { failures: 0, asks: 0, returnTo: null, returning: null }); });
     emit({ type: 'ticket', id: ticketId }); again();
     return { ok: true, step: at };
+  }
+
+  // For an item of an older form: what it was about, 'plan' or 'work', or null when it is about neither. And whether
+  // that is beyond doubt the one of then: the plan file was written, or the commit made, before the item was raised.
+  const aboutOf = (t, d) => { const has = (label) => (d.choices ?? []).includes(label);
+    return d.kind === 'deadlock' ? (has(KEEP_PLAN) || (!has(ACCEPT_WORK) && t.step === 'review-plan') ? 'plan' : 'work') : d.kind === 'pictures' || (d.kind === 'question' && (has(ACCEPT_WORK) || t.step === 'double-check')) ? 'work' : null; };
+  function sameSince(t, about, at) {
+    if (t.step !== (about === 'plan' ? 'review-plan' : 'double-check')) return false; // JB gave it back since, and it was placed anew
+    if (about === 'plan') { try { return fs.lstatSync(path.join(ticketDir(t.worktree, t.code), FILES.plan)).mtimeMs <= at; } catch { return false; } }
+    const moved = movedAt(t.worktree); return moved != null && moved + 1000 <= at && git.isClean(t.worktree);
   }
 
   // After a start: every process the state still names is stopped, and what it left is sorted by its receipt.
@@ -1053,9 +1076,16 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     for (const t of Object.values(store.get().tickets)) { const repo = repoOf(t); if (repo && t.worktree && fs.existsSync(t.worktree)) try { git.trust(t.worktree, repo.path); } catch (e) { log(e); } }
     // What waits at the door with no card, or with one of an older form, gets its card now, with its own words kept.
     for (const d of store.get().door ?? []) {
-      const t = d.ticket ? store.get().tickets[d.ticket] : null; if (d.answer || d.ask?.v === CARD || !d.blocking || !t?.worktree || !fs.existsSync(t.worktree)) continue;
+      const t = d.ticket ? store.get().tickets[d.ticket] : null; if (d.ask?.v === CARD || !d.blocking || !t?.worktree || !fs.existsSync(t.worktree)) continue;
+      if (d.answer && t.waiting?.door !== d.id) continue; // settled long ago
       const bare = d.question.startsWith(`${t.code}: `) ? d.question.slice(t.code.length + 2) : d.question;
       try {
+        // It did not say which plan or commit it was about. The one that is there now, when that was there before the
+        // item was: any other, and the item goes. An answer that JB has given by then decides nothing by itself.
+        const about = aboutOf(t, d); const sure = about && sameSince(t, about, d.raisedAt);
+        const of = about ? { [about]: !sure ? null : about === 'plan' ? sha(path.join(ticketDir(t.worktree, t.code), FILES.plan)) : git.head(t.worktree) } : null;
+        if (d.answer) { await store.update((st) => { const x = st.door.find((y) => y.id === d.id); x.ask = upgraded(x.ask, x.kind, of); }); continue; }
+        if (about && !sure) { await patch(t.id, (x, st) => { leave(x, st, d); }); record('door-gone', { ticket: t.id, door: d.id }); continue; }
         const card = askFor({ kind: d.kind, question: bare, choices: d.choices, step: t.step, facts: factsOf(t, { step: t.step }), who: whoOf(d.bot) });
         await store.update((st) => { const x = st.door.find((y) => y.id === d.id); if (x && !x.answer) Object.assign(x, { question: `${t.code}: ${card.question}`, choices: card.choices, ...(card.ask ? { ask: card.ask } : {}) }); });
       } catch (e) { log(e); } // the item stays as it was

@@ -72,7 +72,7 @@ test('a question about finished work can be ended by taking the work, without an
 });
 test('an item from before there were cards gets one when the company starts', async () => {
   const w = await world({ script: plays({ 'double-check': [{ verdict: 'issues', result: 'blocked', question: 'Who takes the pictures?' }] }) }); await w.go();
-  await w.store.update((st) => { delete st.door[0].ask; st.door[0].choices = null; }); await w.restart(plays({})); const item = open(w.store.get())[0];
+  await w.store.update((st) => { delete st.door[0].ask; st.door[0].choices = null; st.door[0].raisedAt += 3000; }); await w.restart(plays({})); const item = open(w.store.get())[0];
   assert.equal(item.question, 'OE-1: Who takes the pictures?'); assert.deepEqual(item.choices, [ACCEPT_WORK]); assert.equal(item.ask.need, 'Who takes the pictures?'); await answer(w, { choice: ACCEPT_WORK }); assert.equal(w.t().stage, 'built'); assert.equal(w.runner.calls.length, 0);
 });
 test('JB\'s decision counts right after a restart, before any turn has run', async () => {
@@ -84,6 +84,51 @@ test('a bot cannot name its own option like an answer of the company', async () 
   const card = { after: (o) => fs.writeFileSync(path.join(dirOf(o), 'double-check.json'), JSON.stringify({ result: 'blocked', summary: 's', question: 'Which layout?', options: [{ label: ACCEPT_WORK, means: 'Continue the check with the current layout.' }, { label: 'Stop', means: 'x' }], recommended: ACCEPT_WORK, because: 'it is close.' })) };
   const w = await world({ script: plays({ 'double-check': [card, 'hang'] }) }); await w.go(); const item = open(w.store.get())[0]; assert.equal(item.choices.length, 3); assert.equal(item.choices[2], ACCEPT_WORK);
   await answer(w, { choice: item.ask.recommended }); assert.equal(steps(w, 'double-check').length, 2, 'the check goes on'); assert.notEqual(w.t().stage, 'built');
+});
+const planFile = (w) => path.join(w.t().worktree, '.superpowers/company/OE-1/plan.md');
+const NO = { verdict: 'CHANGES' }; const stuck = (more = {}) => plays({ 'review-plan': [NO, NO, NO, 'hang'], ...more });
+// A card as the first form had it: no plan or commit named, no option that says what it does.
+const older = (st) => { const d = st.door.at(-1); delete d.ask.v; delete d.ask.of; for (const o of d.ask.options) delete o.act; };
+for (const when of ['before', 'after']) test(`a hold that lands just ${when} a card is withdrawn stays in force`, async () => {
+  const w = await world({ script: stuck() }); await w.go(); await w.d.takeOver('t1'); fs.writeFileSync(planFile(w), '# another plan\n');
+  const real = w.store.update; let held = null;
+  const land = async () => { held = w.d.hold('t1', { kind: 'taken-away', question: 'reassigned', choices: ['Carry on with it', 'Drop it'] }); while (!(w.t().waiting?.hold && w.store.get().door.some((d) => d.kind === 'taken-away' && d.id === w.t().waiting.door))) await new Promise((r) => setImmediate(r)); };
+  w.store.update = async (fn) => {
+    const probe = structuredClone(w.store.get()); if (!held) fn(probe); const goes = !held && probe.door[0].answer?.gone;
+    if (goes && when === 'before') { w.store.update = real; await land(); } const r = await real(fn); if (goes && when === 'after') { w.store.update = real; await land(); } return r;
+  };
+  await w.d.giveBack('t1'); await w.drain(); w.store.update = real; await held;
+  assert.equal(w.t().waiting?.hold, 'taken-away'); assert.deepEqual(open(w.store.get()).map((d) => d.kind), ['taken-away']); assert.equal(steps(w, 'review-plan').length, 3, 'no bot starts');
+  await answer(w, { choice: 'Carry on with it' }); assert.equal(steps(w, 'review-plan').length, 4, 'then the new plan is reviewed');
+});
+test('"Finish without screenshots" covers the version the card was about, and not one JB made after it', async () => {
+  const w = await world({ script: plays({ implement: [page], 'double-check': [noShots(), noShots()] }) }); await w.go(); await w.d.takeOver('t1'); fs.writeFileSync(path.join(w.t().worktree, 'src/pages/A.tsx'), 'export const A = 2;\n');
+  await answer(w, { choice: SKIP_PICTURES }); await w.d.giveBack('t1'); await w.drain(); assert.notEqual(w.t().stage, 'built'); assert.equal(steps(w, 'double-check').length, 2); assert.doesNotMatch(steps(w, 'double-check')[1].prompt, /finishes without pictures/);
+  assert.equal(open(w.store.get())[0].kind, 'pictures'); await answer(w, { choice: SKIP_PICTURES }); assert.equal(w.t().stage, 'built');
+});
+test('a choice about an old plan does not send the Senior to change the one JB wrote', async () => {
+  const w = await world({ script: stuck() }); await w.go(); await w.d.takeOver('t1'); fs.writeFileSync(planFile(w), '# another plan\n'); await answer(w, { choice: FOLLOW_CHECK, text: 'mind the phone' });
+  const n = steps(w, 'revise-plan').length; await w.d.giveBack('t1'); await w.drain(); assert.equal(steps(w, 'revise-plan').length, n); assert.equal(steps(w, 'review-plan').length, 4); assert.match(steps(w, 'review-plan')[3].prompt, /mind the phone/);
+});
+test('a card of the first form goes at a restart when the plan is not surely the one it was about', async () => {
+  const w = await world({ script: stuck() }); await w.go(); await w.store.update(older); await w.d.takeOver('t1'); const later = Date.now() / 1000 + 5; fs.writeFileSync(planFile(w), '# another plan\n'); fs.utimesSync(planFile(w), later, later);
+  await w.restart(plays({ 'review-plan': ['hang'] })); assert.equal(open(w.store.get()).length, 0); assert.deepEqual(w.t().waiting, { jb: true }); await w.d.giveBack('t1'); await w.drain(); assert.deepEqual(w.runner.calls.map((c) => c.step), ['review-plan']);
+});
+test('a card of the first form that is surely about this plan keeps its choices at a restart', async () => {
+  const w = await world({ script: stuck() }); await w.go(); await w.store.update(older); await w.restart(plays({ implement: ['hang'] })); assert.match(open(w.store.get())[0].ask.of.plan, /^[0-9a-f]{64}$/);
+  await answer(w, { choice: KEEP_PLAN }); assert.deepEqual(w.runner.calls.map((c) => c.step), ['implement']);
+});
+for (const [sure, name] of [[true, 'counts'], [false, 'is asked for again when the commit is newer']]) test(`an acceptance given on a card of the first form, just before a restart, ${name}`, async () => {
+  const w = await world({ script: plays({ 'double-check': [{ verdict: 'issues', result: 'blocked', question: 'Good enough?' }] }) }); await w.go(); await w.store.update((st) => { older(st); st.door[0].raisedAt += sure ? 3000 : -60000; st.door[0].answer = { text: null, choice: ACCEPT_WORK, at: 1 }; });
+  await w.restart(plays({ 'double-check': ['hang'] })); await w.drain(); assert.equal(w.t().stage === 'built', sure); assert.equal(w.runner.calls.length, sure ? 0 : 1);
+});
+test('an option a bot wrote on a card of the first form stays words', async () => {
+  const w = await world({ script: plays({ 'double-check': [{ verdict: 'issues', result: 'blocked', question: 'Which?' }] }) }); await w.go(); await w.store.update((st) => { older(st); st.door[0].raisedAt += 3000; st.door[0].ask.options = [{ label: ACCEPT_WORK, means: 'Go on with the check.' }, { label: 'Stop', means: 'x' }]; st.door[0].answer = { text: null, choice: ACCEPT_WORK, at: 1 }; });
+  await w.restart(plays({ 'double-check': ['hang'] })); await w.drain(); assert.deepEqual(w.runner.calls.map((c) => c.step), ['double-check']);
+});
+test('two options of a bot never become one', () => {
+  const same = `${ACCEPT_WORK} (as the bot means it)`; const c = botAsk({ options: [{ label: same, means: 'one' }, { label: ACCEPT_WORK, means: 'two' }, { label: 'Other', means: 'three' }], recommended: ACCEPT_WORK, because: 'b' });
+  assert.equal(new Set(c.options.map((o) => o.label.toLowerCase())).size, 3); assert.equal(c.options.find((o) => o.label === c.recommended).means, 'two');
 });
 test('a decision counts for the plan the card was about, and a plan that JB replaced by hand is reviewed', async () => {
   const no = { verdict: 'CHANGES' }; const w = await world({ script: plays({ 'review-plan': [no, no, no, 'hang'] }) }); await w.go(); const item = open(w.store.get())[0]; assert.match(item.ask.of.plan, /^[0-9a-f]{64}$/);

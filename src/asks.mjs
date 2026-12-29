@@ -15,6 +15,7 @@ export const FIX_WORK = 'Fix what it found';
 // bot wrote never does, so what a bot calls its option decides nothing.
 const ACT = { [SKIP_PICTURES]: 'skip-pictures', [KEEP_PLAN]: 'keep-plan', [ACCEPT_WORK]: 'accept-work' };
 const own = (label, means) => ({ label, means, ...(ACT[label] ? { act: ACT[label] } : {}) });
+const ACCEPTED = 'No further check runs. The ticket moves to dev review with the work as it is now.';
 // The names the company's options have. A bot's option with such a name is shown as the bot's.
 const OURS = new Set([SKIP_PICTURES, TAKE_PICTURES, FOLLOW_CHECK, KEEP_PLAN, ACCEPT_WORK, FIX_WORK, 'Drop it', 'Drop the ticket', 'Try again'].map((x) => x.toLowerCase()));
 // The card's form. An open item with an older one gets a new card when the company starts.
@@ -25,18 +26,24 @@ export function actOf(item) {
   return item.ask?.options?.find((o) => o.label === choice)?.act ?? (item.kind === 'question' ? null : ACT[choice] ?? null);
 }
 
+// A card of an older form, whose options do not say what they do. In a bot's question only the option with the
+// company's own explanation is the company's: a bot could give its option the same name then.
+export const upgraded = (ask, kind, of) => ({ ...(ask ?? {}), v: CARD, ...(of ? { of } : {}), options: (ask?.options ?? []).map((o) => (ACT[o.label] && (kind !== 'question' || o.means === ACCEPTED) ? { ...o, act: ACT[o.label] } : o)) });
+
 // The card in a bot's result file. A bot wrote it, so every part is checked and cut to size, and a recommendation
 // counts only when it names one of the options.
 // → { why, options: [{ label, means }], recommended, because } | null when the file holds no more than a question
 export function botAsk(res) {
   if (!res || typeof res !== 'object') return null;
-  const options = []; const seen = new Set(); const named = (label) => (OURS.has(label.toLowerCase()) ? `${label} (as the bot means it)` : label);
+  const options = []; const seen = new Set(); const shown = new Map(); // the bot's name for an option → the name JB sees, which no other option has
   for (const o of Array.isArray(res.options) ? res.options : []) {
     const label = text(typeof o === 'string' ? o : o?.label, 80); if (!label || seen.has(label.toLowerCase()) || options.length === 4) continue;
-    seen.add(label.toLowerCase()); options.push({ label: named(label), means: text(o?.means, 400) });
+    const base = OURS.has(label.toLowerCase()) ? `${label} (as the bot means it)` : label; let name = base;
+    for (let n = 2; options.some((x) => x.label.toLowerCase() === name.toLowerCase()); n += 1) name = `${base} (${n})`;
+    seen.add(label.toLowerCase()); shown.set(label.toLowerCase(), name); options.push({ label: name, means: text(o?.means, 400) });
   }
   if (options.length === 1) options.length = 0; // one option is no choice: JB answers in words
-  const pick = named(text(res.recommended, 80)).toLowerCase(); const recommended = options.find((o) => o.label.toLowerCase() === pick)?.label ?? null;
+  const recommended = options.length ? shown.get(text(res.recommended, 80).toLowerCase()) ?? null : null;
   const why = text(res.why, 1500); const because = recommended ? text(res.because, 400) : '';
   return why || options.length ? { why, options, recommended, because } : null;
 }
@@ -91,14 +98,14 @@ export function askFor({ kind, question, step = null, facts = null, turn = null,
   if (kind === 'question') {
     const bots = facts?.result?.ask ?? null; const q = String(question ?? '').trim();
     // A question about finished work can always be ended by taking the work as it is: no further check runs then.
-    const options = [...(bots?.options ?? []), ...(step === 'double-check' ? [own(ACCEPT_WORK, 'No further check runs. The ticket moves to dev review with the work as it is now.')] : [])];
+    const options = [...(bots?.options ?? []), ...(step === 'double-check' ? [own(ACCEPT_WORK, ACCEPTED)] : [])];
     return card(options.length ? 'choose' : 'answer', q, bots?.why || (text(facts?.result?.summary, 700) !== text(q, 700) ? text(facts?.result?.summary, 700) : ''), options, bots?.recommended ?? null, bots?.because ?? '', 'answer');
   }
   if (kind === 'pictures') {
     const reason = text(facts?.noPictures, 500).replace(/[.\s]+$/, '');
     return card('approve', 'OK to finish this ticket without screenshots?',
       `The work was checked and no issue is open. Only the screenshots are missing${reason ? `: ${reason}` : ''}. So nobody has looked yet at how the change appears on screen.`,
-      [own(SKIP_PICTURES, 'The ticket moves to dev review now, and the bots do not ask for its screenshots again.'), { label: TAKE_PICTURES, means: `${Who} runs the whole check again and tries the screenshots once more. What you write below goes with it.` }, DROP],
+      [own(SKIP_PICTURES, 'The ticket moves to dev review now, with no screenshots of this version of the work.'), { label: TAKE_PICTURES, means: `${Who} runs the whole check again and tries the screenshots once more. What you write below goes with it.` }, DROP],
       SKIP_PICTURES, 'the check itself is done, and you can look at the screens yourself at dev review.', 'note');
   }
   if (kind === 'deadlock') {
