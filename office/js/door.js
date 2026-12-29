@@ -185,7 +185,7 @@ export function createDoor({ el, app }) {
     let r; try { r = await post('/api/door/answer', body); } finally { sending.delete(d.id); }
     if (r.ok) return void await app.refresh();
     // Not answered: his words come back to the card, or to the one that took its place while the answer was on its way.
-    const heir = drafts().refused(d, sent, [...made.values()].map((m) => m.d)); const now = heir ? made.get(heir.id).node : null; if (!now) return;
+    const heir = drafts().refused(d, sent, [...made.values()].filter((m) => m.d.id === d.id || m.node.querySelector('textarea')).map((m) => m.d)); const now = heir ? made.get(heir.id).node : null; if (!now) return;
     if (heir.id === d.id) lock(now, false); const b2 = now.querySelector('textarea'); if (b2 && sent) b2.value = drafts().draftOf(heir); now.querySelector('.err').textContent = `Not answered: ${r.why}`;
   });
 

@@ -19,7 +19,7 @@ test('a refused answer comes back to its card, else to the one that took its pla
   a.setCard(one, 'beside the title'); a.cardGone(one); const two = d('d2', 20); assert.equal(a.ofCard(two), 'beside the title'); const old = d('d0', 5); const other = d('d9', 30, { bot: 'taqa-2' });
   assert.equal(a.refused(one, 'the calendar icon', [old, two, other]).id, 'd2'); assert.equal(a.ofCard(two), 'the calendar icon\nbeside the title'); assert.equal(a.ofCard(old), ''); assert.equal(a.ofCard(other), '');
   a.cardGone(two); assert.equal(a.ofCard(d('d3', 40)), 'the calendar icon\nbeside the title');
-  const b = createDrafts(shelf()); assert.equal(b.refused(one, 'sent', [old]), null); b.setCard(one, 'late'); b.cardGone(one); assert.equal(b.ofCard(two), 'sent\nlate'); assert.equal(b.refused({ id: 'n', ticket: null, bot: null }, 'x', []), null);
+  const b = createDrafts(shelf()); assert.equal(b.refused(one, 'sent', [old]), null); b.setCard(one, 'late'); b.cardGone(one); assert.equal(b.ofCard(two), 'sent\nlate'); assert.equal(b.refused({ id: 'n', ticket: null, bot: null }, 'x', []), null); assert.equal(b.refused(one, '', [two]), null, 'a button without words says nothing on another card');
 });
 test('a browser that keeps nothing, or keeps rubbish, still has the drafts of this visit', () => {
   for (const store of [null, { getItem: () => { throw new Error('no'); }, setItem: () => { throw new Error('no'); }, removeItem() {} }, { ...shelf(), getItem: () => '{broken' }, { ...shelf(), getItem: () => '[1]' }]) { const a = createDrafts(store); assert.equal(a.get('x'), ''); a.set('x', 'words'); assert.equal(a.get('x'), 'words'); }
