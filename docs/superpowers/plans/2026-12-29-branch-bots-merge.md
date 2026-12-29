@@ -1,4 +1,4 @@
-# The Development Claude Solves Conflicts: Implementation Plan (v2)
+# The Development Claude Solves Conflicts: Implementation Plan (v3)
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -48,7 +48,9 @@ A solution **applies** to (development, ticket) when the conflicted paths and al
 
 ## The checks
 
-`land.checks` in the settings, for `oxygenrx-frontend`: Types `node_modules/.bin/tsc -b`, Tests `node_modules/.bin/vitest related --run {files}` (`{files}`: the solved and the extra files). The company runs them in the merge folder, with `sandboxed()`, no network, under `cfg.heavyLock`, inside the job's slot. The record is `{ tree, list: [{ name, ok: true | false | null, said }] }`; `null` is "could not be run", and it counts as not passed. Only a record whose `tree` is the merge's tree is shown as a result.
+`land.checks` in the settings is a list of `{ name, run: [argument, …] }`. For `oxygenrx-frontend`: Types `["node_modules/.bin/tsc", "-b"]`, Tests `["node_modules/.bin/vitest", "related", "--run", "{files}"]`. The argument `{files}` stands for the solved and the extra files that are in the tree, one argument each; nothing goes through a shell. `loadConfig()` checks the list (a name, at least one argument, text only) and hands it on; it refuses a wrong one with a sentence that names the field. No list, or an empty one, means "no check is set up": the card says so and recommends nothing.
+
+The company never checks the folder the bot worked in, because generated or ignored files there could make a check pass that the merge itself would fail. For every check, the first and each later one, it lays the tree that would be sent into a new folder of its own (`<stateDir>/merges/<solve>/check`), with packages from the company's cache and the safe settings keys, and nothing else. Laying and running happen inside one slot of `admission`, with `sandboxed()`, no network, under `cfg.heavyLock`; the folder goes afterwards. The record is `{ tree, list: [{ name, ok: true | false | null, said }] }`; `null` is "could not be run", and it counts as not passed. Only a record whose `tree` is the merge's tree is shown as a result.
 
 - Red or `null`: the bot gets the last lines and one more turn, within its three. Still red: the card says so, and no way is recommended.
 - On the press, when the merged tree is not the checked one: laid again, checked again, then written. If a check is not as good as on the card JB pressed, nothing is written and he is asked again.
@@ -75,21 +77,22 @@ A solution **applies** to (development, ticket) when the conflicted paths and al
 - `makeMerge(at, { development, tip, branch, solution })`; `impure()` uses `applied()` with `approved.solution`
 - `work.candidate(at, { development, tree, solution, published }) → [problem]`: private paths, lines that look like a secret key and stand in neither side's version, and the dependency and manifest rules of `problems()`, all on the tree that would be sent
 
-- [ ] Tests, each with a made-up repository: `a solution applies while its entries are the same, wherever development moved`; `it is void when one of its files moved, also when only the mode did`; `it is void when another file conflicts too`; `two solutions of the same commit do not share an approval` (approve one, put the other on the card and in the plan: `begin()` refuses, `write()` refuses); `a press from an old tab is refused`; `a merge whose tree is not the automatic merge plus the approved solution is not written` (one byte more in a solved file: `refused: true`, the remote unchanged); `a rename, a deletion, a binary file, a link, a mode change, a private and a dependency file are left to JB, each with its reason`; `a made-up secret line in an ordinary source file, and a nested package.json that takes a published package from a folder, are problems of the candidate`.
+- [ ] Tests, each with a made-up repository: `a solution applies while its entries are the same, wherever development moved`; `it is void when one of its files moved, also when only the mode did`; `it is void when another file conflicts too`; `begin() refuses a plan whose solution identity is not the one on the live card`; `write() refuses another solution under the approved identity, and a commit with another tree` (it computes the identity from the solution it is given, and does not take the caller's word for it); `a press from an old tab is refused`; `a merge whose tree is not the automatic merge plus the approved solution is not written` (one byte more in a solved file: `refused: true`, the remote unchanged); `a rename, a deletion, a binary file, a link, a mode change, a private and a dependency file are left to JB, each with its reason`; `a made-up secret line in an ordinary source file, and a nested package.json that takes a published package from a folder, are problems of the candidate`.
 - [ ] Run, see them fail. Implement with a temporary index: `read-tree <auto tree>`, `update-index -z --index-info`, `write-tree`. A blob that is missing makes the solution stale.
 - [ ] Run, see them pass; run `test/merge*.test.mjs`, `test/landing*.test.mjs`. Commit `feat: a merge can carry an approved solution of its conflicts`.
 
 ### Task 2: The merge folder
 
-**Files:** create `src/mergedir.mjs`; modify `src/git.mjs` (split `dependencies()` into `installed({ repoCfg, repo, git, base, deps })`, which fills the cache, and `copyModules(...)`; `git` is the directory whose objects hold `base`); test `test/mergedir.test.mjs`.
+**Files:** create `src/mergedir.mjs`; modify `src/config.mjs` (`land.checks`), `docs/setup.md` section 6, `src/git.mjs` (split `dependencies()` into `installed({ repoCfg, repo, git, base, deps })`, which fills the cache, and `copyModules(...)`; `git` is the directory whose objects hold `base`); test `test/mergedir.test.mjs`, `test/config.test.mjs`.
 
 **Produces:** `createMergeDir({ cfg, merge, setup })` →
 - `room() → null | why`: free space where the folder and the package cache lie: 3 GB when a copy there shares its blocks (tried with one small file, `cp --reflink=always`), else twice the size of the packages and 1 GB
-- `lay(at, { solve, code, development, tip, solution, repoCfg }) → { ok, dir } | { ok: false, why, retry }`, in `<stateDir>/merges/<solve>/`; a folder that was laid for the same inputs is used again
+- `lay(at, { solve, code, development, tip, repoCfg }) → { ok, dir } | { ok: false, why, retry }`: the bot's folder, `<stateDir>/merges/<solve>/work`; one that was laid for the same inputs is used again
+- `check(at, { solve, tree, files, repoCfg }) → { tree, list: [{ name, ok, said }] }`: a new folder with exactly that tree, the commands of `land.checks` in it, and the folder removed
 - `collect(at, { dir, development, tip, named: [path] }) → { ok, solution, tree } | { ok: false, wrong: [sentence] }`
 - `sweep(live: Set<solve>)`: removes every other folder
 
-- [ ] Tests: `the folder holds the automatic merge, one commit of its own, and no way to JB's repository` (no `.git` file, no alternates, no remote); `packages come from development's own lockfile`; `only the safe keys of the settings file are in it`; `an unnamed change, a link, a repository inside, a dependency file, a path that leads out: each is named in the answer`; `a marker left behind is found, also with another label` (a line that starts with seven `<`, `|` or `>`, or is seven `=`, and stands in neither side's version); `a tracked file that an ignore rule matches is kept, and what the bot's tools generated is not taken`; `a hook, a filter or a setting the bot wrote into the folder's own .git does not run when the company reads it back`; `sweep follows no link out of the folder`.
+- [ ] Tests: `the folder holds the automatic merge, one commit of its own, and no way to JB's repository` (no `.git` file, no alternates, no remote); `packages come from development's own lockfile`; `only the safe keys of the settings file are in it`; `an unnamed change, a link, a repository inside, a dependency file, a path that leads out: each is named in the answer`; `a marker left behind is found, also with another label` (a line that starts with seven `<`, `|` or `>`, or is seven `=`, and stands in neither side's version); `a tracked file that an ignore rule matches is kept, and what the bot's tools generated is not taken`; `a hook, a filter or a setting the bot wrote into the folder's own .git does not run when the company reads it back`; `sweep follows no link out of the folder`; `a module the bot generated, ignored by git and missing from the tree, does not make the check pass` (a solved file imports it: the check is red); `the commands come from loadConfig: with a list, with an older config that has none, with an empty list, with a wrong one`; `{files} becomes one argument for each file, also with a space or a leading dash in its name` (after `--` or as `./name`).
 - [ ] Implement `lay`: `checkout-index` from a temporary index of the automatic tree, then `git init` and one commit there, before any bot has been in it. Under `.superpowers/<CODE>/`: `ticket.diff` and `development.diff` (each side against the merge base, only the conflicted files) and `log.txt` (the commits of both sides that touched them).
 - [ ] Implement `collect`: the temporary index starts as the exact automatic tree, so tracked files stay whatever an ignore rule says; `add -A` with the company's bare repository as git directory and the folder as work tree; an excludes file with `.superpowers/` and `node_modules`; `write-tree`; `diff-tree` against the automatic tree. The folder's own `.git` is never read.
 - [ ] Run, pass, commit `feat: a folder of the company's own where a merge is solved`.
@@ -101,7 +104,7 @@ A solution **applies** to (development, ticket) when the conflicted paths and al
 **Produces:**
 - `dispatcher.job(botId, { ticket, solve, step, prepare, prompt, session, onSession }) → { ok, attempt } | { ok: false, busy, why }`: admits first (`kind: 'job'`, one process for the bot), then calls `prepare(attempt)` inside that slot, then `runner.startTurn` and `wire`, so its feed, its cost and "Interrupt" work as for every bot. A `prepare` that fails gives the slot back.
 - `dispatcher.slot(botId, { ticket, solve }, fn)`: the same slot without a turn, for the checks.
-- The attempt record is `{ kind: 'job', bot, ticket, solve, receipt }`. The end of a turn writes `receipt: { ok, error }` in one update; the landing takes it and deletes the record. `recover()` keeps a job's record that has a receipt and drops one that has none.
+- The attempt record is `{ kind: 'job', bot, ticket, solve, receipt }`. The end of a turn writes `receipt: { ok, error }` in one update. The landing deletes the record in the same update that changes `land.solve` because of it, so a receipt counts once, and a stop of the company in between only makes it be read again. `recover()` keeps a job's record that has a receipt and drops one that has none.
 - `dispatcher.stopJob(solve)`: stops its attempts and returns when their processes are gone.
 - `solveBrief({ code, title, ticketText, conflicts, development, run, preamble, said, wrong, result, nickname }) → string`
 
@@ -124,7 +127,11 @@ or `{ "outcome": "question", … }` in the form `botAsk` reads already.
 
 - `look()`: a conflict without problems that is not `unsolvable`: when `land.solution` applies and its checks are of that tree, the `solved` card; else `solve`.
 - `solve`, no attempt: `job()` with `lay` as its `prepare`. The attempt is written into `land.solve` in the same update that admits it.
-- `solve`, an attempt with a receipt: read only when `land.gen`, `solve.id` and `solve.attempt` are the ones of the receipt; anything else is dropped unread. Then `collect`, `work.candidate`, the checks in a `slot`, and the `solved` card in one update that compares `gen`, `id` and `attempt` once more. What is wrong goes back to the same conversation, at most three turns in a round. A question: the card `merge-question`.
+- `solve`, an attempt with a receipt. First, `land.gen`, `solve.id` and `solve.attempt` have to be the ones of the receipt; anything else is dropped unread. Then:
+  - `ok: false` with `stopped` or `busy` (JB interrupted it, a hold, the PC): the result file is not read, no try is counted, the bot starts again when it may.
+  - `ok: false` with anything else: the result file is not read, a try is counted, the next turn is told what went wrong.
+  - `ok: true`: the result file is read, at most 64 KB, only as an ordinary file inside the bot's folder with no link on the way (`readCapped`). None, or one that is not in the form asked for, is a wrong result.
+- A read result goes through `collect`, `work.candidate`, `check` in a `slot`, and the `solved` card in one update that compares `gen`, `id` and `attempt` once more. What is wrong goes back to the same conversation, at most three turns in a round. A question: the card `merge-question`.
 - `solve`, an attempt without a receipt that no process holds: started again, no try counted.
 - A round never waits for the bot: `solve` returns `'wait'`, and the end of the turn pokes the landing.
 - Leaving `solve`, whatever the reason ("Send it back", `unland`, `withdrawn`, `done`, a merge by hand, new inputs): the state changes first; then the loop calls `stopJob` for every solve no ticket names any more, waits for it, and only then `sweep`.
@@ -143,7 +150,7 @@ or `{ "outcome": "question", … }` in the form `botAsk` reads already.
 
 An option of the bot carries no `act`, whatever its label is ("Send it back" of a bot stays the bot's); `recover()` treats `merge-question` as a question when it upgrades cards.
 
-- [ ] Tests, one for each line above and for each line of Review Focus, with the played bot of `test/helpers/world.mjs`; the five rows of the table through real HTTP requests; `a file development changed, which a solved file imports, turns the tests red after the press: nothing is written`; `a check that cannot be run is not a pass`; `a leftover result and a stop make no card`; `a late end after "Send it back", and after a merge by hand, makes no card`; plus `one press after a solved conflict: the branch and the merge are at the address, and the merge holds the solution`; `a second ticket of the repository goes on while the bot solves the first`.
+- [ ] Tests, one for each line above and for each line of Review Focus, with the played bot of `test/helpers/world.mjs`; the five rows of the table through real HTTP requests; `a file development changed, which a solved file imports, turns the tests red after the press: nothing is written`; `a check that cannot be run is not a pass`; `a leftover result makes no card`; `a good result of the current attempt, and then a stop: no card, also after a restart`; `a receipt is consumed once, with the change it causes`; `a result file that is a link is not read`; `a late end after "Send it back", and after a merge by hand, makes no card`; plus `one press after a solved conflict: the branch and the merge are at the address, and the merge holds the solution`; `a second ticket of the repository goes on while the bot solves the first`.
 - [ ] Implement, run, commit `feat: conflicts with development go to the Development Claude`.
 
 ### Task 5: What JB sees
@@ -162,6 +169,7 @@ The card (`kind: 'solved'`):
 ### Task 6: Docs, demo, and the real office
 
 - [ ] The demo ticket that conflicts is solved by the played bot. `docs/setup.md` section 6 and the spec's lines on conflicts say what is built. Commit.
+- [ ] `land.checks` goes into JB's settings for `oxygenrx-frontend`, after a copy of the file; both commands are run once by hand in a check folder of `development` itself, and their time is written down here.
 - [ ] The whole suite, the page checks, then Codex's double check. Then the restart; watch the two real tickets reach their cards. Nothing is pressed for JB.
 
 ## Not in this plan
@@ -171,3 +179,7 @@ The pull request and the QA brief after the merge; the QA Claude's merge into `q
 ## After the review of v1
 
 All seven blocking points are taken over: one solution identity in every place (1); git's typed records and whole entries (2); the landing's safety rules on the tree that is sent (3); checks run by the company and tied to a tree (4); the slot before the folder (5); receipts, attempts and generations for a job (6); a table of what each answer does (7). Both suggestions too: the design document is named, and a tracked file under an ignore rule has its test.
+
+## After the review of v2
+
+All three blocking points are taken over: the check commands come through `loadConfig()`, and no list means no recommendation (1); every check runs in a new folder that holds exactly the tree that would be sent (2); a result is read only behind a receipt with `ok: true`, as an ordinary file, and the receipt is consumed with the change it causes (3). The suggestion too: `begin()` and `write()` have their own tests.
