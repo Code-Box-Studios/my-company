@@ -308,7 +308,7 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
     let a = actors.get(id); if (a) return a;
     const look = lookOf(who); const mesh = makeFigure(look, mats.figure); mesh.userData.id = id; scene.add(mesh);
     const el = document.createElement('button'); el.className = 'tag'; el.type = 'button'; el.tabIndex = -1; el.setAttribute('aria-hidden', 'true'); el.dataset.id = id;
-    el.style.setProperty('--c', look.colour); el.addEventListener('click', () => onPick({ type: 'actor', id })); labels.append(el);
+    el.style.setProperty('--c', look.colour); el.addEventListener('click', () => onPick({ type: 'actor', id })); el.addEventListener('pointerenter', () => aimCard(el)); labels.append(el);
     a = { id, mesh, look, x: 0, y: 0, z: 0, facing: 0, route: [], spot: null, placed: false, el, phase: (hash(id) % 628) / 100, text: '' };
     actors.set(id, a); return a;
   }
@@ -328,15 +328,28 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
   }
   // What somebody on a break does. Until it has arrived it is on its way there.
   const doing = (a) => (!a?.spot?.doing ? null : a.spot.loop || a.route.length <= 1 ? a.spot.doing : `off to ${a.spot.where ?? 'a break'}`);
-  // A name over a head: the bot's colour as a dot, its short name, and the code of its ticket when it has one. What
-  // it does is a second line that the pointer opens. Its width is reckoned from the text, so that no frame has to
-  // ask the page for it.
-  function label(a, name, sub, cls, code = '') {
-    const text = `${name}\n${sub}\n${cls}\n${code}`; if (text === a.text) return; a.text = text;
+  // A name over a head: the bot's colour as a dot, its short name, and the code of its ticket when it has one. The
+  // chip never changes its shape. Under the pointer a card opens beside it: who this is, what it does, and its ticket
+  // or folder ({ head, state, code, note, mono }). The chip's width is reckoned from the text, so that no frame has
+  // to ask the page for it.
+  function label(a, name, cls, code, card) {
+    const text = JSON.stringify([name, cls, code, card]); if (text === a.text) return; a.text = text;
     a.tw = String(name).length * 6.2 + 26 + (code ? String(code).length * 5.8 + 8 : 0);
-    a.el.className = `tag ${cls}${a.mini ? ' mini' : ''}`;
+    a.el.className = `tag ${cls}${a.mini ? ' mini' : ''}${a.el.classList.contains('below') ? ' below' : ''}`;
     const part = (tag, c, words) => { const e = document.createElement(tag); if (c) e.className = c; if (words != null) e.textContent = words; return e; };
-    a.el.replaceChildren(part('i'), part('span', 'nm', name), ...(code ? [part('span', 'tk', code)] : []), ...(sub ? [part('small', '', sub)] : []));
+    const tip = part('span', 'tip'); tip.append(part('b', '', card.head));
+    if (card.state) { const st = part('span', 'st'); st.append(part('i'), part('span', '', card.state)); tip.append(st); }
+    if (card.note) { const on = part('span', `on${card.mono ? ' mono' : ''}`); if (card.code) on.append(part('code', '', card.code)); on.append(part('span', '', card.note)); tip.append(on); }
+    a.el.replaceChildren(part('i'), part('span', 'nm', name), ...(code ? [part('span', 'tk', code)] : []), tip);
+  }
+  // Where the card opens: over the chip, or under it when the chip is near the top of the window; and moved
+  // sideways as far as it takes to stay clear of the window's edges and of the side panels.
+  function aimCard(el) {
+    const tip = el.querySelector('.tip'); if (!tip) return; const r = el.getBoundingClientRect(); const w = tip.offsetWidth; const cx = r.left + r.width / 2;
+    const edge = (id, side) => { const p = document.getElementById(id)?.getBoundingClientRect(); return p && p.width && p.right > 0 && p.left < window.innerWidth ? p[side] : null; };
+    const lo = Math.max(8, (edge('left', 'right') ?? 0) + 8); const hi = Math.min(window.innerWidth - 8, (edge('right', 'left') ?? window.innerWidth) - 8);
+    const dx = hi - lo < w ? 0 : Math.max(lo - (cx - w / 2), Math.min(0, hi - (cx + w / 2)));
+    el.style.setProperty('--dx', `${Math.round(dx)}px`); el.classList.toggle('below', r.top - tip.offsetHeight < 76);
   }
 
   function sync() {
@@ -362,9 +375,8 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
       else s = pickOf(co?.touch, team * 2 + (b.role === 'junior' ? 1 : 0));
       if (s) send(a, s);
       if (b.status === 'working' && s?.screen != null) lit.set(s.screen, a.look.colour);
-      // the ticket's code stands in the name already; the second line says only what the bot does
-      const words = b.status === 'working' ? b.step ?? '' : b.status === 'door' ? 'waits for you' : b.status === 'waiting' ? ['break', doing(a)].filter(Boolean).join(' · ') : [b.phase > 1 ? `phase ${b.phase}` : 'break', doing(a)].filter(Boolean).join(' · ');
-      label(a, shortName(b), words, b.status === 'door' ? 'need' : b.status, t?.code ?? '');
+      const how = b.status === 'working' ? ['Working', b.step] : b.status === 'door' ? ['Waits for you'] : [b.status !== 'waiting' && b.phase > 1 ? `Starts in phase ${b.phase}` : 'On a break', doing(a)];
+      label(a, shortName(b), b.status === 'door' ? 'need' : b.status, t?.code ?? '', { head: b.nickname ? `${b.nickname} · ${b.title ?? ''}` : b.title ?? shortName(b), state: how.filter(Boolean).join(' · '), code: t?.code ?? '', note: t ? t.title ?? '' : '' });
     }
     // sessions JB runs by hand: visitors of their company
     const count = {};
@@ -374,11 +386,12 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
       const R = h.repo ? spots.repo[h.repo] : null;
       const rest = h.working ? null : [...co.game].reverse().find((x) => !used.has(x)) ?? co.spare[n % co.spare.length]; if (rest) used.add(rest);
       send(a, h.working ? (n <= 6 ? co.touch[12 - n] : co.spare[(n - 7) % co.spare.length]) : rest);
-      label(a, `${h.kind === 'codex' ? 'Codex' : 'Claude'} by hand`, [String(h.cwd ?? '').split('/').filter(Boolean).at(-1), h.working ? 'working' : 'idle', R ? '' : ''].filter(Boolean).join(' · '), 'hand');
+      const engine = h.kind === 'codex' ? 'Codex' : 'Claude';
+      label(a, `${engine} by hand`, `hand${h.working ? ' working' : ''}`, '', { head: `A ${engine} session you run yourself`, state: h.working ? 'Working' : 'Idle', note: String(h.cwd ?? '').split('/').filter(Boolean).at(-1) ?? '', mono: true });
     }
     // JB, and CodeRabbit beside the PR checker
-    const ceo = actor('ceo', { id: 'ceo' }); send(ceo, spots.ceo.seat); label(ceo, 'CEO JB', (state.door ?? []).some((d) => d.blocking) ? 'is needed' : '', '');
-    if (spots.co[home]?.rabbit) { const r = actor('coderabbit', { id: 'coderabbit' }); seen.add('coderabbit'); send(r, spots.co[home].rabbit); label(r, 'CodeRabbit', 'PR reviews start in phase 4', ''); }
+    const ceo = actor('ceo', { id: 'ceo' }); send(ceo, spots.ceo.seat); const asks = (state.door ?? []).filter((d) => d.blocking).length; label(ceo, 'CEO JB', '', '', { head: 'You, at your desk', state: asks ? `${asks} wait${asks > 1 ? '' : 's'} for you` : 'Nobody waits for you' });
+    if (spots.co[home]?.rabbit) { const r = actor('coderabbit', { id: 'coderabbit' }); seen.add('coderabbit'); send(r, spots.co[home].rabbit); label(r, 'CodeRabbit', '', '', { head: 'CodeRabbit', state: 'Its PR reviews start in phase 4' }); }
     for (const id of [...actors.keys()]) if (!seen.has(id)) retire(id);
     // screens light up while their bot's turn runs
     const sm = world.screens; const c = new THREE.Color(); let changed = false;

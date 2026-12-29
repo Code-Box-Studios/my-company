@@ -262,22 +262,36 @@ select option { background:#1a1d30; color:var(--ink); }
 #views .drawer-btn { display:none; }
 
 /* names over the figures */
-/* A name over a head: one quiet chip for everybody. The dot is the bot's own colour, the same as its figure and its
-   portrait. What the bot does is a second line that the pointer opens. */
-.tag { position:absolute; transform:translate(-50%,-100%); display:inline-grid; grid-template-columns:auto auto auto; align-items:center; column-gap:5px; min-height:20px; padding:0 9px 0 6px; border:none; border-radius:10px; white-space:nowrap; text-align:left; pointer-events:auto; cursor:pointer; font-size:10.5px; line-height:1; font-weight:600; color:rgba(238,240,250,.9); background:rgba(16,18,34,.64); box-shadow:0 1px 4px rgba(0,0,0,.28); }
-.tag i { width:7px; height:7px; border-radius:50%; background:var(--c, #9aa3c7); box-shadow:0 0 0 1.5px rgba(255,255,255,.62); }
+/* A name over a head: one quiet chip for everybody, which never changes its shape. The dot is the bot's own colour,
+   the same as its figure and its portrait. Under the pointer a card opens beside the chip and says the rest. */
+.tag { position:absolute; transform:translate(-50%,-100%); display:inline-flex; align-items:center; gap:5px; height:20px; padding:0 9px 0 6px; border:none; border-radius:10px; white-space:nowrap; text-align:left; pointer-events:auto; cursor:pointer; font-size:10.5px; line-height:1; font-weight:600; color:rgba(238,240,250,.9); background:rgba(16,18,34,.64); box-shadow:0 1px 4px rgba(0,0,0,.28); transition:background .12s, box-shadow .12s; }
+.tag > i { flex:none; width:7px; height:7px; border-radius:50%; background:var(--c, #9aa3c7); box-shadow:0 0 0 1.5px rgba(255,255,255,.62); }
 .tag .tk { font:600 9.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color:rgba(255,255,255,.7); padding-left:6px; border-left:1px solid rgba(255,255,255,.22); }
-.tag small { display:none; grid-column:1 / -1; padding:1px 0 5px 12px; font-weight:500; font-size:9.5px; line-height:1.2; color:rgba(238,240,250,.78); }
 .tag.working { color:#fff; background:rgba(16,18,34,.86); }
 .tag.working .tk { color:var(--accent); }
 .tag.need { color:#fff; background:var(--red); z-index:2; }
 .tag.need .tk { color:#fff; border-left-color:rgba(255,255,255,.4); }
-.tag.hand { outline:1px dashed rgba(255,255,255,.55); outline-offset:-1px; }
-.tag:hover { z-index:5; color:#fff; background:rgba(16,18,34,.95); }
+.tag.hand { box-shadow:inset 0 0 0 1px rgba(255,255,255,.3), 0 1px 4px rgba(0,0,0,.28); }
+.tag:hover { z-index:5; color:#fff; background:#181b31; box-shadow:0 0 0 1.5px var(--c, var(--accent)), 0 4px 14px rgba(0,0,0,.4); }
 .tag.need:hover { background:var(--red); }
-.tag:hover small { display:block; }
-.tag.mini:not(:hover) { grid-template-columns:auto; justify-items:center; width:20px; padding:0; border-radius:50%; }
+.tag.mini:not(:hover) { justify-content:center; width:20px; padding:0; border-radius:50%; }
 .tag.mini:not(:hover) > :not(i) { display:none; }
+.tag .tip { position:absolute; left:50%; bottom:calc(100% + 9px); transform:translate(calc(-50% + var(--dx, 0px)), 4px); display:grid; gap:4px; width:max-content; min-width:150px; max-width:270px; padding:10px 12px 11px; border:1px solid rgba(255,255,255,.16); border-radius:11px; background:#181b31; box-shadow:0 14px 34px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.3); text-align:left; white-space:normal; font-weight:500; line-height:1.3; pointer-events:none; opacity:0; visibility:hidden; transition:opacity .12s, transform .12s, visibility 0s .12s; }
+.tag:hover .tip { opacity:1; visibility:visible; transform:translate(calc(-50% + var(--dx, 0px)), 0); transition-delay:0s; }
+.tag.below .tip { bottom:auto; top:calc(100% + 9px); transform:translate(calc(-50% + var(--dx, 0px)), -4px); }
+.tag.below:hover .tip { transform:translate(calc(-50% + var(--dx, 0px)), 0); }
+.tag .tip::after { content:''; position:absolute; left:calc(50% - var(--dx, 0px)); top:100%; width:9px; height:9px; margin:-5px 0 0 -5px; transform:rotate(45deg); background:#181b31; border:solid rgba(255,255,255,.16); border-width:0 1px 1px 0; }
+.tag.below .tip::after { top:0; border-width:1px 0 0 1px; }
+.tip b { font-size:12px; font-weight:650; color:#fff; }
+.tip .st { display:flex; align-items:center; gap:7px; font-size:11px; color:var(--dim); }
+.tip .st i { flex:none; width:6px; height:6px; border-radius:50%; background:#7d84a3; }
+.tag.working .tip .st i { background:var(--green); box-shadow:0 0 0 3px rgba(79,214,156,.18); }
+.tag.need .tip .st i { background:var(--red); box-shadow:0 0 0 3px rgba(255,93,93,.2); }
+.tip .on { display:flex; align-items:baseline; gap:7px; min-width:0; margin-top:4px; padding-top:7px; border-top:1px solid rgba(255,255,255,.1); font-size:11px; color:rgba(238,240,250,.88); }
+.tip .on code { flex:none; font:600 10px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; color:var(--accent); }
+.tip .on span { min-width:0; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.tip .on.mono span { font:500 10.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap:anywhere; color:var(--dim); }
+@media (prefers-reduced-motion: reduce) { .tag, .tag .tip { transition:none; } .tag .tip, .tag.below .tip { transform:translate(calc(-50% + var(--dx, 0px)), 0); } }
 
 /* brand: what the company is doing */
 #brand .stats span { white-space:nowrap; }
