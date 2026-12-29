@@ -8,9 +8,10 @@ import { roleBadge } from './badge.js';
 import { codeHtml } from './code.js';
 import { displayName, dutyOf } from './ceo-screen.js';
 import { avatar } from './avatar.js';
+import { waitsFor } from './waits.js';
 import { pickField } from './pick.js';
 
-const STATUS = { working: ['Working', ''], idle: ['On a break', 'idle'], waiting: ['Waits for its team', 'wait'], door: ['Waits for you', 'need'] };
+const STATUS = { working: ['Working', ''], idle: ['On a break', 'idle'], waiting: ['Waits', 'wait'], door: ['Waits for you', 'need'] };
 const SENT = { waiting: 'waits to be delivered', sent: 'delivered', acked: 'read', failed: 'not delivered' };
 const HOW = { now: 'Sent. The bot is in the middle of a turn: it reads this when the command it runs has ended, and replies before it goes on. A long test run can take minutes. Interrupt stops the turn so that it reads it at once.', started: 'Sent. A turn has started to read it.', queued: 'Sent.', answered: 'Sent. That answered its question at the door.' };
 const clock = (ms) => (ms ? new Date(ms).toTimeString().slice(0, 5) : '');
@@ -19,7 +20,7 @@ const lasted = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return s 
 const SKELETON = `
   <div class="bp-head"><span data-av></span><div class="id"><div class="nm"><span data-name></span><span data-badge></span></div><div class="role" data-role></div></div>
     <button class="x" data-close aria-label="Close this panel and go back to the office">×</button></div>
-  <div class="bp-now"><div class="line"><span class="st" data-status></span><span class="what" data-what></span><span class="for" data-for></span></div><div class="tk" data-ticket hidden></div></div>
+  <div class="bp-now"><div class="line"><span class="st" data-status></span><span class="what" data-what></span><span class="for" data-for></span></div><div class="wf" data-wait hidden></div><div class="tk" data-ticket hidden></div></div>
   <div class="bp-tabs" role="group" aria-label="What to show of this bot">
     <button type="button" data-tab="live" aria-pressed="true">Live</button><button type="button" data-tab="chat" aria-pressed="false">Chat<span class="n" data-unread hidden></span></button><button type="button" data-tab="set" aria-pressed="false">Settings</button></div>
   <div class="bp-body">
@@ -73,7 +74,8 @@ export function createBotPanel({ el, app }) {
     const role = [b.nickname ? b.title : null, dutyOf(b), b.engine === 'codex' ? 'Codex' : 'Claude', b.team ? `team ${b.team}` : null, f?.model ?? b.model ?? null, b.effort ? `${b.effort} effort` : null].filter(Boolean).join(' · ');
     const rl = $('[data-role]'); if (rl.textContent !== role) { rl.textContent = role; rl.title = role; }
     const live = b.status === 'working' && f;
-    const st = $('[data-status]'); st.textContent = word; st.className = `st ${cls}`;
+    const wait = waitsFor(b, t, app.state); const wf = $('[data-wait]'); wf.hidden = !wait; if (wf.textContent !== (wait?.text ?? '')) wf.textContent = wait?.text ?? '';
+    const st = $('[data-status]'); st.textContent = wait?.chip ?? word; st.className = `st ${cls}`;
     const doing = app.doingOf?.(id);
     // A bot on a break still has the finished tickets its team keeps until they are merged to development.
     const keeps = (b.keeps ?? []).map((k) => k.code).join(', ');

@@ -122,7 +122,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     return {
       // features: what this company can do that an older one could not. The page is served from the files as they
       // are now, so it can be newer than the company that runs, and it asks here before it offers something.
-      at: now(), ready: dispatcher.ready(), paused: Boolean(state.paused), features: ['instructions', 'hide-office', 'door-details'], hubstaff: tracked ?? null, pc, room: pc ? room(pc, cfg.floors) : { ok: false, why: ['the PC could not be read'] },
+      at: now(), ready: dispatcher.ready(), paused: Boolean(state.paused), pausedWhy: state.paused ? state.pausedWhy ?? null : null, features: ['instructions', 'hide-office', 'door-details'], hubstaff: tracked ?? null, pc, room: pc ? room(pc, cfg.floors) : { ok: false, why: ['the PC could not be read'] },
       staff: staffOf(state), tickets: Object.fromEntries(Object.values(state.tickets ?? {}).filter((t) => t?.id && t.code).map((t) => [t.id, ticketView(t, all)])),
       door: openDoor(state), queue: (state.queue ?? []).filter((id) => state.tickets?.[id]), hand: sessions, offices: all,
       repos: (cfg.repos ?? []).map((r) => r.name), setup: setup(),
@@ -282,7 +282,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
       announce({ type: 'door', id: item.id, ticket: item.ticket ?? null }); poke();
       return { ok: true };
     },
-    '/api/pause': async (q, body) => { if (typeof body.paused !== 'boolean') refuse(400, 'paused is true or false'); await dispatcher.pause(body.paused); return { ok: true, paused: body.paused }; },
+    '/api/pause': async (q, body) => { if (typeof body.paused !== 'boolean') refuse(400, 'paused is true or false'); if (body.why != null && (typeof body.why !== 'string' || body.why.length > 200)) refuse(400, 'why is a sentence of at most 200 characters'); await dispatcher.pause(body.paused, body.why ?? null); return { ok: true, paused: body.paused }; },
     '/api/offices': async (q, body) => {
       const r = body.kind === 'company' ? await addCompany(store, { name: body.name, folder: body.folder }, env)
         : body.kind === 'repo' ? await addRepoOffice(store, { name: body.name, company: body.company, folder: body.folder }, env)

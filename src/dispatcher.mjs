@@ -234,7 +234,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     return done ? { ok: true } : { ok: false, why: 'the ticket is not one the bots have built' };
   }
 
-  async function pause(on) { await store.update((st) => { st.paused = Boolean(on); }); emit({ type: 'paused', on: Boolean(on) }); if (!on) again(); }
+  // why: a sentence for JB, when it was not he who paused.
+  async function pause(on, why = null) { await store.update((st) => { st.paused = Boolean(on); st.pausedWhy = on && typeof why === 'string' && why.trim() ? why.trim() : null; }); emit({ type: 'paused', on: Boolean(on) }); if (!on) again(); }
 
   // The ticket is merged to development: its bots are free of it. They stay the ones that take it if it comes back
   // and they are free then (`lastTeam`).
@@ -739,7 +740,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     let taken = null;
     if (item.kind === 'pictures' && choice === SKIP_PICTURES) taken = { pictures: true };
     else if (item.kind === 'deadlock' && choice === KEEP_PLAN) taken = { plan: sha(path.join(ticketDir(t.worktree, t.code), FILES.plan)) };
-    else if (item.kind === 'deadlock' && choice === ACCEPT_WORK) taken = { work: git.head(t.worktree) };
+    else if (choice === ACCEPT_WORK && (item.kind === 'deadlock' || (item.kind === 'question' && t.step === 'double-check'))) taken = { work: git.head(t.worktree) };
     if (taken) {
       taken = { ...t.taken, ...taken }; const at = placeTicket(factsOf({ ...t, taken }), t, repoOf(t));
       record('decided', { ticket: t.id, choice });
@@ -1033,6 +1034,15 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     }
     // A ticket that a team works on keeps that team: one that started before the company kept teams gets it now.
     await store.update((st) => { for (const t of Object.values(st.tickets)) if (t.team != null && t.kept == null) { t.kept = t.team; t.lastTeam = t.team; } });
+    // What waits at the door from before there were cards gets its card now, with its own words kept.
+    for (const d of store.get().door ?? []) {
+      const t = d.ticket ? store.get().tickets[d.ticket] : null; if (d.answer || d.ask || !d.blocking || !t?.worktree || !fs.existsSync(t.worktree)) continue;
+      const bare = d.question.startsWith(`${t.code}: `) ? d.question.slice(t.code.length + 2) : d.question;
+      try {
+        const card = askFor({ kind: d.kind, question: bare, choices: d.choices, step: t.step, facts: factsOf(t, { step: t.step }), who: whoOf(d.bot) });
+        await store.update((st) => { const x = st.door.find((y) => y.id === d.id); if (x && !x.answer) Object.assign(x, { question: `${t.code}: ${card.question}`, choices: card.choices, ...(card.ask ? { ask: card.ask } : {}) }); });
+      } catch (e) { log(e); } // the item stays as it was
+    }
     // A turn the state names with no attempt record behind it cannot be finished.
     await store.update((st) => { for (const t of Object.values(st.tickets)) if (t.turn && !st.attempts[t.turn.attempt]) t.turn = null; });
     // A snapshot that the last stop left displaced is put back, whatever ClickUp does.

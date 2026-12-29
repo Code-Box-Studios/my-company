@@ -65,6 +65,16 @@ test('JB accepts the work with its open issues, and it is built; or he has them 
   const a = await deadlock(); await answer(a, { choice: ACCEPT_WORK }); assert.equal(steps(a, 'double-check').length, 3); assert.equal(a.t().stage, 'built');
   const b = await deadlock(); const fixes = steps(b, 'fix').length; await answer(b, { choice: FIX_WORK }); assert.equal(steps(b, 'fix').length, fixes + 1); assert.ok(steps(b, 'fix-instructions').at(-1).prompt.includes('Fix every issue the double check lists.')); assert.equal(b.t().stage, 'built');
 });
+test('a question about finished work can be ended by taking the work, without another check', async () => {
+  const w = await world({ script: plays({ 'double-check': [{ verdict: 'issues', result: 'blocked', question: 'Who takes the pictures?' }] }) }); await w.go(); const item = open(w.store.get())[0];
+  assert.equal(item.kind, 'question'); assert.deepEqual(item.choices, [ACCEPT_WORK]); assert.match(item.ask.options[0].means, /No further check runs/);
+  await answer(w, { choice: ACCEPT_WORK }); assert.equal(w.t().stage, 'built'); assert.equal(steps(w, 'double-check').length, 1); assert.deepEqual(w.moves().at(-1), ['t1', 'dev review']);
+});
+test('an item from before there were cards gets one when the company starts', async () => {
+  const w = await world({ script: plays({ 'double-check': [{ verdict: 'issues', result: 'blocked', question: 'Who takes the pictures?' }] }) }); await w.go();
+  await w.store.update((st) => { delete st.door[0].ask; st.door[0].choices = null; }); await w.restart(plays({})); const item = open(w.store.get())[0];
+  assert.equal(item.question, 'OE-1: Who takes the pictures?'); assert.deepEqual(item.choices, [ACCEPT_WORK]); assert.equal(item.ask.need, 'Who takes the pictures?'); await answer(w, { choice: ACCEPT_WORK }); assert.equal(w.t().stage, 'built'); assert.equal(w.runner.calls.length, 0);
+});
 test('a waiver counts for the work it was given for, not for a rework', async () => {
   const w = await world({ script: plays({ implement: [page], 'double-check': [noShots(), noShots()] }) }); await w.go(); await answer(w, { choice: SKIP_PICTURES }); assert.equal(w.t().stage, 'built');
   w.cu.tasks.t1.status = 'qa failed'; await w.d.rework('t1', 'The total is wrong.'); await w.drain(); assert.equal(open(w.store.get())[0]?.kind, 'pictures');

@@ -73,7 +73,9 @@ export function askFor({ kind, question, step = null, facts = null, turn = null,
   const Who = who.charAt(0).toUpperCase() + who.slice(1);
   if (kind === 'question') {
     const own = facts?.result?.ask ?? null; const q = String(question ?? '').trim();
-    return card(own?.options.length ? 'choose' : 'answer', q, own?.why || (text(facts?.result?.summary, 700) !== text(q, 700) ? text(facts?.result?.summary, 700) : ''), own?.options ?? [], own?.recommended ?? null, own?.because ?? '', 'answer');
+    // A question about finished work can always be ended by taking the work as it is: no further check runs then.
+    const options = [...(own?.options ?? []), ...(step === 'double-check' && !own?.options.some((o) => o.label === ACCEPT_WORK) ? [{ label: ACCEPT_WORK, means: 'No further check runs. The ticket moves to dev review with the work as it is now.' }] : [])];
+    return card(options.length ? 'choose' : 'answer', q, own?.why || (text(facts?.result?.summary, 700) !== text(q, 700) ? text(facts?.result?.summary, 700) : ''), options, own?.recommended ?? null, own?.because ?? '', 'answer');
   }
   if (kind === 'pictures') {
     const reason = text(facts?.noPictures, 500).replace(/[.\s]+$/, '');

@@ -35,11 +35,11 @@ export function brandHtml(st, { connected = true, limits = null, rows = [], now 
   const working = st.staff.filter((b) => b.status === 'working').length; const needs = (st.door ?? []).filter((d) => d.blocking).length; const inWork = Object.values(st.tickets ?? {}).filter((t) => !['built', 'dropped'].includes(t.stage)).length;
   const setup = (st.setup ?? []).map((s) => `<div>${esc(s.what)}${s.fix ? `<code>${esc(s.fix)}</code>` : ''}</div>`).join('');
   // As usual the company is live, and one word says so. Anything else gets its sentence.
-  const [word, tone, sentence] = !connected ? ['offline', 'off', 'The line to the office server dropped. It connects again by itself.'] : !st.ready ? ['starting', 'held', 'The company is starting…'] : st.paused ? ['paused', 'held', 'Paused: running turns finish, no new one starts.'] : ['live', 'on', ''];
+  const [word, tone, sentence] = !connected ? ['offline', 'off', 'The line to the office server dropped. It connects again by itself.'] : !st.ready ? ['starting', 'held', 'The company is starting…'] : st.paused ? ['paused', 'held', st.pausedWhy ? `Paused: ${st.pausedWhy}` : 'Paused: running turns finish, no new one starts.'] : ['live', 'on', ''];
   const use = usageRows(st.pc, limits, now); const room = Boolean(st.room?.ok);
   const dot = (colour) => `<i style="background:${colour}"></i>`;
   return `<div class="top"><div class="t">CEO JB · the office</div><span class="live ${tone}" title="${esc(sentence || 'Your company, live.')}">${word}</span></div>
-    ${sentence ? `<div class="s">${sentence}</div>` : ''}
+    ${sentence ? `<div class="s">${esc(sentence)}</div>` : ''}
     <div class="stats"><span>${dot('var(--green)')}${working} working</span><span>${dot('var(--accent)')}${inWork} ticket${inWork === 1 ? '' : 's'}</span><span>${dot(needs ? 'var(--red)' : 'var(--dim)')}${needs} need${needs === 1 ? 's' : ''} you</span><span title="${room ? 'The PC has room for another bot team.' : esc(`The PC is full: ${(st.room?.why ?? []).join(', ')}. New work waits.`)}">${dot(room ? 'var(--green)' : 'var(--amber)')}${room ? 'PC free' : 'PC full'}</span></div>
     ${tracked(trackingLine(st.hubstaff, rows))}
     <div class="use" aria-label="Usage of the PC and of the two subscriptions">${use.map((u, i) => `${i && use[i - 1].group !== u.group ? '<i class="sep"></i>' : ''}${gauge(u)}`).join('')}</div>

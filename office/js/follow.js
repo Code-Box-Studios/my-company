@@ -1,6 +1,9 @@
 // Following a ticket: JB looks through the eyes of whichever bot works on it now, and goes with the ticket when it
 // goes on to the next bot. No DOM in this file.
 
+import { nameWithRole } from './ceo-screen.js';
+import { nextBot, doesOf, heldBack } from './waits.js';
+
 const OVER = new Set(['built', 'dropped']);
 
 // ticket = what /api/state gives for it (nothing, when the company has it no longer); staff = the staff of that
@@ -32,11 +35,13 @@ export const deskHolds = (selected, itemId, door) => selected === 'ceo' && Boole
 const WORDS = { working: ['works on it', 'green'], door: ['waits for you', 'red'], jb: ['you have it', 'amber'], between: ['waits for its next turn', 'dim'], queue: ['in the queue', 'amber'], built: ['built', 'green'], dropped: ['dropped', 'dim'], gone: ['no longer with the bots', 'dim'] };
 export const followWords = (state) => WORDS[state] ?? [String(state ?? ''), 'dim'];
 
+const nextWords = (t, staff) => { const b = nextBot(t, staff); return b ? `${nameWithRole(b)} ${doesOf(t.step)}` : ''; };
 const RANK = { working: 0, door: 1, jb: 2, between: 3, queue: 4 };
 // The tickets the bots have now, for the list JB follows from: the ones being worked on first, then the ones that
 // wait for him, then the rest; the queue keeps its order. A view of one office shows the tickets of that office.
 // state = /api/state; view = { at, id? }; following = { ticket, bot } | null
-// → [{ id, code, title, step, bot, state, wait }]
+// → [{ id, code, title, step, bot, state, wait, next, held }]
+// next: who takes the next turn and what it does ("Kevin (TA/QA) checks the plan"), or ''. held: what holds it back.
 // wait: for a ticket whose next turn has not started, what holds it ({ what, why }), or null when nothing does and
 // the turn starts in a moment.
 export function inTheWorks(state, view = null, following = null) {
@@ -44,7 +49,7 @@ export function inTheWorks(state, view = null, following = null) {
   return Object.values(state?.tickets ?? {})
     .filter((t) => t?.id && !OVER.has(t.stage))
     .filter((t) => (view?.at === 'company' ? t.office?.company === view.id : view?.at === 'repo' ? t.office?.repo === view.id : true))
-    .map((t) => { const at = followTarget(t, state.staff, following?.ticket === t.id ? following.bot : null); return { id: t.id, code: t.code, title: t.title ?? '', step: at.state === 'working' ? (state.staff.find((b) => b.id === at.bot)?.step ?? t.turn?.step ?? t.step ?? null) : t.step ?? null, bot: at.bot, state: at.state, wait: at.state === 'between' && t.pending?.why ? { what: String(t.pending.what ?? 'the next turn'), why: String(t.pending.why) } : null }; })
+    .map((t) => { const at = followTarget(t, state.staff, following?.ticket === t.id ? following.bot : null); return { id: t.id, code: t.code, title: t.title ?? '', step: at.state === 'working' ? (state.staff.find((b) => b.id === at.bot)?.step ?? t.turn?.step ?? t.step ?? null) : t.step ?? null, bot: at.bot, state: at.state, wait: at.state === 'between' && t.pending?.why ? { what: String(t.pending.what ?? 'the next turn'), why: String(t.pending.why) } : null, ...(at.state === 'between' ? { next: nextWords(t, state.staff), held: heldBack(t, state) } : { next: '', held: '' }) }; })
     .sort((a, b) => (RANK[a.state] ?? 9) - (RANK[b.state] ?? 9) || place(a.id) - place(b.id) || String(a.code).localeCompare(String(b.code)));
 }
 
@@ -52,6 +57,8 @@ export function inTheWorks(state, view = null, following = null) {
 // A turn is one run of a bot for one step. Between two of them the ticket is with its team and nobody works on it:
 // for a moment, or for as long as the PC has no room for the next run.
 export function betweenWords(w) {
-  if (w?.wait) return [`waits: ${w.wait.why}`, 'amber', `The next turn (${w.wait.what}) has not started: ${w.wait.why}. It starts by itself when that has passed.`];
-  return [w?.step ? `next: ${w.step}` : 'waits for its next turn', 'dim', 'The last turn has ended. The next one starts in a moment.'];
+  const next = w?.next ? `Next: ${w.next}. ` : '';
+  if (w?.held && !w.wait) return ['waits: paused', 'amber', `${next}${w.held}`];
+  if (w?.wait) return [`waits: ${w.wait.why}`, 'amber', `${next}${w.held}`];
+  return [w?.next ? `next: ${w.next}` : w?.step ? `next: ${w.step}` : 'waits for its next turn', 'dim', `${next}The last turn has ended. The next one starts in a moment.`];
 }

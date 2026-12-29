@@ -62,7 +62,11 @@ test('a ticket whose next turn has not started says what holds it, or which step
   const staff = [{ id: 'senior-1', ticketId: 't1', status: 'idle' }];
   const held = inTheWorks({ staff, queue: [], tickets: { t1: { id: 't1', code: 'DM-1', title: 'T', stage: 'steps', step: 'review-plan', pending: { what: 'the review-plan step', why: 'only 3.4 GB of memory free' } } } })[0];
   assert.deepEqual(held.wait, { what: 'the review-plan step', why: 'only 3.4 GB of memory free' });
-  const [words, tone, title] = betweenWords(held); assert.equal(words, 'waits: only 3.4 GB of memory free'); assert.equal(tone, 'amber'); assert.match(title, /has not started: only 3\.4 GB of memory free\. It starts by itself/);
+  const [words, tone, title] = betweenWords(held); assert.equal(words, 'waits: only 3.4 GB of memory free'); assert.equal(tone, 'amber'); assert.match(title, /^Held back: only 3\.4 GB of memory free\. It starts by itself/);
   const free = inTheWorks({ staff, queue: [], tickets: { t1: { id: 't1', code: 'DM-1', title: 'T', stage: 'steps', step: 'review-plan', pending: null } } })[0];
   assert.equal(free.wait, null); assert.deepEqual(betweenWords(free).slice(0, 2), ['next: review-plan', 'dim']); assert.deepEqual(betweenWords({ step: null, wait: null }).slice(0, 2), ['waits for its next turn', 'dim']);
+  // with the team known, the next bot is named with what it does, also while the company is paused
+  const team = [{ id: 'senior-1', role: 'senior', team: 1, ticketId: 't1', status: 'waiting' }, { id: 'taqa-1', role: 'taqa', team: 1, nickname: 'Reed', ticketId: 't1', status: 'waiting' }]; const t1 = { id: 't1', code: 'DM-1', title: 'T', stage: 'steps', step: 'review-plan', team: 1, pending: null };
+  assert.deepEqual(betweenWords(inTheWorks({ staff: team, queue: [], tickets: { t1 } })[0]).slice(0, 2), ['next: Reed (TA/QA) checks the plan', 'dim']);
+  const [p, , why] = betweenWords(inTheWorks({ staff: team, queue: [], paused: true, pausedWhy: 'a made-up update.', tickets: { t1 } })[0]); assert.equal(p, 'waits: paused'); assert.equal(why, 'Next: Reed (TA/QA) checks the plan. The company is paused: a made-up update.');
 });

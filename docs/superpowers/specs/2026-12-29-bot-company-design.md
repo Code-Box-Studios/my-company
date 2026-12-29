@@ -59,6 +59,7 @@ Found on the machine, not proposed:
 - **JB has an assistant he can ask anything** (2026-12-29): "also add mi a floating assistant where i can ask anything like anything".
 - **The bots must not all look the same, and the office must look better** (2026-12-28): "improve the looks of our bots. They have the same look. Be more creative and also the office improve it more".
 - **What a bot needs is said on the card (2026-12-29).** "It should be clear and precise what he needs from and tell me whats recommeneded or the is just asking for approval or confirmation." Every item at the door is a card: Approve, Choose or Answer; what is needed in one sentence; why; each way to answer with what it does; and the recommended one with its reason. A bot writes the card for its own question, the company for everything else (`src/asks.mjs`).
+- **A bot that waits says for what (2026-12-29).** "can you also tell me what its waiting for so i would know." Its panel names who works on the ticket now and since when, or who comes next with what, and what holds that back: a pause (with its reason, when it was not JB who paused), memory, or JB himself. The ticket list says the same in short (`office/js/waits.js`).
 
 ## Changed at the plan review (2026-12-29)
 
@@ -534,3 +535,4 @@ JB has not confirmed any of these:
 - **Missing screenshots are no failed check (2026-12-29).** A clean check of a visible change without screenshots counted as a failed step, so "Try again" ran the same check again and came back to the same card. On one ticket the same commit was checked six times that way. The TA/QA now says why there are none, the check is not run again, and JB decides: finish without them (recommended) or one more run.
 - **JB can end a disagreement himself (2026-12-29).** "Keep the Senior's plan" and "Accept the work as it is" count for exactly that plan and that commit. A rework starts without them.
 - **A kept ticket that leaves the ClickUp list (2026-12-29)** is read by itself, at most every six hours and two in a round, so that a ticket closed between two reads still frees its bots.
+- **Finished work can always be taken (2026-12-29).** A question that comes out of the double check has one more answer than the bot gave it: "Accept the work as it is", after which no further check runs.
