@@ -30,7 +30,7 @@ test('the ticket folder and its file names', () => {
 });
 test('an empty ticket folder gives no proof of anything', async () => {
   const w = await world(); const f = w.facts({ step: 'plan', headAtStart: w.head() });
-  assert.deepEqual({ ...f, head: null }, { head: null, planSha: null, planVerdict: null, planChanged: false, changed: false, commitMsg: false, headMoved: false, clean: true, review: null, check: null, visible: false, pictures: false, noPictures: '', jbSaid: '', workTaken: false, planPoints: 0, checkPoints: 0, instructions: false, answers: false, result: null });
+  assert.deepEqual({ ...f, head: null }, { head: null, planSha: null, planVerdict: null, planChanged: false, changed: false, commitMsg: false, headMoved: false, clean: true, review: null, check: null, visible: false, pictures: false, noPictures: '', workTaken: false, planPoints: 0, checkPoints: 0, instructions: false, answers: false, result: null });
 });
 test('a verdict for an older plan does not count', async () => {
   const w = await world(); w.write('plan.md', '# v1'); w.write('plan-verdict.json', JSON.stringify({ verdict: 'APPROVED', planSha: sha(w.file('plan.md')), attempt: 'a1' }));

@@ -13,6 +13,7 @@ export function createDrafts(store) {
   return {
     get, set,
     ofCard(d) { const left = next(d); if (!get(`door:${d.id}`) && left && get(left)) { set(`door:${d.id}`, get(left)); set(left, ''); } return get(`door:${d.id}`); },
+    draftOf: (d) => get(`door:${d.id}`),
     setCard: (d, text) => set(`door:${d.id}`, text),
     cardGone(d) { const text = get(`door:${d.id}`); if (!text) return; set(`door:${d.id}`, ''); if (next(d)) set(next(d), text); },
   };

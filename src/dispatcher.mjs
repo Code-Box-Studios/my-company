@@ -16,7 +16,7 @@ import { inputsOf, snapshotOf, judgedOn, changedIn, lastVerdict } from './sessio
 import { INSTRUCTIONS_MAX, brief, seatBrief, whileWorking } from './briefs.mjs';
 import { readFacts, ticketDir, FILES, clear, sha, readCapped } from './handoff.mjs';
 import { askFor, actOf, saidOf, upgraded, whyFailed, ACCEPT_WORK, CARD, KEEP_PLAN, TAKE_PICTURES } from './asks.mjs';
-import { wordsFor, answerFor, saidOnPictures } from './words.mjs';
+import { wordsFor, answerFor } from './words.mjs';
 import { team, teamFor, settings, bot as staffBot, nameOf, writable } from './staff.mjs';
 import { setStatus, owned } from './status.mjs';
 import { raise, raiseIn, find } from './door.mjs';
@@ -528,15 +528,14 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     // A snapshot that a stop displaced is put back before the turn looks for it. The brief names the folder only
     // when a whole snapshot is in it.
     await settle(t);
-    let clickupDir = null; try { clickupDir = context.usable(wt, t.code) ? `.superpowers/company/${t.code}/clickup` : null; } catch (e) { log(e); }
     const sess = t.sessions?.[role]; const judges = role === 'taqa' && step !== 'chat';
     // What is in the worktree, and what follows from it. Read before the turn asks for a place, and again when it has
     // one: a file may have changed while it waited, and the brief sends the bot to the files as they are then.
     // A TA/QA goes on in its conversation only for the same step and the same plan or commit: a check of new work starts
     // small. The Senior and the Junior keep one conversation for the ticket, and a chat goes on in the newest one.
-    let headAtStart; let planShaAtStart; let treeAtStart; let snapshot; let about; let resume; let before; let sessionId = null; const fresh = crypto.randomUUID();
+    let headAtStart; let planShaAtStart; let treeAtStart; let snapshot; let about; let resume; let before; let sessionId = null; let clickupDir; const fresh = crypto.randomUUID();
     const look = () => {
-      ({ head: headAtStart, planSha: planShaAtStart, tree: treeAtStart, snapshot } = seenIn(t)); about = aboutOf(step, { planSha: planShaAtStart, head: headAtStart });
+      ({ head: headAtStart, planSha: planShaAtStart, tree: treeAtStart, snapshot } = seenIn(t)); clickupDir = snapshot ? `.superpowers/company/${t.code}/clickup` : null; about = aboutOf(step, { planSha: planShaAtStart, head: headAtStart });
       resume = Boolean(sess?.live && sess.id) && (role !== 'taqa' || step === 'chat' || sess.about === about);
       before = judges && !resume ? lastVerdict(wt, t.code, step, { planSha: planShaAtStart, head: headAtStart }) : null;
       sessionId = resume ? sess.id : (b.engine === 'claude' ? fresh : null);
@@ -702,12 +701,6 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     }
     let facts = factsOf(t, { step, attempt: good ? a : undefined, headAtStart: t.turn.headAtStart, planShaAtStart: t.turn.planShaAtStart, startedAt: t.turn.startedAt });
     const view = { ok: receipt.ok && receipt.result !== 'none', error: receipt.error ?? (receipt.result === 'none' ? 'the bot left no result file' : null) };
-    // JB has written already that this ticket needs no screenshots: he is not asked a second time. He is told, once.
-    const said = good && step === 'double-check' && facts.check === 'clean' && facts.visible && !facts.pictures ? saidOnPictures(store.get(), t.id, facts.jbSaid) : null;
-    if (said) {
-      await patch(t.id, (x) => { x.noPictures = { at: now(), said }; }); facts = { ...facts, pictures: true }; record('decided', { ticket: t.id, choice: 'no screenshots, by his own words' });
-      await raise(store, { ticket: t.id, bot: t.turn.bot, kind: 'note', key: `no-pictures:${t.id}`, blocking: false, choices: ['OK'], question: `${t.code} finishes without screenshots. You wrote: "${said}"` }, now());
-    }
     let move = nextMove({ ...t, step }, facts, repo, view); // whether a TA/QA reviews is the repository's setting
     // A step that must leave the code alone changed it: HEAD moved, or what is uncommitted is not what it was when
     // the turn started (a Junior's unfinished work may lie there, and that is not this turn's doing). The change is
@@ -801,7 +794,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const stale = outdated(t, item) && ['deadlock', 'pictures'].includes(item.kind);
     if (taken || stale) {
       // Without screenshots: that is about the ticket, so a later version of it does not ask again.
-      const noPictures = act === 'skip-pictures' ? { at: now(), said: null } : t.noPictures ?? null;
+      const noPictures = act === 'skip-pictures' ? { at: now() } : t.noPictures ?? null;
       taken = { ...t.taken, ...taken }; const at = placeTicket(factsOf({ ...t, taken, noPictures }), t, repoOf(t));
       record('decided', { ticket: t.id, choice });
       await patch(t.id, (x) => {

@@ -147,10 +147,16 @@ export function createDoor({ el, app }) {
       let m = made.get(d.id);
       if (!m || m.sig !== sig) { const node = build(d, kind); const box = node.querySelector('textarea'); if (box) box.value = drafts().ofCard(d); if (m) m.node.replaceWith(node); m = { node, sig, d }; made.set(d.id, m); }
       if (prev ? prev.nextSibling !== m.node : items.firstChild !== m.node) items.insertBefore(m.node, prev ? prev.nextSibling : items.firstChild);
+      if (sending.has(d.id)) lock(m.node, true);
       prev = m.node; drawAfter(m.node, d); drawInfo(m.node, d);
     }
   }
 
+  // An answer on its way belongs to its card, whatever happens to the box meanwhile: the row can be built again, and the
+  // card can go before the server's answer is here. The words leave the box when they are sent, so what is in it after
+  // that is what JB wrote since.
+  const sending = new Set(); // ids of cards
+  const lock = (node, on) => { for (const x of node.querySelectorAll('.btns button, .opts button')) x.disabled = on; }; // the ways to the bot, the ticket and the details stay open
   const cardOf = (node) => (app.state?.door ?? []).find((x) => x.id === node?.closest('.item')?.dataset.id);
   el.addEventListener('input', (e) => { const d = e.target.matches('.item textarea') ? cardOf(e.target) : null; if (d) drafts().setCard(d, e.target.value); });
   el.addEventListener('click', async (e) => {
@@ -174,13 +180,14 @@ export function createDoor({ el, app }) {
     else if (b.dataset.send) { body.text = node.querySelector('textarea').value.trim(); if (!body.text) { err.textContent = 'Write your answer first.'; return; } }
     else if (b.dataset.seen) body.text = 'seen';
     else return;
-    const ways = () => node.querySelectorAll('.btns button, .opts button');
-    for (const x of ways()) x.disabled = true; err.textContent = ''; // the ways to the bot, the ticket and the details stay open
-    const d = cardOf(node); const box = node.querySelector('textarea'); const sent = box?.value ?? '';
-    const r = await post('/api/door/answer', body);
-    if (!r.ok) { for (const x of ways()) x.disabled = false; err.textContent = `Not answered: ${r.why}`; return; }
-    if (d && box && body.text && box.value === sent) drafts().setCard(d, ''); // the bot has these words now; what he wrote since stays
-    await app.refresh();
+    const d = cardOf(node); if (!d || sending.has(d.id)) return; const box = node.querySelector('textarea'); const sent = box && body.text ? box.value : '';
+    sending.add(d.id); lock(node, true); err.textContent = ''; if (sent) { box.value = ''; drafts().setCard(d, ''); }
+    let r; try { r = await post('/api/door/answer', body); } finally { sending.delete(d.id); }
+    if (r.ok) return void await app.refresh();
+    // Not answered: his words come back, in front of what he wrote since, into the row that is there now.
+    if (sent) { const since = drafts().draftOf(d); drafts().setCard(d, since.trim() ? `${sent}\n${since}` : sent); }
+    const now = made.get(d.id)?.node; if (!now) { drafts().cardGone(d); return; }
+    lock(now, false); const b2 = now.querySelector('textarea'); if (b2 && sent) b2.value = drafts().draftOf(d); now.querySelector('.err').textContent = `Not answered: ${r.why}`;
   });
 
   // Enter sends the answer, Shift+Enter makes a new line, as in the chat with a bot. An Enter that only picks a word

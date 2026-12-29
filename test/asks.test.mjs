@@ -182,15 +182,14 @@ test('JB said once that a ticket needs no screenshots: a rework and a second run
   const w = await world({ script: plays({ implement: [page], 'double-check': [noShots(), noShots()] }) }); await w.go(); await answer(w, { choice: SKIP_PICTURES }); assert.equal(w.t().stage, 'built');
   w.cu.tasks.t1.status = 'qa failed'; await w.d.rework('t1', 'The total is wrong.'); await w.drain(); assert.equal(open(w.store.get()).length, 0); assert.equal(w.t().stage, 'built'); assert.ok(w.t().noPictures);
 });
-const quoting = (words) => ({ after: (o) => { const f = path.join(dirOf(o), 'check-verdict.json'); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), noPictures: 'JB said so', jbSaid: words })); } });
 const asks = { result: 'blocked', question: 'Which runner takes the screenshots?', noProof: true };
-test('what JB typed counts as his decision about the screenshots, when the TA/QA names his exact words', async () => {
-  const w = await world({ script: plays({ implement: [page], 'double-check': [asks, quoting('ignore the  screenshots for now')] }) }); await w.go(); await answer(w, { text: 'Please ignore the screenshots\nfor now, go on.' });
-  assert.equal(w.t().stage, 'built'); assert.equal(steps(w, 'double-check').length, 2); assert.match(w.t().noPictures.said, /ignore the/); const notes = w.store.get().door.filter((d) => !d.answer); assert.equal(notes.length, 1); assert.equal(notes[0].blocking, false); assert.match(notes[0].question, /without screenshots.*You wrote: "ignore the screenshots for now"/);
-});
-test('words JB never wrote, or that say nothing about screenshots, leave the decision with him', async () => {
-  for (const words of ['skip the screenshots please', 'go on with it', '', 7]) { const w = await world({ script: plays({ implement: [page], 'double-check': [asks, quoting(words)] }) }); await w.go(); await answer(w, { text: 'The north one, go on with it.' }); assert.equal(open(w.store.get())[0]?.kind, 'pictures', String(words)); assert.equal(w.t().noPictures ?? null, null); }
+test('what JB typed about screenshots is never read as his decision to leave them out: one card asks, once for the ticket', async () => {
+  for (const words of ['Please take screenshots for this ticket.', 'ignore the screenshots for now']) {
+    const w = await world({ script: plays({ implement: [page], 'double-check': [asks, { after: (o) => { const f = path.join(dirOf(o), 'check-verdict.json'); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), noPictures: `JB wrote: ${words}`, jbSaid: words })); } }] }) });
+    await w.go(); await answer(w, { text: words }); assert.equal(w.t().noPictures ?? null, null); assert.equal(open(w.store.get())[0].kind, 'pictures'); assert.ok(open(w.store.get())[0].ask.why.includes(words.replace(/\.$/, '')), 'the card shows his words');
+    await answer(w, { choice: SKIP_PICTURES }); assert.equal(w.t().stage, 'built'); assert.ok(w.t().noPictures.at);
+  }
 });
 test('"Take the screenshots" ends an earlier decision to leave them out', async () => {
-  const w = await world({ script: plays({ implement: [page], 'double-check': [noShots(), 'hang'] }) }); await w.go(); await w.store.update((st) => { st.tickets.t1.noPictures = { at: 1, said: null }; }); await answer(w, { choice: TAKE_PICTURES }); assert.equal(w.t().noPictures, null); assert.doesNotMatch(steps(w, 'double-check')[1].prompt, /finishes without pictures/);
+  const w = await world({ script: plays({ implement: [page], 'double-check': [noShots(), 'hang'] }) }); await w.go(); await w.store.update((st) => { st.tickets.t1.noPictures = { at: 1 }; }); await answer(w, { choice: TAKE_PICTURES }); assert.equal(w.t().noPictures, null); assert.doesNotMatch(steps(w, 'double-check')[1].prompt, /finishes without pictures/);
 });

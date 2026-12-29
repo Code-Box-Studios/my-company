@@ -91,6 +91,12 @@ test('a file of the ticket that changes just before or during a check never coun
   await press(w, { choice: TAKE_PICTURES }); assert.match(steps(w, 'double-check')[1].prompt, TICKET); put2(w, was); await press(w, { choice: TAKE_PICTURES }); assert.match(last(w).prompt, TICKET); assert.ok(!SAME.test(last(w).prompt));
   const v = await world({ script: plays({ implement: [page], 'double-check': [{ after: (o) => { noShots.after(o); put2(v, 'A comment while it checked.\n'); } }, 'hang'] }) }); await v.go(); await press(v, { choice: TAKE_PICTURES }); assert.match(last(v).prompt, TICKET, 'nobody knows which of the two it read'); assert.ok(!SAME.test(last(v).prompt));
 });
+test('a snapshot that is there only when the turn starts is named in its brief, as it is in what is compared', async () => {
+  const w = await world({ script: plays({ implement: [page], 'double-check': [noShots, noShots, 'hang'] }) }); await w.go(); const dir = path.join(w.t().worktree, '.superpowers/company/OE-1/clickup'); const away = `${dir}.away`; const NAMED = /company\/OE-1\/clickup/; const real = w.admission.start; let step = 0;
+  w.admission.start = async (req, spawn) => { if (req.turn?.step === 'double-check') { step += 1; if (step === 1) fs.renameSync(away, dir); } return real(req, spawn); };
+  fs.renameSync(dir, away); await press(w, { choice: TAKE_PICTURES }); const two = steps(w, 'double-check')[1].prompt; assert.equal(step, 1); assert.match(two, NAMED); assert.match(two, SAME, 'it is the one from before');
+  await press(w, { choice: TAKE_PICTURES }); assert.match(last(w).prompt, NAMED); assert.match(last(w).prompt, SAME);
+});
 test('the print of a snapshot leaves out when it was read and the status of the ticket, and nothing else', async () => {
   const w = await world({ script: plays({ plan: ['hang'] }) }); await w.go(); const wt = w.t().worktree; const dir = path.join(wt, '.superpowers/company/OE-1/clickup'); const was = print(wt, 'OE-1'); assert.match(was, /^[0-9a-f]{64}$/);
   const edit = (name, from, to) => { const f = path.join(dir, name); const s = fs.readFileSync(f, 'utf8'); assert.match(s, from); fs.writeFileSync(f, s.replace(from, to)); };

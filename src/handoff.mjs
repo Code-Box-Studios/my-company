@@ -141,7 +141,6 @@ export function readFacts(worktree, code, opts = {}) {
     pictures: taken.noPictures === true || (Boolean(head) && taken.pictures === head) || workTaken || picturesNewerThanHead(worktree, path.join(dir, FILES.pictures)),
     // Why the TA/QA took no pictures, when it said so with its verdict; and how many points each verdict lists.
     noPictures: check && typeof cv?.noPictures === 'string' ? cv.noPictures.trim().slice(0, 500) : '',
-    jbSaid: check && typeof cv?.jbSaid === 'string' ? cv.jbSaid.slice(0, 500) : '', // the words of JB it names for that
     planPoints: Array.isArray(pv?.points) ? pv.points.length : 0, checkPoints: Array.isArray(cv?.points) ? cv.points.length : 0,
     instructions: fresh(FILES.instructions), answers: fresh(FILES.answers),
     result,
