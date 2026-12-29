@@ -381,6 +381,13 @@ test('the Development Claude has the ticket whose conflicts it solves for as lon
   let t = (await f.get('/api/state')).json().tickets; assert.deepEqual([t.t1.land.solve, t.t2.land.solve ?? null, t.t2.merged.solved], [{ files: 2, checking: false }, null, 3], 'the page gets the numbers, not the folder or the session');
   await f.store.update((st) => { st.tickets.t1.land.solve.want = { tree: 'x' }; }); t = (await f.get('/api/state')).json().tickets; assert.equal(t.t1.land.solve.checking, true);
 });
+test('a way that may take words goes without them, one that lives from them does not', async () => {
+  const f = await office(); const o = (label, words) => ({ label, means: 'm', act: 'differently', ...(words ? { words } : {}) });
+  const id = await raise(f.store, { ticket: 't1', bot: null, kind: 'conflict', question: 'Who merges it?', choices: ['Try again', 'Send it back', 'I merge it myself'], blocking: true, ask: { v: 3, type: 'choose', need: 'Who?', why: '', options: [o('Try again', 'may'), o('Send it back', true), o('I merge it myself')], recommended: null, because: '', box: 'note' } });
+  await f.store.update((st) => { st.tickets = { t1: { id: 't1', code: 'OE-1', title: 'A', repo: 'oxygenrx-frontend', stage: 'built', team: null, kept: 1, land: { state: 'ask', card: id } } }; });
+  const no = await f.post('/api/door/answer', { id, choice: 'Send it back' }); assert.equal(no.status, 400, no.body); assert.equal(f.store.get().door.find((d) => d.id === id).answer, null);
+  assert.equal((await f.post('/api/door/answer', { id, choice: 'Try again' })).status, 200); assert.equal(f.store.get().door.find((d) => d.id === id).answer.choice, 'Try again');
+});
 test('JB lets the bots of a finished ticket go', async () => {
   const f = await office(); const said = []; f.dispatcher.release = async (id, why) => { said.push([id, why]); return id === 't1' ? { ok: true } : { ok: false, why: 'no team keeps that ticket' }; };
   assert.equal((await f.post('/api/ticket/release?id=t1')).status, 200); const no = await f.post('/api/ticket/release?id=t2'); assert.equal(no.status, 409); assert.match(no.json().why, /no team keeps/); assert.deepEqual(said, [['t1', 'JB let its bots go'], ['t2', 'JB let its bots go']]);

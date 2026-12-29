@@ -6,6 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { botEnv, plainEnv } from './runner/env.mjs';
+import { smallRoom, tooSmall } from './disk.mjs';
 import { repoGit, worktreeGit, trust } from './gitrun.mjs';
 import { insideWorktree, safeRead, globToRegex } from './handoff.mjs';
 
@@ -229,7 +230,7 @@ export async function installed({ repoCfg, repo, git = repo, base, deps }, use) 
 // One node_modules folder of the cache, copied into a worktree. A copy, never a link: nothing a bot writes there reaches
 // the cache or another worktree. staging: where the copy is made; it moves to its place when it is whole. keep: a folder
 // that is there already is the right one. → null | { ok: false, why }
-export async function copyModules({ cache, rel, entries, worktree, staging, keep = false, cp = realCp }) {
+export async function copyModules({ cache, rel, entries, worktree, staging, keep = false, cp = realCp, small = smallRoom }) {
   const nm = path.join(worktree, rel); const parent = path.dirname(nm);
   if (!insideWorktree(worktree, parent)) return fail(`a link is on the way to ${rel}`); if (!lst(parent)?.isDirectory()) return null; // a package that is not in this folder needs none
   const cur = lst(nm); if (cur?.isDirectory() && keep) return null;
@@ -237,6 +238,7 @@ export async function copyModules({ cache, rel, entries, worktree, staging, keep
   const left = lst(staging);
   if (left?.isSymbolicLink()) return fail('a link is where the copy of node_modules is staged');
   if (left) rmNoFollow(staging);
+  const full = tooSmall(entries, small(parent)); if (full) return fail(full);
   const copied = await cp(path.join(cache, rel), staging);
   if (copied.code !== 0) return fail(`the copy of node_modules failed:\n${tail(copied.out)}`);
   if (countEntries(staging) !== entries) return fail('the copy of node_modules is not complete');

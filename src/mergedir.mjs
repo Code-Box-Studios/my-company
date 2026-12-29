@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { smallRoom, tooSmall } from './disk.mjs';
 import { copyModules, depsDir, installed, rmNoFollow, safeSettings, settingsOf, withFlock } from './git.mjs';
 import { botEnv, plainEnv } from './runner/env.mjs';
 import { sandboxed as realSandboxed } from './sandbox.mjs';
@@ -26,11 +27,14 @@ const gb = (bytes) => `${(bytes / GB).toFixed(1).replace(/\.0$/, '')} GB`;
 const isMarker = (line, size) => { const n = /^(?:<+|\|+|>+|=+)/.exec(line)?.[0].length ?? 0; return line[0] === '=' ? n === size && line.length === n : n >= size; };
 const entry = (mode, blob) => (NONE.test(mode) ? null : { mode, blob });
 
+const PACKAGES = 70_000; // entries in the packages of a big frontend
+
 // What the disk says about the folder the merges lie in.
 function diskOf(dir) {
   let shares = null; const here = () => { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); return dir; };
   return {
     bytes: () => { const s = fs.statfsSync(here()); return s.bavail * s.bsize; },
+    small: () => smallRoom(here()),
     // Does a copy here share its blocks with the original? Tried once, with one small file.
     shares: () => {
       if (shares !== null) return shares; const a = path.join(here(), `.try-${crypto.randomUUID()}`);
@@ -50,7 +54,8 @@ export function createMergeDir({ cfg, merge, sandboxed = realSandboxed, env: giv
   // → null | why there is not enough room for a folder and its packages
   function room(repoCfg) {
     const has = disk.bytes(); const wants = disk.shares() ? 3 * GB : 2 * disk.size(depsDir(stateDir, repoCfg.name)) + GB;
-    return has >= wants ? null : `The disk has ${gb(has)} free, and solving a merge needs ${gb(wants)}.`;
+    if (has < wants) return `The disk has ${gb(has)} free, and solving a merge needs ${gb(wants)}.`;
+    return repoCfg.setup?.install?.length ? tooSmall(2 * PACKAGES, disk.small?.() ?? null, 'two copies') : null; // one to work in, one to check in
   }
 
   // git with the company's bare repository and a folder as its work tree. It takes attributes from `attrs`, a commit, and

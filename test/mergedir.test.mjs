@@ -138,6 +138,10 @@ test('sweep keeps the folders in use and follows no link out of the others', asy
   w.d.sweep(new Set(['s1'])); assert.deepEqual(fs.readdirSync(all), ['s1']); assert.equal(fs.readFileSync(path.join(out, 'keep'), 'utf8'), 'x'); w.d.sweep(new Set()); assert.deepEqual(fs.readdirSync(all), []);
 });
 
+test('too little room for small files says so too, when packages have to be copied', async (t) => {
+  const GB = 1024 ** 3; const MB = 1024 ** 2; const of = async (small, install) => (await world(t, { free: { bytes: () => 50 * GB, shares: () => true, size: () => 2 * GB, small: () => small } })).d.room({ name: 'made-up', setup: { install } });
+  assert.match(await of(150 * MB, ['pnpm']), /room for small files: 150 MB left.*needs 201 MB/s); assert.equal(await of(250 * MB, ['pnpm']), null); assert.equal(await of(null, ['pnpm']), null); assert.equal(await of(150 * MB, []), null, 'without packages there is nothing to copy');
+});
 test('too little room says so before anything is laid', async (t) => {
   const GB = 1024 ** 3; const of = async (bytes, shares) => (await world(t, { free: { bytes: () => bytes, shares: () => shares, size: () => 2 * GB } })).d.room({ name: 'made-up' });
   assert.equal(await of(3.1 * GB, true), null); assert.match(await of(2.9 * GB, true), /2\.9 GB.*3 GB/); assert.equal(await of(5.1 * GB, false), null); assert.match(await of(4.9 * GB, false), /4\.9 GB.*5 GB/); const w = await world(t); assert.ok([null].includes(w.d.room({ name: 'made-up' })) || /GB/.test(w.d.room({ name: 'made-up' })));
