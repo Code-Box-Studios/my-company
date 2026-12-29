@@ -87,6 +87,19 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     proof.keep(t.id, 1); poke(); return 'wait';
   }
 
+  // The commit was in development and is not any more: somebody put development back. What was on record about it goes,
+  // so that JB is asked again, and a merge he makes himself then counts as his.
+  async function undone(t, tip) {
+    await patch(t.id, t.land.gen, (x, st, l) => { l.written = (l.written ?? []).filter((e) => !(e.name === TARGET && e.work === tip)); if (x.merged?.tip === tip) x.merged = null; }); record('merge-undone', { ticket: t.id, tip }); return anew(tk(t.id));
+  }
+  // JB finished a ticket of which something is left. Development has to have the commit still, or there is nothing to finish.
+  async function finish(t) {
+    const repo = repoOf(t); const { tip } = t.land; if (fs.existsSync(t.worktree ?? '') && git.head(t.worktree) !== tip) return anew(t);
+    const p = await merge.place(repo.path, repo.land); if (!p.ok) return held(t, `${p.why}.`);
+    const f = await merge.fetchTips(p.at, t.branch); if (!f.ok) return f.offline ? later(t, `GitHub could not be read: ${f.why}`) : held(t, `${f.why}.`);
+    return await inside(p.at, f.development, tip) ? done(t, tip) : undone(t, tip);
+  }
+
   // What JB would be asked about this commit against development as it is now.
   async function view(at, t, f, tip) {
     const v = await merge.preview(at, { development: f.development, tip }); if (!v.ok) throw new Error(v.why);
@@ -100,7 +113,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     if (tip !== t.land.tip) { await patch(t.id, t.land.gen, (x, st, l) => { l.tip = tip; }); return 'again'; }
     const p = await merge.place(repo.path, repo.land); if (!p.ok) return held(t, `${p.why}.`); const { at } = p;
     const f = await merge.fetchTips(at, t.branch); if (!f.ok) return f.offline ? later(t, `GitHub could not be read: ${f.why}`) : held(t, `${f.why}.`);
-    if (await inside(at, f.development, tip)) return done(t, tip, await more(t, at, f, tip));
+    if (await inside(at, f.development, tip)) return done(t, tip, await more(t, at, f, tip)); if (t.merged?.tip === tip || sentOf(t.land, tip)) return undone(t, tip);
     const v = await view(at, t, f, tip); const based = Boolean(t.base) && (await merge.git(at, ['merge-base', '--is-ancestor', t.base, tip])).ok;
     const commits = based ? await work.ownLine(at, { base: t.base, tip }) : []; const gain = based && v.kind === 'review' ? await work.gainOf(at, { base: t.base, against: f.development, tip }) : null;
     const known = proof.proofOf(t.id, tip) ?? dispatcher.prove?.(t.id) ?? null; // a ticket from before the company kept proofs gets it now, while its files are there
@@ -111,7 +124,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
   async function answered(t, card) {
     const act = card.answer.gone ? null : actOf(card); const gen = t.land.gen; const of = card.ask?.of;
     if (act === 'merge' && of?.gen === gen && of.work === t.land.tip) { await patch(t.id, gen, (x, st, l) => { l.state = 'go'; l.approved = approvedOf(of); l.why = null; l.nextAt = null; l.tries = 0; }); record('land-approved', { ticket: t.id, work: of.work }); return 'again'; }
-    if (act === 'finish' && of?.gen === gen && of.rest && (!fs.existsSync(t.worktree ?? '') || git.head(t.worktree) === of.work)) return done(t, of.work);
+    if (act === 'finish' && of?.gen === gen && of.rest && of.work === t.land.tip) { await patch(t.id, gen, (x, st, l) => { Object.assign(l, { state: 'end', card: null, why: null, nextAt: null, tries: 0 }); }); return 'again'; }
     if (act === 'mine') { await patch(t.id, gen, (x, st, l) => { Object.assign(l, { state: 'mine', card: null, approved: null, readAt: readAt() }); }); return 'wait'; }
     if (act === 'back' && card.answer.text) { const r = await dispatcher.rework(t.id, card.answer.text, { by: 'JB' }); if (r.ok) return 'wait'; }
     return anew(t);
@@ -125,6 +138,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     if (l.approved && (l.approved.repo !== p.at.repo || l.approved.url !== p.at.url || l.approved.branch !== t.branch)) return seen(); // approved for another place: this one says nothing about it
     const f = await merge.fetchTips(p.at, t.branch); if (!f.ok) return seen(); const tip = l.state === 'mine' ? git.head(t.worktree) ?? l.tip : l.tip;
     if (tip && await inside(p.at, f.development, tip)) { const rest = l.state === 'mine' ? null : await more(t, p.at, f, tip); return rest && rest === card?.ask?.of?.rest && !card.answer ? seen() : done(t, tip, rest); } // he takes care of it himself, or has been told already
+    if (card?.ask?.of?.rest && !card.answer) return undone(t, tip); // the card says that it is in development
     if (plain || f.development === l.seen) return seen();
     if ((await view(p.at, t, f, l.tip)).print !== l.print) return anew(t);
     await patch(t.id, l.gen, (x, st, y) => { y.seen = f.development; }); return seen(); // it moved, and what JB was told still holds
@@ -187,7 +201,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     const p = await merge.place(repo.path, repo.land); if (!p.ok) return held(t, `${p.why}.`); const { at } = p;
     if (at.repo !== ap.repo || at.url !== ap.url || t.branch !== ap.branch) return held(t, 'The repository, its address or the branch is not the one you approved.');
     const f = await merge.fetchTips(at, ap.branch); if (!f.ok) return f.offline ? later(t, `GitHub could not be read: ${f.why}`) : held(t, `${f.why}.`);
-    if (await inside(at, f.development, ap.work)) return done(t, ap.work, await more(t, at, f, ap.work));
+    if (await inside(at, f.development, ap.work)) return done(t, ap.work, await more(t, at, f, ap.work)); if (sentOf(t.land, ap.work)) return undone(t, ap.work); // one press is one merge
     if (git.head(t.worktree) !== ap.work) return anew(t);
     const v = await view(at, t, f, ap.work); if (v.kind === 'conflict' || v.problems.length) return anew(t);
     const plan = { ticket: { code: t.code, branch: t.branch }, approved: ap };
@@ -213,7 +227,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     if (!l || l.state === 'away') { await store.update((st) => { const x = st.tickets[id]; if (x?.stage === 'built' && x.team == null) landed(st, x, null, now()); }); return 'again'; }
     if (l.state === 'done' || !due) return 'wait';
     if (l.state === 'ask') { const card = find(store.get(), l.card); if (!card) return anew(t); if (card.answer) return answered(t, card); }
-    if (l.state === 'look') return look(t); if (l.state === 'go') return go(t);
+    if (l.state === 'look') return look(t); if (l.state === 'go') return go(t); if (l.state === 'end') return finish(t);
     return readAt() > (l.readAt ?? 0) ? recheck(t) : 'wait';
   }
 

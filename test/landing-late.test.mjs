@@ -37,8 +37,9 @@ test('merged by hand while the branch at the address has more: it says so once, 
   const w = await rig(); const t = await w.build(); w.byHand(); git(w.r.repo, 'push', '-q', 'origin', `${w.tip()}:refs/heads/${t.branch}`); w.theirs('more.txt', 'x\n', t.branch); await w.listed(); await w.rest(); const c = w.card(); assert.equal(c.kind, 'merge-held'); assert.match(c.ask.why, /development does not have/); assert.match(c.question, /It is in development/); assert.deepEqual(c.choices, ['Try again', FINISH]); assert.equal(w.t().kept, 1); assert.equal(w.t().merged.by, 'hand');
   await w.listed(); await w.rest(); assert.equal(w.card().id, c.id, 'no new card for the same thing'); await w.press(FINISH); assert.deepEqual([w.t().land.state, w.t().kept, w.t().merged.by], ['done', null, 'hand']);
 });
+// The company merged, and the ticket's branch went away at the address in the same moment.
+const gone = async () => { const w = await rig(); const t = await w.build(); const hook = path.join(w.r.remote, 'hooks', 'post-receive'); fs.mkdirSync(path.dirname(hook), { recursive: true }); fs.writeFileSync(hook, `#!/bin/sh\nwhile read old new ref; do [ "$ref" = refs/heads/development ] && git update-ref -d refs/heads/${t.branch}; done\nexit 0\n`, { mode: 0o755 }); await w.press(MERGE); fs.rmSync(hook); return { w, t }; };
 test('the branch is gone from the address after the merge: JB hears it before the ticket ends', async () => {
-  const gone = async () => { const w = await rig(); const t = await w.build(); const hook = path.join(w.r.remote, 'hooks', 'post-receive'); fs.mkdirSync(path.dirname(hook), { recursive: true }); fs.writeFileSync(hook, `#!/bin/sh\nwhile read old new ref; do [ "$ref" = refs/heads/development ] && git update-ref -d refs/heads/${t.branch}; done\nexit 0\n`, { mode: 0o755 }); await w.press(MERGE); fs.rmSync(hook); return { w, t }; };
   const { w, t } = await gone(); assert.deepEqual([w.merges(), w.ref(t.branch), w.t().merged.by, w.t().kept], [1, null, 'company', 1]); const c = w.card(); assert.equal(c.kind, 'merge-held'); assert.match(c.ask.why, /is not on GitHub any more/); await w.listed(); await w.rest(); assert.equal(w.card().id, c.id);
   await w.press('Try again'); assert.notEqual(w.card().id, c.id); git(w.r.repo, 'push', '-q', 'origin', `${w.tip()}:refs/heads/${t.branch}`); await w.listed(); await w.rest(); assert.deepEqual([w.cards().length, w.t().land.state, w.t().kept, w.merges()], [0, 'done', null, 1]);
   const v = (await gone()).w; await v.press(FINISH); assert.deepEqual([v.t().land.state, v.t().kept, v.merges()], ['done', null, 1]);
@@ -64,4 +65,19 @@ test('`land` is taken out of the settings: what is on its way is still settled, 
   const w = await rig(); await w.build(); unheard(w); await w.press(MERGE); assert.ok(w.t().land.writing); w.cfg.repos[0].land = null; await w.again(plays()); w.hook.fn = null; w.later(20); await w.rest(); assert.deepEqual([w.t().land.state, w.t().kept, w.t().merged.commit, w.merges()], ['done', null, w.ref('development'), 1]);
   const v = await rig(); await v.build(); unheard(v); await v.press(MERGE); await v.d.rework('t1', 'QA says no'); v.cfg.repos[0].land = null; await v.again(plays()); v.hook.fn = null; v.later(20); await v.rest(); assert.deepEqual([v.t().stage, v.t().land ?? null], ['built', null]); assert.deepEqual(v.cards(), []);
   const u = await rig(); await u.build(); const c = u.card(); u.cfg.repos[0].land = null; await u.again(plays()); await u.rest(); assert.deepEqual([u.cards().length, u.t().land ?? null, u.t().stage, u.t().kept], [0, null, 'built', 1]); await assert.rejects(() => answer(u.store, c.id, { choice: MERGE })); assert.equal(u.merges(), 0);
+});
+test('development was put back while the card is open: the ticket is not finished, it is up for review again', async () => {
+  const back = (w) => git(w.r.remote, 'update-ref', 'refs/heads/development', git(w.r.remote, 'rev-parse', 'development^1'));
+  for (const how of ['read first', 'pressed first', 'tried again']) {
+    const { w } = await gone(); const c = w.card(); back(w); if (how === 'read first') { await w.listed(); await w.rest(); } else await w.press(how === 'pressed first' ? FINISH : 'Try again');
+    assert.notEqual(w.card().id, c.id, how); assert.deepEqual([w.card().kind, w.t().merged ?? null, w.t().kept, w.t().stage, w.merges()], ['review', null, 1, 'built', 0], how); await w.press(MERGE); assert.deepEqual([w.t().land.state, w.t().merged.commit, w.merges(), w.ref(w.t().branch)], ['done', w.ref('development'), 1, w.tip()], how);
+  }
+});
+test('"Finish" while the address does not answer: it is remembered, and done when development was read', async () => {
+  const { w } = await gone(); w.hook.fn = (a) => (a[0] === 'ls-remote' ? { ok: false, code: 128, out: '', err: 'fatal: gone' } : null); await w.press(FINISH); assert.deepEqual([w.cards().length, w.t().land.state, w.t().kept], [0, 'end', 1]); assert.match(w.t().land.why, /could not be read/);
+  w.hook.fn = null; await w.again(plays()); w.later(20); await w.rest(); assert.deepEqual([w.t().land.state, w.t().kept, w.merges()], ['done', null, 1]);
+});
+test('development was put back right after the merge: one press is one merge, and JB is asked again', async () => {
+  const w = await rig(); await w.build(); let pushes = 0; let once = true; w.hook.fn = (a) => { if (a[0] === 'push') pushes += 1; if (once && a[0] === 'ls-remote' && w.t().land.written.length === 2) { once = false; git(w.r.remote, 'update-ref', 'refs/heads/development', git(w.r.remote, 'rev-parse', 'development^1')); } return null; };
+  await w.press(MERGE); assert.deepEqual([once, pushes, w.merges(), w.t().kept, w.card().kind], [false, 2, 0, 1, 'review']); await w.press(MERGE); assert.deepEqual([w.t().land.state, w.merges()], ['done', 1]);
 });

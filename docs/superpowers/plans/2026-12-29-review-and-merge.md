@@ -224,3 +224,8 @@ After the re-check of `300e3e6` (four findings, all right):
 - A merge that GitHub confirmed is not lost when `land` is taken out before the ticket ended: the ticket ends, or the merge is on record when there is newer work.
 - When the branch the company sent is gone from GitHub after the merge, JB is told before the ticket ends, because the pull request needs it. That card, and the one for a branch with more commits, has "Try again" and "Finish the ticket". A branch JB merged himself and took away is no question.
 - The words of the TA/QA are kept in the state with the turn whose verdict was taken (`checked`), and the proof reads them there. A ticket that was checked before this change has a proof without those words.
+
+After the re-check of `f7c3cf5` (one finding, right):
+
+- "Finish the ticket" reads development at the address first. The ticket ends only when the commit is still in it; while the address does not answer, the press is remembered (`land.state` is `end`).
+- When development was put back after a merge, the record of that merge goes and the ticket is up for review again. One press is one merge: a merge that was undone is never sent a second time without a new press.

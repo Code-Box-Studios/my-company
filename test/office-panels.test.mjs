@@ -188,6 +188,7 @@ test('the details of an item are the last words of the bots it concerns', () => 
 
 test('a finished ticket says where it stands, in the list and in words', () => {
   const at = new Date(2026, 11, 29, 14, 20).getTime(); const t = (land, more) => ({ stage: 'built', land, ...more }); const of = (land, more, o) => landWords(t(land, more), o);
+  const end = of({ state: 'end', why: 'GitHub could not be read', nextAt: at }); assert.deepEqual([end.short, end.card], ['finishing', null]); assert.match(end.line, /development still has it\. GitHub could not be read\. Tried again at 14:20\./);
   assert.equal(landWords({ stage: 'built' }), null); assert.equal(landWords({ stage: 'steps', land: { state: 'ask' } }), null); assert.equal(landWords(null), null); assert.equal(of({ state: 'away' }), null);
   assert.deepEqual(of({ state: 'ask', card: 'd1' }), { short: 'for your review', tone: 'red', line: 'It waits for your review.', card: 'd1' });
   assert.equal(of({ state: 'go' }).line, 'Merging into development.'); assert.equal(of({ state: 'go', why: 'GitHub could not be reached: no network', nextAt: at }).line, 'Merging into development. GitHub could not be reached: no network. Tried again at 14:20.');
