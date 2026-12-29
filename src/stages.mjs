@@ -59,6 +59,8 @@ export function nextMove(ticket, facts, cfg, turn) {
     ? { escalate: { kind: 'failed', question: `The ${step} step failed twice${turn?.error ? ` (${turn.error})` : ''}. Say how to go on.` } } : { retry: true });
   const go = (next, change = {}) => ({ step: next, rounds: { ...rounds, ...change.rounds }, asks: change.asks ?? 0, returnTo: change.returnTo ?? null });
   const done = () => (cfg.codexReview ? go('double-check') : { finish: true });
+  // standing: the plan whose work is on the branch already, as its Senior said and the branch shows. It is reviewed, not written again.
+  const begin = () => go(ticket.standing && ticket.standing === f.planSha ? 'review-code' : 'implement');
 
   if (!def) return { escalate: { kind: 'failed', question: `The ticket is at a step the company does not know: ${step}.` } };
   // A turn that ended not ok, or that says it failed, is a failed attempt whatever files it left.
@@ -77,10 +79,10 @@ export function nextMove(ticket, facts, cfg, turn) {
   if (!def.needs(f)) return failed(); // talk without proof
 
   switch (step) {
-    case 'plan': return cfg.codexReview ? go('review-plan') : go('implement');
+    case 'plan': return cfg.codexReview ? go('review-plan') : begin();
     case 'revise-plan': return go('review-plan');
     case 'review-plan':
-      if (f.planVerdict === 'APPROVED') return go('implement');
+      if (f.planVerdict === 'APPROVED') return begin();
       return rounds.plan >= 2 ? { escalate: { kind: 'deadlock', question: DEADLOCK.plan } } : go('revise-plan', { rounds: { plan: rounds.plan + 1 } });
     case 'implement': case 'correct': return go('review-code');
     case 'fix': return go('review-code', { rounds: { code: 0 } }); // a new review, of the fix

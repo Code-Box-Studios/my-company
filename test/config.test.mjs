@@ -34,7 +34,7 @@ test('a repo gets its defaults and its paths', () => {
   const r = loadConfig(tmpFile('{"repos":[{"name":"a","path":"~/x","worktreeDir":"~/w","clickupLists":["L1"],"codexReview":false}]}')).repos[0];
   assert.equal(r.worktreeDir, path.join(os.homedir(), 'w')); assert.deepEqual(r.clickupLists, ['L1']); assert.equal(r.codexReview, false); assert.equal(r.office, 'browns');
   assert.deepEqual(r.uiGlobs, ['src/**/*.tsx', 'src/**/*.css', 'public/**', 'index.html', 'tailwind.config.*']);
-  assert.deepEqual(r.setup, { env: { from: null, keep: [], install: [] }, depFiles: [], install: [], check: [] }); assert.deepEqual(r.run, { test: null, types: null, lint: null });
+  assert.deepEqual(r.setup, { env: { from: null, keep: [], install: [] }, depFiles: [], modules: [], install: [], check: [] }); assert.deepEqual(r.run, { test: null, types: null, lint: null });
 });
 test('a file that is there but cannot be read as JSON stops the start', () => assert.throws(() => loadConfig(tmpFile('{ "port": ')), /config/));
 test('a repo without a name, a path or a worktree folder stops the start', () => {
@@ -49,4 +49,11 @@ test('a repository is only merged when its settings say where to', () => {
   const at = (land) => loadConfig(tmpFile(JSON.stringify({ repos: [{ name: 'a', path: '~/x', worktreeDir: '~/w', ...(land === undefined ? {} : { land }) }] }))).repos[0].land;
   assert.equal(at(undefined), null); assert.deepEqual(at({ url: 'git@example.invalid:a/b.git' }), { url: 'git@example.invalid:a/b.git', published: [] }); assert.deepEqual(at({ url: 'u', published: ['@a/b'] }).published, ['@a/b']);
   for (const bad of [{}, { url: '' }, { url: '--upload-pack=x' }, { url: 'a b' }, { url: 'u', published: 'x' }, { url: 'u', published: [1] }]) assert.throws(() => at(bad), /config: repo a: land/);
+});
+
+test('what a repository is, in a few words, and the folders of its packages', () => {
+  const at = (more) => loadConfig(tmpFile(JSON.stringify({ repos: [{ name: 'a', path: '~/x', worktreeDir: '~/w', ...more }] }))).repos[0];
+  assert.equal(at({}).about, null); assert.equal(at({ about: 'the booking service' }).about, 'the booking service'); assert.deepEqual(at({ setup: { modules: ['packages/ui/node_modules'] } }).setup.modules, ['packages/ui/node_modules']);
+  for (const about of [1, '', 'a\nb', 'x'.repeat(301)]) assert.throws(() => at({ about }), /config: repo a: about/);
+  for (const m of ['packages/ui', '/x/node_modules', '../x/node_modules', 'a/../../node_modules', 'node_modules', '', 1]) assert.throws(() => at({ setup: { modules: [m] } }), /config: repo a: setup.modules/, String(m)); assert.throws(() => at({ setup: { modules: 'x' } }), /setup.modules/);
 });

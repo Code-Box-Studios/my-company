@@ -5,6 +5,7 @@ import { esc, md, plain } from './md.js';
 import { roleBadgeHtml } from './badge.js';
 import { codeOf, titleOf, companyWords } from './tickets.js';
 import { displayName } from './ceo-screen.js';
+import { roomsFor, roomOf } from './sidebar.js';
 import { landWords } from './land.js';
 import { instructionsBox, INSTRUCTIONS_MAX } from './instructions.js';
 
@@ -37,6 +38,7 @@ export function createTicketDetail({ el, app }) {
   // drafts: what JB typed into the instructions box of a ticket and has not given to the company yet. It stays
   // while he looks at another ticket. composing: he is in the middle of a word of an input method, and the viewer
   // is not drawn again until that word is done (later).
+  const picks = new Map(); // the office JB picked for a ticket he has not given to the bots yet
   const drafts = new Map(); let composing = false; let later = false;
   // can: the company that runs knows instructions. An older one would take the ticket and drop the words.
   const can = () => Boolean(app.state?.features?.includes('instructions'));
@@ -44,6 +46,8 @@ export function createTicketDetail({ el, app }) {
   // The newline after the opening tag is the one the browser drops, so words that start with an empty line keep it.
   const boxHtml = (b, off) => (!b ? '' : `<div class="td-ins"><label for="td-ins">Instructions for the bots</label><textarea id="td-ins" data-instr rows="2" maxlength="${INSTRUCTIONS_MAX}" placeholder="What the ticket does not say: the approach to take, what to leave alone, where to look." title="Enter makes a new line. Ctrl+Enter ${b.mode === 'save' ? 'saves them' : 'gives the ticket to the bots'}."${off ? ' disabled' : ''}>\n${esc(b.value)}</textarea><p class="hint" data-instr-hint>${esc(b.hint)}</p></div>`);
 
+  const roomsHere = () => roomsFor(app.state?.allOffices ?? app.state?.offices, data?.ticket?.listId ?? rowOf()?.listId);
+  const goesTo = () => roomOf(roomsHere(), { picked: picks.get(id), repo: app.state?.tickets?.[id]?.repo, view: app.view });
   const rowOf = () => app.tickets?.rows?.find((r) => r.id === id) ?? null;
 
   function close() { if (!id) return; opened += 1; stopRetry(); noRoom = ''; composing = false; later = false; id = null; data = null; el.hidden = true; app.ticketChanged(null); from?.focus?.({ preventScroll: true }); from = null; }
@@ -82,9 +86,10 @@ export function createTicketDetail({ el, app }) {
     const st = app.state; const mine = st?.tickets?.[id]; const says = companyWords(mine); const url = clickup(data?.ticket, id); let btn = ''; const lines = [];
     // While a finished ticket waits for JB or is being merged, nothing here would take his words: "Send it back" does.
     const land = landWords(mine, { paused: Boolean(st?.paused) }); const onItsWay = Boolean(land) && mine.land.state !== 'done'; const b = onItsWay ? null : box();
+    let rooms = '';
     const open = `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open in ClickUp</a>`;
     // The company is asked and has not answered: the button says so and cannot be pressed twice.
-    if (doing) return `<div class="td-foot">${boxHtml(b, true)}<div class="btns"><button class="pri busy" disabled aria-busy="true">${doing === 'queue' ? 'Giving it to the bots…' : doing === 'save' ? 'Saving…' : 'Taking it back…'}</button>${open}</div><p role="status">${doing === 'queue' ? 'The company checks the ticket in ClickUp and puts it in the queue. This can take some seconds.' : doing === 'save' ? 'The company saves your instructions.' : 'The company takes it out of the queue.'}</p></div>`;
+    if (doing) return `<div class="td-foot">${boxHtml(b, true)}<div class="btns"><button class="pri busy" disabled aria-busy="true">${doing === 'queue' ? 'Giving it to the bots…' : doing === 'move' ? 'Moving it…' : doing === 'save' ? 'Saving…' : 'Taking it back…'}</button>${open}</div><p role="status">${doing === 'move' ? 'A bot that works on it now stops first. Then the same bots begin in the other office.' : doing === 'queue' ? 'The company checks the ticket in ClickUp and puts it in the queue. This can take some seconds.' : doing === 'save' ? 'The company saves your instructions.' : 'The company takes it out of the queue.'}</p></div>`;
     if (mine && mine.stage === 'queued') {
       const pos = (st.queue ?? []).indexOf(id);
       btn = '<button data-unqueue>Take it back from the queue</button>';
@@ -96,7 +101,10 @@ export function createTicketDetail({ el, app }) {
     } else {
       if (!rowOf()) lines.push('Only a ticket of your own list can be given to a bot.');
       else if (asked) { btn = ''; lines.push(`${esc(asked.why)} Which repository is it for?`); }
-      else btn = '<button class="pri" data-queue>Put a bot on it</button>';
+      else {
+        btn = '<button class="pri" data-queue>Put a bot on it</button>'; const all = roomsHere(); const to = goesTo();
+        if (all.length > 1) rooms = `<div class="where"><span id="td-where">Office</span><div class="choose" role="group" aria-labelledby="td-where">${all.map((r) => `<button data-room="${esc(r.id)}" aria-pressed="${r === to}">${esc(r.name)}</button>`).join('')}</div></div>`;
+      }
       if (onItsWay) { btn = land.card ? `<button class="pri" data-review="${esc(land.card)}" title="Your desk opens with what it changes and the ways to answer.">Review it</button>` : ''; asked = null; }
       if (land) lines.push(`${esc(mine.code)}: ${esc(land.line)}`);
       else if (mine?.stage === 'built') {
@@ -107,11 +115,15 @@ export function createTicketDetail({ el, app }) {
       if (mine?.stage === 'dropped') lines.push(`${esc(mine.code)} was dropped before.`);
       if (rowOf() && st && btn.includes('data-queue')) lines.push(st.room?.ok ? 'The PC has room for one more bot team right now.' : `<span class="amber">No room on the PC right now (${esc((st.room?.why ?? []).join(', '))}). A queued ticket waits.</span>`);
     }
+    // The bots have it: it can still go to another office that takes tickets of its list.
+    const others = mine && !['built', 'dropped'].includes(mine.stage) && st?.features?.includes('move') ? roomsHere().filter((r) => r.config !== mine.repo) : [];
+    btn += others.map((r) => `<button data-move="${esc(r.config)}" title="The same bots begin there, with your instructions and what you said. The branch they made here stays on this PC.">Move to ${esc(r.name)}</button>`).join('');
+    if (mine?.moved && !['built', 'dropped'].includes(mine.stage)) { const was = roomsHere().find((r) => r.config === mine.moved.from)?.name ?? mine.moved.from; const by = mine.moved.by === 'JB' ? 'You moved it' : 'Its Senior moved it'; lines.push(`${by} here from ${esc(was)}.${mine.moved.why && by !== 'You moved it' ? ` ${esc(mine.moved.why)}` : ''}`); }
     const choose = asked ? `<div class="choose">${asked.choices.map((c) => `<button data-repo="${esc(c)}">${esc(c)}</button>`).join('')}<button data-repo-cancel>Cancel</button></div>` : '';
     // The bots have the ticket: what JB types is saved with its own button, which wakes when the words differ.
     const save = b?.mode === 'save' ? `<button data-instr-save${b.changed ? '' : ' disabled'}>Save instructions</button>` : '';
     if (st && !can() && (rowOf() || mine)) lines.push('To write instructions for the bots here, restart the company: the one that runs is older than this page.');
-    return `<div class="td-foot">${boxHtml(b, false)}<div class="btns">${btn}${save}${open}</div>${choose}${did ? `<p class="yes" role="status">${esc(did)}</p>` : ''}${lines.map((l) => `<p${l.includes('class="amber"') ? ' class="no"' : ''}>${l}</p>`).join('')}${note ? `<p class="no" role="alert">${esc(note)}</p>` : ''}</div>`;
+    return `<div class="td-foot">${boxHtml(b, false)}${btn.includes('data-queue') ? rooms : ''}<div class="btns">${btn}${save}${open}</div>${choose}${did ? `<p class="yes" role="status">${esc(did)}</p>` : ''}${lines.map((l) => `<p${l.includes('class="amber"') ? ' class="no"' : ''}>${l}</p>`).join('')}${note ? `<p class="no" role="alert">${esc(note)}</p>` : ''}</div>`;
   }
 
   function render() {
@@ -183,7 +195,7 @@ export function createTicketDetail({ el, app }) {
   // An answer belongs to the ticket it was asked for. If JB has gone on to another ticket meanwhile, nothing of it
   // is shown in the one he reads now.
   async function queue(repo) {
-    if (doing) return; const of = id; const view = opened; const b = box(); const sent = drafts.get(of); note = ''; did = ''; doing = 'queue'; render();
+    if (doing) return; repo ??= roomsHere().length > 1 ? goesTo()?.config ?? null : null; const of = id; const view = opened; const b = box(); const sent = drafts.get(of); note = ''; did = ''; doing = 'queue'; render();
     const r = await post(`/api/queue?${q({ id: of, repo })}`, b ? { instructions: b.value } : undefined);
     if (r.ok && drafts.get(of) === sent) drafts.delete(of); // the company has the words now; what JB wrote after he sent them stays his draft
     if (id !== of || opened !== view) { if (r.ok) app.refresh(); return; }
@@ -191,6 +203,12 @@ export function createTicketDetail({ el, app }) {
       asked = null; await app.refresh(); if (id !== of || opened !== view) return;
       did = `Done: the bots have ${r.data?.code ?? 'this ticket'} now. Follow it to watch it go from bot to bot.`; // where it stands is the line under this one, which stays live
     } else if (r.choices?.length) asked = { why: r.why, choices: r.choices }; else { asked = null; note = `Not queued: ${r.why}`; }
+    doing = null; render(); el.querySelector('.td-foot button:not([disabled])')?.focus({ preventScroll: true });
+  }
+
+  async function moveTo(repo) {
+    if (doing) return; const of = id; const view = opened; note = ''; did = ''; doing = 'move'; render(); const r = await post(`/api/ticket/move?${q({ id: of, repo })}`); await app.refresh(); if (id !== of || opened !== view) return;
+    if (r.ok) did = `Moved to ${roomsHere().find((x) => x.config === repo)?.name ?? repo}.`; else note = `Not moved: ${r.why}`;
     doing = null; render(); el.querySelector('.td-foot button:not([disabled])')?.focus({ preventScroll: true });
   }
 
@@ -236,6 +254,8 @@ export function createTicketDetail({ el, app }) {
     if (e.target.closest('[data-fresh]')) return read();
     if (e.target.closest('[data-queue]')) return queue(null);
     if (e.target.closest('[data-instr-save]')) return saveInstructions();
+    const room = e.target.closest('[data-room]'); if (room) { picks.set(id, room.dataset.room); render(); return el.querySelector(`[data-room="${CSS.escape(room.dataset.room)}"]`)?.focus({ preventScroll: true }); }
+    const mv = e.target.closest('[data-move]'); if (mv) return moveTo(mv.dataset.move);
     const repo = e.target.closest('[data-repo]');
     if (repo) return queue(repo.dataset.repo);
     if (e.target.closest('[data-repo-cancel]')) { asked = null; return render(); }

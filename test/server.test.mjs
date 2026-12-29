@@ -32,6 +32,7 @@ async function office(o = {}) {
     ready: () => f.ready, on: (fn) => { f.listeners.push(fn); }, emit: (e) => { for (const fn of f.listeners) fn(e); },
     queue: async (t) => { f.queued.push(t); return o.queueRefuses ? { ok: false, why: 'the bots already have this ticket' } : { ok: true }; },
     instruct: async (id, text) => { f.instructed.push([id, text]); return o.instructRefuses ? { ok: false, why: 'the bots do not have that ticket' } : { ok: true, instructions: text ? { text, at: 5 } : null, running: false }; },
+    move: async (id, repo) => { (f.moved ??= []).push([id, repo]); return id === 'abc123xyz' ? { ok: true, repo } : { ok: false, why: 'the bots do not have that ticket' }; },
     unqueue: async (id) => ({ ok: id === 'abc123xyz' }), pause: async (on) => { await store.update((st) => { st.paused = Boolean(on); }); },
     feedOf: (id) => f.feeds[id] ?? null, working: (id) => f.working[id] ?? null, turnOf: () => null, codexHome: path.join(stateDir, 'codex-home'),
   };
@@ -350,4 +351,12 @@ test('the papers of a door item are given as text, capped, and never through a l
   fs.writeFileSync(path.join(dir, 'plan.md'), 'y'.repeat(200_000)); fs.writeFileSync(path.join(dir, 'plan-verdict.json'), 'not json'); const long = (await f.get('/api/door/item?id=door-dead')).json().papers; assert.equal(long.length, 1); assert.equal(long[0].clipped, true); assert.equal(long[0].text.length, 60_000);
   fs.rmSync(path.join(dir, 'plan.md')); fs.symlinkSync('/etc/hostname', path.join(dir, 'plan.md')); assert.deepEqual((await f.get('/api/door/item?id=door-dead')).json().papers, []);
   assert.equal((await f.get('/api/door/item?id=door-nope')).status, 404); assert.equal((await f.get('/api/door/item')).status, 404);
+});
+
+test('JB moves a ticket to another repository, and it shows only in the office where its bots are', async () => {
+  const f = await office(); const r = await f.post('/api/ticket/move?id=abc123xyz&repo=oxygenrx-scheduling'); assert.equal(r.status, 200); assert.deepEqual(f.moved, [['abc123xyz', 'oxygenrx-scheduling']]); assert.equal(f.pokes, 1);
+  for (const [url, status] of [['/api/ticket/move?id=abc123xyz', 400], ['/api/ticket/move?id=abc123xyz&repo=nope', 400], ['/api/ticket/move?id=../x&repo=oxygenrx-scheduling', 400], ['/api/ticket/move?id=shared1xyz&repo=oxygenrx-scheduling', 409]]) assert.equal((await f.post(url)).status, status, url); assert.equal((await f.get('/api/ticket/move?id=abc123xyz&repo=oxygenrx-scheduling')).status, 405);
+  const shared = async () => (await f.get('/api/tickets')).json().rows.find((x) => x.id === 'shared1xyz').offices.map((o) => o.repo); assert.deepEqual(await shared(), ['browns/oxygenrx-frontend', 'browns/oxygenrx-scheduling']);
+  await f.store.update((st) => { st.tickets.shared1xyz = { id: 'shared1xyz', code: 'OE-2', title: 'Shared', repo: 'oxygenrx-scheduling', stage: 'steps', step: 'plan', team: 1, moved: { from: 'oxygenrx-frontend', by: 'senior-1', why: 'It is there.', at: 5, folder: '/secret' } }; }); assert.deepEqual(await shared(), ['browns/oxygenrx-scheduling']);
+  const st = (await f.get('/api/state')).json(); assert.ok(st.features.includes('move')); assert.deepEqual(st.tickets.shared1xyz.moved, { from: 'oxygenrx-frontend', by: 'senior-1', why: 'It is there.', at: 5 }); await f.store.update((s) => { s.tickets.shared1xyz.stage = 'dropped'; }); assert.equal((await shared()).length, 2);
 });

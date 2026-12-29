@@ -112,7 +112,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     const room = all.companies.flatMap((c) => c.repos).find((r) => r.fromConfig && r.config === t.repo) ?? null;
     return {
       id: t.id, code: t.code, title: t.title, repo: t.repo, office: { company: room?.company ?? null, repo: room?.id ?? null }, stage: t.stage, step: t.step ?? null, team: t.team ?? null, kept: t.kept ?? null,
-      waiting: t.waiting ?? null, pending: t.pending ?? null, why: t.why ?? null, instructions: t.instructions ?? null, returning: t.returning ?? null, failures: t.failures ?? 0, rounds: t.rounds ?? {}, branch: t.branch ?? null, worktree: t.worktree ?? null,
+      waiting: t.waiting ?? null, pending: t.pending ?? null, why: t.why ?? null, moved: t.moved ? { from: t.moved.from, by: t.moved.by, why: t.moved.why ?? null, at: t.moved.at } : null, instructions: t.instructions ?? null, returning: t.returning ?? null, failures: t.failures ?? 0, rounds: t.rounds ?? {}, branch: t.branch ?? null, worktree: t.worktree ?? null,
       land: t.land ? { state: t.land.state, why: t.land.why ?? null, nextAt: t.land.nextAt ?? null, card: t.land.card ?? null, sending: Boolean(t.land.writing) } : null, merged: t.merged ? { at: t.merged.at, by: t.merged.by } : null,
       turn: t.turn ? { bot: t.turn.bot, step: t.turn.step, startedAt: t.turn.startedAt ?? null } : null, queuedAt: t.queuedAt ?? null, builtAt: t.builtAt ?? null, costUsd: t.costUsd ?? 0,
     };
@@ -126,7 +126,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     return {
       // features: what this company can do that an older one could not. The page is served from the files as they
       // are now, so it can be newer than the company that runs, and it asks here before it offers something.
-      at: now(), ready: dispatcher.ready(), paused: Boolean(state.paused), pausedWhy: state.paused ? state.pausedWhy ?? null : null, features: ['instructions', 'hide-office', 'door-details'], hubstaff: tracked ?? null, pc, room: pc ? room(pc, cfg.floors) : { ok: false, why: ['the PC could not be read'] },
+      at: now(), ready: dispatcher.ready(), paused: Boolean(state.paused), pausedWhy: state.paused ? state.pausedWhy ?? null : null, features: ['instructions', 'hide-office', 'door-details', 'move'], hubstaff: tracked ?? null, pc, room: pc ? room(pc, cfg.floors) : { ok: false, why: ['the PC could not be read'] },
       staff: staffOf(state), tickets: Object.fromEntries(Object.values(state.tickets ?? {}).filter((t) => t?.id && t.code).map((t) => [t.id, ticketView(t, all)])),
       door: openDoor(state), queue: (state.queue ?? []).filter((id) => state.tickets?.[id]), hand: sessions, offices: all,
       repos: (cfg.repos ?? []).map((r) => r.name), setup: setup(),
@@ -137,7 +137,10 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     const l = store.get().listener ?? {}; const all = offices();
     // next: when the list is read again by itself, and how often that is.
     let plan = null; try { plan = nextListen(); } catch { /* the page shows no countdown */ }
-    return { rows: (l.rows ?? []).map((r) => ({ ...r, offices: officesOfTicket(r, all) })), at: l.at ?? null, error: l.error ?? null, next: typeof plan?.at === 'number' ? plan.at : null, everyMs: typeof plan?.everyMs === 'number' ? plan.everyMs : null };
+    // A ticket the bots have is in the office where they work on it. Any other is in each one that takes its list.
+    const having = Object.values(store.get().tickets ?? {}).filter((t) => ['queued', 'setup', 'steps', 'finish', 'built'].includes(t.stage)); const rooms = all.companies.flatMap((c) => c.repos).filter((x) => x.fromConfig);
+    const at = (r) => { const t = having.find((x) => x.id === r.id); const room = t && rooms.find((x) => x.config === t.repo); return room ? [{ company: room.company, repo: room.id }] : officesOfTicket(r, all); };
+    return { rows: (l.rows ?? []).map((r) => ({ ...r, offices: at(r) })), at: l.at ?? null, error: l.error ?? null, next: typeof plan?.at === 'number' ? plan.at : null, everyMs: typeof plan?.everyMs === 'number' ? plan.everyMs : null };
   }
 
   // The cache of fresh ticket reads: one file a ticket, written only by a read JB asked for.
@@ -209,6 +212,13 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
       const id = idOf(q); if (typeof body?.text !== 'string') refuse(400, 'instructions are text');
       const r = await dispatcher.instruct(id, wordsOf(body.text));
       if (!r.ok) refuse(409, r.why ?? 'the instructions could not be saved');
+      return r;
+    },
+    // The ticket goes to another repository: a bot that works on it is stopped, and the same bots begin there.
+    '/api/ticket/move': async (q) => {
+      const id = idOf(q); const repo = q.get('repo'); if (!(cfg.repos ?? []).some((r) => r.name === repo)) refuse(400, 'there is no repository with that name');
+      const stops = blockers(repo); if (stops.length) refuse(409, `the bots cannot work there yet: ${stops[0]}`);
+      const r = await dispatcher.move(id, repo); if (!r.ok) refuse(409, r.why ?? 'the ticket could not be moved'); poke();
       return r;
     },
     '/api/ticket/read': async (q) => {

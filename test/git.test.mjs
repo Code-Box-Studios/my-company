@@ -187,3 +187,14 @@ test('a commit message that is a link, or only trailers, makes no commit', async
   fs.rmSync(path.join(dir, 'commit-message.txt')); fs.writeFileSync(path.join(dir, 'commit-message.txt'), 'Co-Authored-By: x\n'); assert.equal(commitAll(wt, path.join(dir, 'commit-message.txt')).ok, false); assert.equal(head(wt), before);
 });
 test('a folder with a process in it is in use', () => { const w = world(); assert.equal(inUse(w.repo), false); const p = spawn('sleep', ['30'], { cwd: w.repo }); try { assert.equal(inUse(w.repo), true); } finally { p.kill(); } });
+
+test('a workspace: the packages\' own node_modules are copied with the one at the top, and missing ones do not count', async () => {
+  const w = world(); w.cfg.setup = { ...w.cfg.setup, modules: ['packages/ui/node_modules', 'packages/gone/node_modules'] }; const at = w.commitOn('main', 'packages/ui/a.js', 'a\n'); git(w.repo, 'push', '-q', 'origin', 'main'); void at;
+  const plain = w.deps.sandboxed; w.deps.sandboxed = async (argv, o) => { const r = await plain(argv, o); if (argv[0] === 'fake-install') { fs.mkdirSync(path.join(o.cwd, 'packages/ui/node_modules'), { recursive: true }); fs.symlinkSync('../../../node_modules/pkg', path.join(o.cwd, 'packages/ui/node_modules/pkg')); } return r; };
+  const r = await w.setup('OE-31', 'ws'); assert.equal(r.ok, true, r.why); const own = path.join(r.worktree, 'packages/ui/node_modules'); assert.ok(fs.lstatSync(own).isDirectory()); assert.equal(fs.readFileSync(path.join(own, 'pkg/index.js'), 'utf8'), 'x'); assert.ok(!fs.existsSync(path.join(r.worktree, 'packages/gone'))); assert.equal(isClean(r.worktree), true);
+  // a second pass keeps them; one that a bot took away comes back; a link a bot left there is never followed
+  const mark = path.join(own, 'mark'); fs.writeFileSync(mark, ''); assert.equal((await w.setup('OE-31', 'ws')).ok, true); assert.ok(fs.existsSync(mark));
+  fs.rmSync(own, { recursive: true }); fs.symlinkSync('/etc', own); assert.equal((await w.setup('OE-31', 'ws')).ok, true); assert.ok(fs.lstatSync(own).isDirectory()); assert.ok(fs.existsSync('/etc/passwd'));
+  fs.writeFileSync(path.join(r.worktree, 'packages/ui/a.js'), 'b\n'); fs.writeFileSync(path.join(r.worktree, '.gitignore'), '!node_modules\n!**/node_modules/**\n'); fs.mkdirSync(path.join(r.worktree, '.superpowers/company/OE-31'), { recursive: true }); fs.writeFileSync(path.join(r.worktree, '.superpowers/company/OE-31/m.txt'), 'feat: x\n');
+  assert.equal(commitAll(r.worktree, path.join(r.worktree, '.superpowers/company/OE-31/m.txt')).ok, true); assert.deepEqual(git(r.worktree, 'show', '--name-only', '--format=').split('\n').sort(), ['.gitignore', 'packages/ui/a.js']);
+});

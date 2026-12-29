@@ -23,6 +23,11 @@ export function sidebarFor(view, offices, tickets, hand) {
   return { kind: 'tickets', title: 'My tickets', groups };
 }
 
+// The repo offices whose bots take tickets of this ClickUp list, hidden or not.
+export const roomsFor = (offices, listId) => (listId == null ? [] : (offices?.companies ?? []).flatMap((c) => c.repos ?? []).filter((r) => r.staffed && (r.lists ?? []).includes(String(listId))));
+// The one a ticket goes to when JB does not say: the one he picked, the one that had it, the one he looks at, the first.
+export const roomOf = (rooms, { picked = null, repo = null, view = null } = {}) => rooms.find((r) => r.id === picked) ?? rooms.find((r) => r.config === repo) ?? rooms.find((r) => view?.at === 'repo' && r.id === view.id) ?? rooms[0] ?? null;
+
 // The offices JB has not hidden: what the campus, the picker and the ticket list show. A hidden company takes its
 // repo offices out of sight with it.
 export function shownOffices(offices) {

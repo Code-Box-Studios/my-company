@@ -133,3 +133,27 @@ looked up, so the ticket does not stay stuck.
 
 The company uses the key your own `git fetch` uses, without asking for a passphrase. Your own `origin/development`
 moves at your next fetch. Start the company again after a change of the config file.
+
+## 7. A second repository
+
+Each entry of `repos` in the config file is one repository the bots work in. Give each its own `path` and `worktreeDir`,
+the `clickupLists` its tickets come from, and `about`, one line that says what is in it:
+
+```json
+"about": "the booking service, and in packages/ui the booking screens that the web app shows"
+```
+
+- Two repositories may take tickets of the same list. The ticket then shows an "Office" choice beside "Put a bot on it".
+- A Senior who finds that the code of a ticket is in another of these repositories sends the ticket there itself, once.
+  After that it asks you. `about` is what it reads to know where to look.
+- You can move a ticket at any time: open it and press "Move to …". The bot that works on it stops, and the same bots
+  begin in the other repository with your instructions, your answers and the plan they had. The branch they made stays
+  on this PC.
+- An office that you added on the page for the same folder becomes the office of this repository and keeps its name.
+
+In a workspace, where packages have a `node_modules` of their own, name those folders in `setup`, and add each
+package's `package.json` to `depFiles`:
+
+```json
+"setup": { "modules": ["packages/ui/node_modules"], "depFiles": ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/ui/package.json"] }
+```

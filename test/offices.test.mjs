@@ -139,3 +139,10 @@ test('the company the bots live in cannot be hidden, and what is not an office o
   for (const bad of [undefined, null, 'true', 1, {}]) assert.deepEqual(await hideOffice(f.store, 'cbs', bad, f.env), { ok: false, why: 'hidden is true or false' });
   assert.deepEqual(f.store.get().offices?.hidden ?? [], []);
 });
+
+test('the bots begin to work in the folder of an office JB added: it stays one office, with the name he gave it', async () => {
+  const f = await fresh(); fs.mkdirSync(path.join(f.home, 'Documents/Github/be/.git'), { recursive: true }); assert.equal((await addRepoOffice(f.store, { name: 'My backend', company: 'browns', folder: '~/Documents/Github/be' }, f.env)).ok, true); const old = f.store.get().offices.repos[0].id; assert.equal((await hideOffice(f.store, old, true, f.env)).ok, true);
+  const cfg = { ...f.cfg, repos: [...f.cfg.repos, { name: 'be', path: path.join(f.home, 'Documents/Github/be'), worktreeDir: path.join(f.home, 'wt2'), office: 'browns', clickupLists: ['L1'] }] }; const env = { cfg, home: f.home }; const rooms = () => officesOf(f.store.get(), cfg, f.home).companies[0].repos.map((r) => [r.id, r.name, r.staffed, r.hidden]);
+  assert.deepEqual(rooms(), [['browns/fe', 'fe', true, false], ['browns/be', 'My backend', true, true]]); assert.deepEqual(staffedRepos(cfg).map((r) => r.name), ['fe', 'be']);
+  assert.equal((await hideOffice(f.store, 'browns/be', false, env)).ok, true); assert.equal((await renameOffice(f.store, 'browns/be', 'Backend', env)).ok, true); assert.deepEqual(rooms()[1], ['browns/be', 'Backend', true, false]);
+});

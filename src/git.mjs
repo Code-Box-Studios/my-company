@@ -67,10 +67,10 @@ export function inUse(dir, procRoot = '/proc') {
 }
 
 // The key of an install: the dependency files as they are at the trusted commit, and the install command.
-export function depsKey(repo, trusted, depFiles, install) {
+export function depsKey(repo, trusted, depFiles, install, modules = []) {
   const h = crypto.createHash('sha256');
   for (const f of depFiles) { const r = repoGit(repo, ['rev-parse', '--verify', '--quiet', `${trusted}:${f}`]); h.update(`${f}\0${r.ok ? r.out : 'absent'}\n`); }
-  h.update(JSON.stringify(install));
+  h.update(JSON.stringify(install)); if (modules.length) h.update(JSON.stringify(modules));
   return h.digest('hex');
 }
 
@@ -146,7 +146,7 @@ function withFlock(file, fn) {
 export const depsDir = (stateDir, repoName) => path.join(stateDir, 'deps', repoName);
 
 async function dependencies({ repoCfg, repo, worktree, base, cdir, deps }) {
-  const { depFiles, install } = repoCfg.setup; const stateDir = deps.stateDir; const tools = deps.tools ?? { path: [], ro: [] };
+  const { depFiles, install, modules: more = [] } = repoCfg.setup; const stateDir = deps.stateDir; const tools = deps.tools ?? { path: [], ro: [] };
 
   // The branch must not have touched what the install reads: not in a commit, not in the tree, not as a file
   // git ignores. Otherwise nothing is installed, copied or checked.
@@ -154,7 +154,7 @@ async function dependencies({ repoCfg, repo, worktree, base, cdir, deps }) {
   const stray = worktreeGit(worktree, ['status', '--porcelain', '--ignored', '--untracked-files=all', '--', ...depFiles]);
   if (diff.code !== 0 || !stray.ok || stray.out !== '') return fail('this branch changes dependencies. Nothing was installed: JB installs by hand');
 
-  const key = depsKey(repo, base, depFiles, install);
+  const key = depsKey(repo, base, depFiles, install, more);
   const root = depsDir(stateDir, repoCfg.name); const cache = path.join(root, key);
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
 
@@ -193,26 +193,34 @@ async function dependencies({ repoCfg, repo, worktree, base, cdir, deps }) {
       const modules = path.join(staging, 'node_modules');
       if (!lst(modules)?.isDirectory()) return fail('the install made no node_modules folder');
       // Publishing is one rename: a folder of this name that holds installed.json is always a finished install.
-      fs.writeFileSync(path.join(staging, 'installed.json'), `${JSON.stringify({ depsKey: key, entries: countEntries(modules) })}\n`);
+      const own = Object.fromEntries(more.filter((m) => lst(path.join(staging, m))?.isDirectory() && insideWorktree(staging, path.join(staging, m))).map((m) => [m, countEntries(path.join(staging, m))]));
+      fs.writeFileSync(path.join(staging, 'installed.json'), `${JSON.stringify({ depsKey: key, entries: countEntries(modules), ...(more.length ? { own } : {}) })}\n`);
       fs.renameSync(staging, cache);
     }
-    const { entries } = JSON.parse(fs.readFileSync(path.join(cache, 'installed.json'), 'utf8'));
+    const { entries, own = {} } = JSON.parse(fs.readFileSync(path.join(cache, 'installed.json'), 'utf8')); const same = deps.recorded(worktree)?.depsKey === key;
+    // The one at the top, and in a workspace those of its packages, whose links lead into the one at the top. A package
+    // that is not in this folder needs none.
+    for (const [rel, count] of [['node_modules', entries], ...Object.entries(own)]) { const bad = await put(rel, count, same); if (bad) return bad; }
+    await deps.record(worktree, key);
+    return { ok: true, key };
+  });
 
-    const nm = path.join(worktree, 'node_modules'); const cur = lst(nm);
-    if (cur?.isDirectory() && deps.recorded(worktree)?.depsKey === key) return { ok: true, key };
+  async function put(rel, entries, same) {
+    const nm = path.join(worktree, rel); const parent = path.dirname(nm);
+    if (!insideWorktree(worktree, parent)) return fail(`a link is on the way to ${rel}`); if (!lst(parent)?.isDirectory()) return null;
+    const cur = lst(nm); if (cur?.isDirectory() && same) return null;
     if (cur) rmNoFollow(nm); // no record, or another key: the company's own earlier copy, or a link a bot left
     const staging = path.join(cdir, 'node_modules.staging'); const left = lst(staging);
     if (left?.isSymbolicLink()) return fail('a link is where the copy of node_modules is staged');
     if (left) rmNoFollow(staging);
     // A copy, never a link: nothing a bot writes there reaches the cache or another worktree.
-    const copied = await (deps.cp ?? realCp)(path.join(cache, 'node_modules'), staging);
+    const copied = await (deps.cp ?? realCp)(path.join(cache, rel), staging);
     if (copied.code !== 0) return fail(`the copy of node_modules failed:\n${tail(copied.out)}`);
     if (countEntries(staging) !== entries) return fail('the copy of node_modules is not complete');
     if (lst(nm)) return fail('something is where node_modules should go');
     fs.renameSync(staging, nm);
-    await deps.record(worktree, key);
-    return { ok: true, key };
-  });
+    return null;
+  }
 }
 
 // ticket = { code, title, replace? }. deps = { stateDir, sandboxed, recorded, record, tools?, env?, attempt?, cp?, procRoot? }.
@@ -258,24 +266,24 @@ export async function setupWorktree(repoCfg, { code, title, replace = false }, d
     if (!lst(src)?.isFile()) return fail(`${from} is missing in ${repo}`, where);
     source = fs.readFileSync(src, 'utf8');
   }
-  const envFile = from ? path.join(worktree, from) : null; const nm = path.join(worktree, 'node_modules');
+  const envFile = from ? path.join(worktree, from) : null; const folders = ['node_modules', ...(setup.modules ?? [])];
   const marker = path.join(worktree, '.superpowers', 'company', 'setup.json');
   const companyMade = made || (insideWorktree(worktree, marker) && Boolean(lst(marker)?.isFile()));
 
   if (envFile && lst(envFile)?.isSymbolicLink()) return fail(`a link is where ${from} should go`, where);
   if (envFile && lst(envFile) && !lst(envFile).isFile()) return fail(`${from} in the worktree is not a file`, where);
-  if (!companyMade && lst(nm)?.isSymbolicLink()) return fail('a link is where node_modules should go', where);
+  if (!companyMade && folders.some((f) => !insideWorktree(worktree, path.join(worktree, f)))) return fail('a link is where node_modules should go', where);
 
   // A worktree JB made by hand may hold his secrets and his own install. Nothing runs before he has said so.
   const extraKeys = envFile && lst(envFile) ? fs.readFileSync(envFile, 'utf8').split('\n').map(keyOf).filter((k) => k && !matches(k, setup.env.keep)) : [];
-  const ownModules = !companyMade && Boolean(lst(nm));
-  if (!companyMade && (extraKeys.length || ownModules)) {
-    const has = [extraKeys.length ? `a ${from} with keys the bots must not see` : null, ownModules ? 'its own node_modules' : null].filter(Boolean).join(' and ');
+  const ownModules = companyMade ? [] : folders.filter((f) => lst(path.join(worktree, f)));
+  if (!companyMade && (extraKeys.length || ownModules.length)) {
+    const has = [extraKeys.length ? `a ${from} with keys the bots must not see` : null, ownModules.length ? 'its own node_modules' : null].filter(Boolean).join(' and ');
     if (!replace) return fail(`this worktree has ${has}`, { ...where, choices: ['Replace them with the company\'s copies', 'Leave this ticket to me'] });
     const keep = path.join(deps.stateDir, 'replaced', repoCfg.name, branch);
     const to = lst(keep) ? `${keep}.${Date.now()}` : keep;
     if (extraKeys.length) { move(envFile, path.join(to, path.basename(from))); fs.chmodSync(path.join(to, path.basename(from)), 0o600); }
-    if (ownModules) move(nm, path.join(to, 'node_modules'));
+    for (const f of ownModules) move(path.join(worktree, f), path.join(to, f));
   }
 
   ensureIgnored(repo, worktree, ['.superpowers/', 'node_modules', ...(from ? [from] : [])]);
@@ -316,7 +324,7 @@ export function commitAll(worktree, messageFile) {
   // into a .gitignore.
   const add = worktreeGit(worktree, ['add', '-A']);
   if (!add.ok) return { ok: false, output: add.err };
-  const unstage = worktreeGit(worktree, ['reset', '-q', '--', '.superpowers', 'node_modules']);
+  const unstage = worktreeGit(worktree, ['reset', '-q', '--', '.superpowers', 'node_modules', ':(glob)**/node_modules/**']);
   if (!unstage.ok) return { ok: false, output: unstage.err };
   if (worktreeGit(worktree, ['diff', '--cached', '--quiet']).code === 0) return { ok: false, output: 'nothing to commit' };
   const commit = worktreeGit(worktree, ['commit', '--quiet', '--no-verify', '-F', '-'], { input: `${message}\n` });

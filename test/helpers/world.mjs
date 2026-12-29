@@ -61,7 +61,7 @@ export async function world(o = {}) {
   const r = tempRepo({ 'README.md': '# scratch\n', 'src/hello.mjs': "console.log('hello');\n", ...(o.files ?? {}) }); repos.push(r);
   const stateDir = path.join(r.root, 'state'); const file = path.join(r.root, 'config.json');
   fs.writeFileSync(file, JSON.stringify({ stateDir, heavyLock: path.join(r.root, 'heavy.lock'), skillsDir: path.join(r.root, 'skills'),
-    repos: [{ name: 'oxygenrx-frontend', path: r.repo, worktreeDir: path.join(r.root, 'worktrees'), clickupLists: ['L1'], ...((typeof o.repo === 'function' ? o.repo(r) : o.repo) ?? {}) }] }));
+    repos: [{ name: 'oxygenrx-frontend', path: r.repo, worktreeDir: path.join(r.root, 'worktrees'), clickupLists: ['L1'], ...((typeof o.repo === 'function' ? o.repo(r) : o.repo) ?? {}) }, ...(o.more ?? [])] }));
   const cfg = loadConfig(file); const store = await openState(stateDir);
   const w = { r, cfg, store, stateDir, pc: { availGb: 20, pressure: 0, load1: 1, cores: 16 } };
   const gate = () => createAdmission({ store, readPc: async () => ({ ...w.pc }), floors: cfg.floors });

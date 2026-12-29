@@ -36,18 +36,22 @@ export function officesOf(state, cfg, home = os.homedir()) {
     ...(saved.companies ?? []).map((c) => ({ id: c.id, name: c.name, folder: c.folder, builtin: false })),
   ].map((c) => ({ ...c, home: c.id === STAFFED, hidden: out.has(c.id), lists: [], repos: [] }));
   const byId = new Map(companies.map((c) => [c.id, c])); const unplaced = [];
+  // JB added the office first and the bots began to work in its folder later: one office, with the name he gave it.
+  const added = (saved.repos ?? []).map((r) => ({ ...r, at: real(r.folder) })); const taken = new Set();
 
   for (const r of cfg?.repos ?? []) {
     const key = r.office ?? STAFFED; const co = byId.get(key) ?? null; const id = `${co ? co.id : 'unplaced'}/${r.name}`;
+    const was = co ? added.find((x) => x.company === co.id && x.at === real(r.path)) : null; if (was) taken.add(was.id);
     const room = {
-      id, name: names[id] ?? r.name, company: co?.id ?? null, folder: r.path, folders: [r.path, r.worktreeDir].filter(Boolean),
+      id, name: names[id] ?? was?.name ?? r.name, ...(was ? { was: was.id } : {}), company: co?.id ?? null, folder: r.path, folders: [r.path, r.worktreeDir].filter(Boolean),
       lists: (r.clickupLists ?? []).map(String), fromConfig: true, config: r.name,
       staffed: Boolean(co) && key === STAFFED, // only the config file's own word makes a place the bots work
-      hidden: out.has(id),
+      hidden: out.has(id) || (was ? out.has(was.id) : false),
     };
     (co ? co.repos : unplaced).push(room);
   }
   for (const r of saved.repos ?? []) {
+    if (taken.has(r.id)) continue;
     const co = byId.get(r.company);
     if (co) co.repos.push({ id: r.id, name: r.name, company: co.id, folder: r.folder, folders: [r.folder], lists: [], fromConfig: false, staffed: false, hidden: out.has(r.id) });
   }
@@ -173,7 +177,7 @@ export function hideOffice(store, id, hide, { cfg, home = os.homedir() } = {}) {
     const found = lookup(id, officesOf(st, cfg, home));
     if (!found) return { ok: false, why: 'there is no office with that id' };
     if (hide && found.kind === 'company' && found.office.home) return { ok: false, why: `the bots live in ${found.office.name}: it stays on the campus. Its repo offices can be hidden one by one` };
-    mine.hidden = hide ? [...new Set([...mine.hidden, id])] : mine.hidden.filter((x) => x !== id);
+    mine.hidden = hide ? [...new Set([...mine.hidden, id])] : mine.hidden.filter((x) => x !== id && x !== found.office.was);
     return { ok: true, office: { id, hidden: hide } };
   });
 }

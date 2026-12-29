@@ -126,7 +126,8 @@ export function readFacts(worktree, code, opts = {}) {
 
   const res = step ? json(read(`${step}.json`) ?? '') : null; const card = botAsk(res);
   const result = res && one(res.result, ['done', 'blocked', 'failed'])
-    ? { result: res.result, summary: typeof res.summary === 'string' ? res.summary : '', ...(typeof res.question === 'string' ? { question: res.question } : {}), ...(card ? { ask: card } : {}) } : null;
+    ? { result: res.result, summary: typeof res.summary === 'string' ? res.summary : '', ...(typeof res.question === 'string' ? { question: res.question } : {}), ...(card ? { ask: card } : {}),
+      ...(typeof res.repository === 'string' ? { repository: res.repository, why: typeof res.why === 'string' ? res.why.trim().slice(0, 1500) : '' } : {}), ...(res.built === true ? { built: true } : {}) } : null; // where the code is, and that the branch holds it already: a Senior says it of a plan
 
   const globs = uiGlobs.map(globToRegex);
   return {
@@ -145,4 +146,19 @@ export function readFacts(worktree, code, opts = {}) {
     instructions: fresh(FILES.instructions), answers: fresh(FILES.answers),
     result,
   };
+}
+
+// The papers a ticket's bots made in another repository, for the bots that go on with it in this one: its plan and what
+// they wrote down beside it. Only small text files, none through a link.
+const PAPER = /\.(md|patch|diff|txt)$/i;
+export const papersDir = (from) => `from-${from}`;
+export function carryPapers(from, to, code, name) {
+  const src = ticketDir(from, code); const dir = path.join(ticketDir(to, code), papersDir(name)); if (!insideWorktree(from, src) || !insideWorktree(to, dir)) return [];
+  let files; try { files = fs.readdirSync(src, { withFileTypes: true }).filter((e) => e.isFile() && PAPER.test(e.name) && e.name !== FILES.commitMsg).map((e) => e.name).sort().slice(0, 20); } catch { return []; }
+  const kept = [];
+  for (const f of files) {
+    const r = readCapped(from, path.join(src, f), 256 * 1024); if (!r || r.clipped) continue;
+    fs.mkdirSync(dir, { recursive: true }); fs.rmSync(path.join(dir, f), { force: true, recursive: true }); fs.writeFileSync(path.join(dir, f), r.text, { flag: 'wx' }); kept.push(f);
+  }
+  return kept;
 }

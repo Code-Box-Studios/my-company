@@ -24,7 +24,7 @@ const REPO_DEFAULTS = {
   codexReview: true,
   uiGlobs: ['src/**/*.tsx', 'src/**/*.css', 'public/**', 'index.html', 'tailwind.config.*'],
 };
-const SETUP_DEFAULTS = { env: { from: null, keep: [], install: [] }, depFiles: [], install: [], check: [] };
+const SETUP_DEFAULTS = { env: { from: null, keep: [], install: [] }, depFiles: [], modules: [], install: [], check: [] };
 const RUN_DEFAULTS = { test: null, types: null, lint: null };
 
 const expand = (p) => (typeof p !== 'string' ? p : p === '~' ? os.homedir() : p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
@@ -35,8 +35,12 @@ function repo(entry, i) {
   const setup = entry.setup ?? {}; const land = entry.land ?? null; const at = `config: repo ${entry.name}`;
   if (land && (typeof land.url !== 'string' || !/^[^\s-]\S*$/.test(land.url))) throw new Error(`${at}: land.url must be the address of origin`);
   if (land && !(Array.isArray(land.published ?? []) && (land.published ?? []).every((n) => typeof n === 'string' && n))) throw new Error(`${at}: land.published must be a list of package names`);
+  // about: what the repository is, in a few words. A Senior reads it when the code of a ticket is not where it looked.
+  const about = entry.about ?? null; if (about !== null && !(typeof about === 'string' && about.trim() && about.length <= 300 && !/[\r\n]/.test(about))) throw new Error(`${at}: about must be one line of at most 300 characters`);
+  // modules: the node_modules folders of the packages in a workspace, beside the one at the top.
+  const modules = setup.modules ?? []; if (!Array.isArray(modules) || !modules.every((m) => typeof m === 'string' && /^[^/].*\/node_modules$/.test(m) && !m.split('/').includes('..'))) throw new Error(`${at}: setup.modules must be a list of folders such as packages/ui/node_modules`);
   return {
-    ...REPO_DEFAULTS, ...entry,
+    ...REPO_DEFAULTS, ...entry, about,
     path: expand(entry.path), worktreeDir: expand(entry.worktreeDir),
     setup: { ...SETUP_DEFAULTS, ...setup, env: { ...SETUP_DEFAULTS.env, ...(setup.env ?? {}) } },
     run: { ...RUN_DEFAULTS, ...(entry.run ?? {}) },
