@@ -148,7 +148,8 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
   const home = path.join(root, 'home'); const stateDir = path.join(root, 'state'); const started = Date.now();
   for (const d of ['Clients/acme/app/.git', 'Documents/Github', 'Documents/cbs/site']) fs.mkdirSync(path.join(home, d), { recursive: true });
 
-  const makeRepo = (name, files) => {
+  // ahead: what others have put on `development` since. One of it is in the way of a ticket, to show a conflict.
+  const makeRepo = (name, files, ahead) => {
     const repo = path.join(home, 'Documents', 'Github', name); const remote = path.join(root, 'remotes', `${name}.git`);
     fs.mkdirSync(repo, { recursive: true }); fs.mkdirSync(path.dirname(remote), { recursive: true });
     git(repo, 'init', '-q', '-b', 'main');
@@ -156,18 +157,21 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
     for (const [file, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true }); fs.writeFileSync(path.join(repo, file), text); }
     git(repo, 'add', '-A'); git(repo, 'commit', '-q', '-m', 'first');
     git(root, 'clone', '-q', '--bare', repo, remote);
+    git(repo, 'switch', '-q', '-c', 'development'); for (const [file, text] of Object.entries(ahead)) fs.writeFileSync(path.join(repo, file), text);
+    git(repo, 'add', '-A'); git(repo, 'commit', '-q', '-m', 'work of others'); git(repo, 'push', '-q', remote, 'development'); git(repo, 'switch', '-q', 'main'); git(repo, 'branch', '-q', '-D', 'development');
     git(repo, 'remote', 'add', 'origin', remote); git(repo, 'fetch', '-q', 'origin');
     return repo;
   };
-  const front = makeRepo('demo-frontend', { 'README.md': '# demo-frontend\n\nA made-up app for the demo of the company.\n', 'src/home.ts': "import { App } from './app';\n\nrender(App);\n", 'src/applied.ts': 'export function shownPrice(price: number): number {\n  return price;\n}\n', 'package.json': '{ "name": "demo-frontend", "private": true }\n' });
-  const sched = makeRepo('demo-scheduling', { 'README.md': '# demo-scheduling\n\nA second made-up repository, to show a list two repositories share.\n' });
+  const front = makeRepo('demo-frontend', { 'README.md': '# demo-frontend\n\nA made-up app for the demo of the company.\n', 'src/home.ts': "import { App } from './app';\n\nrender(App);\n", 'src/applied.ts': 'export function shownPrice(price: number): number {\n  return price;\n}\n', 'package.json': '{ "name": "demo-frontend", "private": true }\n' },
+    { 'src/home.ts': "import { App } from './app';\n\nrender(App, { strict: true });\n", 'src/applied.ts': 'export function shownPrice(price: number): number {\n  return Math.max(0, price);\n}\n' });
+  const sched = makeRepo('demo-scheduling', { 'README.md': '# demo-scheduling\n\nA second made-up repository, to show a list two repositories share.\n' }, { 'CHANGES.md': '# Changes\n' });
 
   const file = path.join(root, 'config.json');
   fs.writeFileSync(file, JSON.stringify({
     stateDir, port, heavyLock: path.join(root, 'heavy.lock'), skillsDir: path.join(root, 'skills'), listenerMinutes: 0.2,
     repos: [
-      { name: 'demo-frontend', office: 'browns', path: front, worktreeDir: path.join(root, 'worktrees', 'demo-frontend'), clickupLists: ['D1', 'SHARED'] },
-      { name: 'demo-scheduling', office: 'browns', path: sched, worktreeDir: path.join(root, 'worktrees', 'demo-scheduling'), clickupLists: ['D2', 'SHARED'] },
+      { name: 'demo-frontend', office: 'browns', path: front, worktreeDir: path.join(root, 'worktrees', 'demo-frontend'), clickupLists: ['D1', 'SHARED'], land: { url: path.join(root, 'remotes', 'demo-frontend.git') } },
+      { name: 'demo-scheduling', office: 'browns', path: sched, worktreeDir: path.join(root, 'worktrees', 'demo-scheduling'), clickupLists: ['D2', 'SHARED'], land: { url: path.join(root, 'remotes', 'demo-scheduling.git') } },
     ],
   }));
   const cfg = loadConfig(file);

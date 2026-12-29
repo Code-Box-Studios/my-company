@@ -22,9 +22,10 @@ export const landOf = (cfg, t) => cfg.repos.find((r) => r.name === t?.repo)?.lan
 function away(st, x, why, at) { const d = (st.door ?? []).find((y) => y.id === x.land?.card); if (d && !d.answer) d.answer = { text: null, choice: null, at, gone: why }; }
 const blank = (l, more) => ({ gen: crypto.randomUUID(), state: 'look', tip: null, approved: null, card: null, why: null, moves: 0, tries: 0, nextAt: null, writing: l?.writing ?? null, written: l?.written ?? [], ...more });
 // The ticket is built, with this commit. A card about that very commit that is still open stays: a talk without changes
-// does not cost JB the card. Anything else is looked at anew.
+// does not cost JB the card, and an answer nobody has read yet is not lost with it. What he wrote with "Send it back"
+// holds for a later commit too. Anything else is looked at anew.
 export function landed(st, x, tip, at) {
-  const card = x.land?.state === 'ask' ? find(st, x.land.card) : null; if (tip && x.land?.tip === tip && card && !card.answer) return;
+  const card = x.land?.state === 'ask' ? find(st, x.land.card) : null; if (card && !card.answer?.gone && ((tip && x.land.tip === tip) || (card.answer?.text && actOf(card) === 'back'))) return;
   away(st, x, 'what it was about has changed', at); x.land = blank(x.land, { tip });
 }
 // The ticket goes back to work. Only a write that may be on its way is remembered.

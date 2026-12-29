@@ -59,8 +59,9 @@ export function createWork(merge) {
     return { files, added: sum('added'), removed: sum('removed'), more: all.filter((x) => !line.includes(x)).length };
   }
 
-  async function diffOf(at, { against, tip, file }) {
-    const { tree } = await merged(at, { against, tip }); const r = await lines(at, ['--literal-pathspecs', 'diff', ...PLAIN, against, tree, '--', file]);
+  // from: the name the file had, when it was renamed.
+  async function diffOf(at, { against, tip, file, from = null }) {
+    const { tree } = await merged(at, { against, tip }); const r = await lines(at, ['--literal-pathspecs', 'diff', ...PLAIN, '-M', against, tree, '--', ...(from ? [from] : []), file]);
     return Buffer.byteLength(r) > DIFF_MAX ? { text: Buffer.from(r).subarray(0, DIFF_MAX).toString('utf8').replace(/\uFFFD$/, ''), clipped: true } : { text: r, clipped: false };
   }
 

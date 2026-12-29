@@ -4,7 +4,8 @@
 //   - The key gets in once, at /enter, and becomes a cookie. No other route reads a key from a URL.
 //   - A request must name the office's own host: a page of another site that points a name at 127.0.0.1 is refused.
 //   - A request that changes something must prove it comes from the office's own page (Origin, Sec-Fetch-Site).
-//   - A GET never starts a process.
+//   - A GET never starts a bot or a program that changes something. The one process it can start is git, reading what
+//     a finished ticket changes (src/review.mjs).
 //   - Until the Dispatcher has recovered, nothing is changed.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -19,6 +20,7 @@ import { open as openDoor, find as findDoor, answer as answerDoor } from './door
 import { officesOf, officesOfTicket, addCompany, addRepoOffice, renameOffice, removeOffice, hideOffice } from './offices.mjs';
 import { FILES, readCapped, sha as fileSha, ticketDir } from './handoff.mjs';
 import { room } from './capacity.mjs';
+import { LANDING } from './asks.mjs';
 import * as realChat from './chat.mjs';
 import { INSTRUCTIONS_MAX } from './briefs.mjs';
 
@@ -37,7 +39,7 @@ const refuse = (status, why, more) => { throw new Refusal(status, why, more); };
 const sameText = (a, b) => { const x = Buffer.from(String(a)); const y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
 export function createServer({ cfg, store, dispatcher, clickup, memory = null, limits = null, key, keyFile = null, deps = {} }) {
-  const { home = os.homedir(), readPc = async () => null, hand = () => [], now = Date.now, listen = async () => ({ ok: false, why: 'the listener is not running' }), poke = () => {}, chat = realChat, officeDir = OFFICE, setup = () => [], blockers = () => [], tracking = () => null, nextListen = () => null } = deps;
+  const { home = os.homedir(), readPc = async () => null, hand = () => [], now = Date.now, listen = async () => ({ ok: false, why: 'the listener is not running' }), poke = () => {}, chat = realChat, officeDir = OFFICE, setup = () => [], blockers = () => [], tracking = () => null, nextListen = () => null, review = null } = deps;
   if (typeof key !== 'string' || key.length < 32) throw new Error('the office key must be at least 32 characters');
   const env = { cfg, home };
   const streams = new Set();           // open event streams
@@ -111,6 +113,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     return {
       id: t.id, code: t.code, title: t.title, repo: t.repo, office: { company: room?.company ?? null, repo: room?.id ?? null }, stage: t.stage, step: t.step ?? null, team: t.team ?? null, kept: t.kept ?? null,
       waiting: t.waiting ?? null, pending: t.pending ?? null, why: t.why ?? null, instructions: t.instructions ?? null, returning: t.returning ?? null, failures: t.failures ?? 0, rounds: t.rounds ?? {}, branch: t.branch ?? null, worktree: t.worktree ?? null,
+      land: t.land ? { state: t.land.state, why: t.land.why ?? null, nextAt: t.land.nextAt ?? null, card: t.land.card ?? null, sending: Boolean(t.land.writing) } : null, merged: t.merged ? { at: t.merged.at, by: t.merged.by } : null,
       turn: t.turn ? { bot: t.turn.bot, step: t.turn.step, startedAt: t.turn.startedAt ?? null } : null, queuedAt: t.queuedAt ?? null, builtAt: t.builtAt ?? null, costUsd: t.costUsd ?? 0,
     };
   }
@@ -177,12 +180,14 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     '/api/ticket': (q) => cached(idOf(q)),
     '/api/ticket/pictures': (q) => ({ pictures: pictures(idOf(q)) }),
     // What JB reads to answer an item at his door: the papers the bots left for it. Nothing is changed by this.
-    '/api/door/item': (q) => {
+    '/api/door/item': async (q) => {
       const state = store.get(); const item = findDoor(state, String(q.get('id') ?? ''));
       if (!item) refuse(404, 'that is not at the door');
       const t = item.ticket ? state.tickets?.[item.ticket] ?? null : null;
-      return { id: item.id, kind: item.kind, ticket: t ? { id: t.id, code: t.code ?? null, title: t.title ?? null, step: t.step ?? null } : null, papers: papersOf(t, item) };
+      return { id: item.id, kind: item.kind, ticket: t ? { id: t.id, code: t.code ?? null, title: t.title ?? null, step: t.step ?? null } : null, papers: review && LANDING.has(item.kind) ? await review.papers(item) : papersOf(t, item) };
     },
+    // One file of what a finished ticket changes. An old tab whose card was replaced gets 404, never the new version.
+    '/api/ticket/diff': async (q) => (await review?.diff(String(q.get('card') ?? ''), String(q.get('file') ?? ''))) ?? refuse(404, 'that is not part of what waits for you'),
     '/api/bot': (q) => {
       const b = botOf(q); const state = store.get();
       const t = b.team == null ? null : Object.values(state.tickets ?? {}).find((x) => x.team === b.team) ?? null;
@@ -273,6 +278,12 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     '/api/door/answer': async (q, body) => {
       const item = typeof body.id === 'string' ? findDoor(store.get(), body.id) : null;
       if (!item || item.answer) refuse(400, 'that is not waiting at the door');
+      if (LANDING.has(item.kind)) {
+        const t = store.get().tickets?.[item.ticket]; const pressed = (item.ask?.options ?? []).find((o) => o?.label === body.choice);
+        if (t?.land?.card !== item.id) { poke(); refuse(409, 'What this was about has changed. The company asks you again in a moment.'); }
+        if (t.stage !== 'built' || t.team != null) refuse(409, 'The bots are working on it now.');
+        if (pressed?.words && !(typeof body.text === 'string' && body.text.trim())) refuse(400, 'Write what has to change');
+      }
       const given = await said(() => answerDoor(store, item.id, { text: body.text, choice: body.choice }, now()));
       // A rule a bot proposed is filed only by JB's own yes, and as his own words.
       const proposal = /^rule:(rule-[0-9a-f-]+)$/.exec(item.kind)?.[1];
@@ -381,6 +392,10 @@ ${cmd ? `<p>To open it from a terminal on this PC:</p><pre>${esc(cmd)}</pre>` : 
         res.write(': the office\n\n'); streams.add(res);
         req.on('close', () => { streams.delete(res); });
         return undefined;
+      }
+      if (pathname === '/api/ticket/proof-picture') {
+        const full = review?.picture(String(q.get('card') ?? ''), String(q.get('name') ?? '')); if (!full) refuse(404, 'that is not part of what waits for you');
+        return send(res, 200, fs.readFileSync(full), { 'content-type': TYPES[path.extname(full).toLowerCase()] });
       }
       if (pathname === '/api/ticket/picture') {
         const id = idOf(q); const name = String(q.get('file') ?? '');

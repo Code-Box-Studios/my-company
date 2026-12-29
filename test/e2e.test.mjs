@@ -45,6 +45,12 @@ test('a question stops at the CEO door and an answer carries on', async () => {
   await post('/api/door/answer', { id: item.id, text: 'Use the v2 flow.' }); await until(async () => (await state()).tickets['demo-question']?.stage === 'built', 60000);
   assert.ok(demo.runner.calls.some((c) => c.prompt.includes('Use the v2 flow.')));
 });
+test('a finished ticket waits for JB, who sees what it changes and merges it; one in conflict says so', async () => {
+  const card = async (id) => until(async () => (await state()).door.find((d) => !d.answer && d.ticket === id && ['review', 'conflict'].includes(d.kind)), 60000);
+  const c = await card('demo-happy'); assert.equal(c.kind, 'review'); const { papers } = await (await get(`/api/door/item?id=${c.id}`)).json(); const files = papers.find((p) => p.files).files; assert.deepEqual(files.map((f) => f.name).sort(), ['src/Greeting.tsx', 'src/time.ts']); assert.equal(papers.find((p) => p.pictures).pictures.length, 6);
+  assert.match((await (await get(`/api/ticket/diff?card=${c.id}&file=src/time.ts`)).json()).text, /partOfDay/); assert.equal((await get(`/api/ticket/proof-picture?card=${c.id}&name=phone-light.png`)).status, 200);
+  assert.equal((await post('/api/door/answer', { id: c.id, choice: 'Merge into development' })).status, 200); const t = await until(async () => { const x = (await state()).tickets['demo-happy']; return x.land.state === 'done' ? x : null; }, 60000); assert.deepEqual([t.kept, t.merged.by], [null, 'company']);
+});
 test('the office runs with herdr gone', async () => { assert.ok(demo.runner.calls.length > 5); assert.ok(demo.runner.calls.every((c) => !Object.keys(c.env).some((k) => k.startsWith('HERDR_')))); });
 test('the demo never touches the real state folder or a real CLI', () => { assert.ok(demo.stateDir.startsWith(os.tmpdir())); assert.equal(demo.realStarts, 0); });
 
@@ -70,6 +76,7 @@ test('an edit that was applied reaches its Junior\'s feed and the event stream, 
   const feed = await until(async () => { const f = (await (await get(`/api/bot?id=junior-${team}`)).json()).feed; return f?.ticket === 'demo-code' && f.edits?.length ? f : null; }, 60000);
   assert.deepEqual(feed.edits.map((e) => [e.file, e.change]), [['src/applied.ts', 'edit']]); assert.equal(feed.code, (await state()).tickets['demo-code'].code);
   await until(async () => (await state()).tickets['demo-code'].stage === 'built', 60000); stop();
+  const c = await until(async () => (await state()).door.find((d) => !d.answer && d.ticket === 'demo-code' && d.kind === 'conflict'), 60000); assert.deepEqual(c.ask.files, ['src/applied.ts']);
   assert.ok(seen.some((e) => e.type === 'edit' && e.edit.file === 'src/applied.ts')); assert.ok(!JSON.stringify(seen).includes('failed.ts'));
 });
 test('the limits are the demo\'s and are marked so', async () => { const l = await (await get('/api/limits')).json(); assert.equal(l.codex.plan, 'demo'); assert.equal(l.claude.ok, true); });

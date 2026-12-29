@@ -26,6 +26,11 @@ import { staffedRepos, officesOf } from './offices.mjs';
 import { startTurn, stopAttempt as realStopAttempt, onPath } from './runner/turn.mjs';
 import { ensureCodexHome } from './runner/profiles.mjs';
 import { hiddenDirs } from './sandbox.mjs';
+import { createMerge } from './merge.mjs';
+import { createWork } from './work.mjs';
+import { createProof } from './proof.mjs';
+import { createLanding } from './landing.mjs';
+import { createReview } from './review.mjs';
 
 const TICK_MS = 3000;
 const LIMITS_MS = 10 * 60_000;
@@ -191,12 +196,15 @@ export async function startCompany(parts, { log = () => {} } = {}) {
     if (stopped) return;
     if (ticking) { wanted = true; return; }
     ticking = true;
-    try { await dispatcher.tick(); } catch (e) { log(e); } finally { ticking = false; }
+    try { await dispatcher.tick(); landing.tick(); } catch (e) { log(e); } finally { ticking = false; } // the landing works on beside the ticks: GitHub can be slow
     if (wanted) { wanted = false; poke(); }
   };
   const poke = () => { if (stopped || soon) return; soon = setTimeout(() => { soon = null; tick(); }, 50); };
 
   const dispatcher = createDispatcher({ cfg, store, admission, runner, clickup, ...(git ? { git } : {}), memory, poke, log, blockers, ...(parts.sandboxed ? { sandboxed: parts.sandboxed } : {}), stopAttempt, ...(parts.context ? { context: parts.context } : {}), ...(parts.fetch ? { fetch: parts.fetch } : {}) });
+  // A finished ticket: what it changes, JB's word, and the way to GitHub. Only for a repository with "land" in the settings.
+  const merge = createMerge({ stateDir: cfg.stateDir }); const work = createWork(merge); const proof = createProof({ stateDir: cfg.stateDir });
+  const landing = createLanding({ cfg, store, dispatcher, clickup, merge, work, proof, log, poke, emit: (e) => server.announce(e) });
   const limits = parts.limits ?? parts.makeLimits?.(() => server.announce({ type: 'limits' })) ?? null;
 
   // One read of the ticket list at a time, and none when no list is configured: the company then has no ticket to
@@ -216,7 +224,7 @@ export async function startCompany(parts, { log = () => {} } = {}) {
     finally { listening = false; planListen(waits ? SOON_MS : EVERY_MS); server.announce({ type: 'tickets' }); } // the page learns the list and when it is read next
   };
 
-  const server = createServer({ cfg, store, dispatcher, clickup, memory, limits, key, keyFile: parts.key ? null : path.join(cfg.stateDir, 'office.key'), deps: { home, readPc: parts.readPc ?? readPc, hand, listen, nextListen: () => ({ at: nextListenAt, everyMs: EVERY_MS }), poke, setup, blockers, tracking: parts.tracking ?? parts.makeTracking?.(() => server.announce({ type: 'tracking' })) ?? (() => null), ...(parts.now ? { now: parts.now } : {}) } });
+  const server = createServer({ cfg, store, dispatcher, clickup, memory, limits, key, keyFile: parts.key ? null : path.join(cfg.stateDir, 'office.key'), deps: { home, review: createReview({ store, merge, work, proof }), readPc: parts.readPc ?? readPc, hand, listen, nextListen: () => ({ at: nextListenAt, everyMs: EVERY_MS }), poke, setup, blockers, tracking: parts.tracking ?? parts.makeTracking?.(() => server.announce({ type: 'tracking' })) ?? (() => null), ...(parts.now ? { now: parts.now } : {}) } });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(parts.port ?? cfg.port, '127.0.0.1', resolve); });
   const port = server.address().port;
 
@@ -234,6 +242,7 @@ export async function startCompany(parts, { log = () => {} } = {}) {
     for (const t of timers) { clearInterval(t); clearTimeout(t); }
     clearTimeout(listenTimer); nextListenAt = null;
     clearTimeout(soon);
+    await landing.stop(); // a write that is on its way is heard first
     // What this Dispatcher started ends with it: a bot nobody writes down the end of must not go on working.
     await Promise.all(Object.keys(store.get().attempts ?? {}).map((id) => Promise.resolve(stopAttempt(id)).catch(() => {})));
     server.closeAllConnections?.();

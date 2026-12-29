@@ -27,6 +27,7 @@ test('names, counts and order of what development gets', async (t) => {
   assert.deepEqual([by['a.txt'].added, by['a.txt'].removed, by['gone.txt'].removed, by[odd].added, by['pic.bin'].binary, by['new name.txt'].from], [2, 1, 2, 1, true, 'old name.txt']); assert.deepEqual([g.added, g.removed], [3, 3]);
   assert.deepEqual(await w.own(), [c2, c1]); assert.deepEqual((await w.work.commitsOf(w.at, [c2, c1])).map((c) => c.subject), ['second', 'first']); assert.deepEqual(await w.problems(), []);
   const f = await w.facts(); const d = await w.work.diffOf(w.at, { ...f, file: odd }); assert.match(d.text, /^\+new$/m); assert.equal(d.clipped, false); assert.equal((await w.work.diffOf(w.at, { ...f, file: '*' })).text, '', 'a name is a name and no pattern');
+  const r = await w.work.diffOf(w.at, { ...f, file: 'new name.txt', from: 'old name.txt' }); assert.match(r.text, /^rename from old name\.txt$/m); assert.doesNotMatch(r.text, /^\+a$/m);
   commit(w.repo, { 'long.txt': 'é long line\n'.repeat(9000) }); const l = await w.work.diffOf(w.at, { ...(await w.facts()), file: 'long.txt' }); assert.equal(l.clipped, true); assert.ok(Buffer.byteLength(l.text) <= 60 * 1024); assert.ok(!l.text.includes('\uFFFD'));
 });
 
