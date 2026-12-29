@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { openState } from '../src/state.mjs';
 import { createAdmission } from '../src/admission.mjs';
-import { shown, readClaudeLimits, parseCodexLimits, askCodexLimits, createLimits } from '../src/limits.mjs';
+import { shown, readClaudeLimits, statusLineSetup, parseCodexLimits, askCodexLimits, createLimits } from '../src/limits.mjs';
 
 const HOOK = fileURLToPath(new URL('../src/hooks/limits-statusline.mjs', import.meta.url));
 const STUB = fileURLToPath(new URL('./fixtures/stub-app-server.mjs', import.meta.url));
@@ -66,8 +66,32 @@ const T = 1_799_999_000_000;
 function reading(o = { at: T, five_hour: { used: 42.5, resetsAt: T + 1_000_000 }, seven_day: { used: 17, resetsAt: T + 500_000_000 } }) {
   const stateDir = tmp(); fs.mkdirSync(path.join(stateDir, 'limits')); fs.writeFileSync(file(stateDir), typeof o === 'string' ? o : JSON.stringify(o)); return stateDir;
 }
+// A made-up home with Claude Code settings in it.
+function homeWith(settings) { const home = tmp(); fs.mkdirSync(path.join(home, '.claude')); fs.writeFileSync(path.join(home, '.claude', 'settings.json'), typeof settings === 'string' ? settings : JSON.stringify(settings)); return home; }
+test('the key to add keeps the status line that is there, whatever signs its command has', () => {
+  const own = `bash ~/.claude/statusline-command.sh "it's" | cut -c1-80`;
+  const s = statusLineSetup({ home: homeWith({ statusLine: { type: 'command', command: own } }), env: {}, hook: '/opt/my company/limits-statusline.mjs' });
+  assert.equal(s.there, false); assert.equal(s.keeps, own);
+  const command = JSON.parse(`{${s.key}}`).statusLine.command;
+  assert.equal(command, `node '/opt/my company/limits-statusline.mjs' -- sh -c 'bash ~/.claude/statusline-command.sh "it'\\''s" | cut -c1-80'`);
+  const none = readClaudeLimits(tmp(), 0, { home: homeWith({ statusLine: { type: 'command', command: 'bash ~/.claude/statusline-command.sh' } }), env: {} });
+  assert.match(JSON.parse(`{${none.setup}}`).statusLine.command, / -- sh -c 'bash ~\/\.claude\/statusline-command\.sh'$/); assert.match(none.how, /stays/);
+});
+test('settings that cannot be read, or that hold no command, give the plain key; another settings folder is looked in when Claude Code is told one', () => {
+  for (const settings of ['not json', {}, { statusLine: { type: 'command', command: '  ' } }, { statusLine: { type: 'other', command: 'x' } }, { statusLine: 'x' }]) {
+    const s = statusLineSetup({ home: homeWith(settings), env: {}, hook: '/c/limits-statusline.mjs' }); assert.equal(s.keeps, null); assert.equal(JSON.parse(`{${s.key}}`).statusLine.command, 'node /c/limits-statusline.mjs');
+  }
+  const other = homeWith({ statusLine: { type: 'command', command: 'mine' } });
+  assert.equal(statusLineSetup({ home: tmp(), env: { CLAUDE_CONFIG_DIR: path.join(other, '.claude') }, hook: '/c/limits-statusline.mjs' }).keeps, 'mine');
+});
+test('with the command in the settings already, no key is shown: the reading comes with the next answer', () => {
+  const home = homeWith({ statusLine: { type: 'command', command: 'node /somewhere/src/hooks/limits-statusline.mjs -- sh -c mine' } });
+  assert.deepEqual(statusLineSetup({ home, env: {} }), { there: true });
+  const none = readClaudeLimits(tmp(), 0, { home, env: {} }); assert.equal(none.ok, false); assert.equal(none.setup, undefined); assert.match(none.why, /next answer/);
+});
 test('no reading says what to do and gives the line to add, and a young reading is given back', () => {
-  const none = readClaudeLimits(tmp(), 0); assert.equal(none.ok, false); assert.match(none.why, /status line/); assert.match(none.setup, /^node \/.*\/src\/hooks\/limits-statusline\.mjs --$/); assert.ok(fs.existsSync(none.setup.split(' ')[1]));
+  const none = readClaudeLimits(tmp(), 0, { home: tmp(), env: {} }); assert.equal(none.ok, false); assert.match(none.why, /status line/);
+  const key = JSON.parse(`{${none.setup}}`).statusLine; assert.equal(key.type, 'command'); assert.match(key.command, /^node \/.*\/src\/hooks\/limits-statusline\.mjs$/); assert.ok(fs.existsSync(key.command.split(' ')[1])); assert.match(none.how, /~\/\.claude\/settings\.json/); assert.doesNotMatch(none.how, /stays/);
   const r = readClaudeLimits(reading(), T + 60_000); assert.equal(r.ok, true); assert.deepEqual(r.windows[0], { name: '5-hour', used: 42.5, resetsAt: T + 1_000_000 }); assert.deepEqual(r.windows[1], { name: 'Weekly', used: 17, resetsAt: T + 500_000_000 }); assert.equal(r.at, T);
 });
 test('a window that has reset since the reading shows no number', () => { const w = readClaudeLimits(reading(), T + 1_000_001).windows; assert.deepEqual([w[0].used, w[0].reset], [null, true]); assert.equal(w[1].used, 17); });

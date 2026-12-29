@@ -2,6 +2,7 @@
 // a figure. Claude's windows come from a file JB's own status line command writes (src/hooks/limits-statusline.mjs);
 // ChatGPT's come from the Codex app-server, asked with the company's own Codex login.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn as realSpawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -16,12 +17,36 @@ const MAX_ANSWER = 1024 * 1024;
 
 const num = (n) => typeof n === 'number' && Number.isFinite(n);
 
-// → what `shown` gives, for the reading in <stateDir>/limits/claude.json.
-export function readClaudeLimits(stateDir, now = Date.now()) {
+const MAX_SETTINGS = 1024 * 1024;
+const quoted = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`);
+
+// The key JB puts in his own Claude Code settings: the company's command, with the status line he has now kept
+// behind it. His settings are only read here; the company never writes them.
+// → { there: true } when the command is in his settings already, else { there: false, key, keeps }
+export function statusLineSetup({ home = os.homedir(), env = process.env, hook = HOOK } = {}) {
+  let own = null;
+  try {
+    const file = path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'settings.json');
+    if (fs.statSync(file).size <= MAX_SETTINGS) {
+      const line = JSON.parse(fs.readFileSync(file, 'utf8'))?.statusLine;
+      if (line?.type === 'command' && typeof line.command === 'string' && line.command.trim()) own = line.command.trim();
+    }
+  } catch { /* no settings, or none that can be read: the key for someone with no status line */ }
+  if (own?.includes(path.basename(hook))) return { there: true };
+  const command = own ? `node ${quoted(hook)} -- sh -c ${quoted(own)}` : `node ${quoted(hook)}`;
+  return { there: false, keeps: own, key: `"statusLine": { "type": "command", "command": ${JSON.stringify(command)} }` };
+}
+
+// → what `shown` gives, for the reading in <stateDir>/limits/claude.json. where = { home, env }: whose settings.
+export function readClaudeLimits(stateDir, now = Date.now(), where = {}) {
   const file = path.join(stateDir, 'limits', 'claude.json');
-  const none = { ok: false, why: "no reading yet: add the company's status line command to your Claude Code settings", setup: `node ${HOOK} --` };
-  let stat; try { stat = fs.lstatSync(file); } catch { return none; }
-  if (!stat.isFile()) return none; // a link, a folder: not something the status line command wrote
+  const none = () => {
+    const s = statusLineSetup(where);
+    if (s.there) return { ok: false, why: 'no reading yet: the status line command is in your settings. The figures come with the next answer of your own Claude Code.' };
+    return { ok: false, why: "no reading yet: add the company's status line command to your Claude Code settings", setup: s.key, how: `Put this key in ~/.claude/settings.json${s.keeps ? ', in place of the "statusLine" that is there. The status line you have now stays: it runs behind the company\'s command' : ''}. The figures come with the next answer of your own Claude Code.` };
+  };
+  let stat; try { stat = fs.lstatSync(file); } catch { return none(); }
+  if (!stat.isFile()) return none(); // a link, a folder: not something the status line command wrote
   const unusable = (at) => ({ ok: false, ...(num(at) ? { at } : {}), why: 'the reading has no usable figures' });
   if (stat.size > MAX_FILE) return unusable();
   let saved; try { saved = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return unusable(); }
@@ -92,7 +117,7 @@ export function askCodexLimits({ bin = 'codex', prefix = [], env = process.env, 
 }
 
 // → { refresh() → Promise<{ ok, busy?, why? }>, get(at?) → { claude, codex } }
-export function createLimits({ cfg, store, admission, ask = askCodexLimits, now = Date.now, onChange = () => {}, env = null, prefix = [] }) {
+export function createLimits({ cfg, store, admission, ask = askCodexLimits, now = Date.now, onChange = () => {}, env = null, prefix = [], settings = {} }) {
   const home = path.join(cfg.stateDir, 'codex-home');
   const base = env ?? { ...plainEnv(process.env), ...(process.env.PATH ? { PATH: process.env.PATH } : {}) };
   let running = null;
@@ -126,6 +151,6 @@ export function createLimits({ cfg, store, admission, ask = askCodexLimits, now 
   return {
     // Two calls at once make one read.
     refresh: () => { running ??= read().finally(() => { running = null; }); return running; },
-    get: (at = now()) => ({ claude: readClaudeLimits(cfg.stateDir, at), codex: shown(store.get().limits?.codex, at) }),
+    get: (at = now()) => ({ claude: readClaudeLimits(cfg.stateDir, at, settings), codex: shown(store.get().limits?.codex, at) }),
   };
 }

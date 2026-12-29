@@ -38,12 +38,12 @@ function until(ms) {
 
 // limits = { claude, codex } as GET /api/limits gives them. Every row goes through `shown` with the clock of now,
 // so a number leaves the board at its reset time, and a whole reading after an hour, with no new answer.
-// → [{ name, plan, windows: [{ label, pct, fill, resets }], age, why, setup? }]
+// → [{ name, plan, windows: [{ label, pct, fill, resets }], age, why, setup?, how? }]
 export function limitRows(limits, now) {
   return [['Claude', limits?.claude], ['ChatGPT', limits?.codex]].map(([name, reading]) => {
     const r = shown(reading, now);
     const age = typeof r.at === 'number' ? `read ${span(now - r.at)} ago` : '';
-    if (!r.ok) return { name, plan: null, windows: [], age, why: r.why ?? 'not read yet', ...(reading?.setup ? { setup: reading.setup } : {}) };
+    if (!r.ok) return { name, plan: null, windows: [], age, why: r.why ?? 'not read yet', ...(reading?.setup ? { setup: reading.setup, ...(reading.how ? { how: reading.how } : {}) } : {}) };
     const windows = r.windows.map((w) => {
       const pct = w.reset || typeof w.used !== 'number' ? null : w.used;
       return { label: w.name, pct, fill: pct == null ? 0 : Math.min(1, Math.max(0, pct / 100)), resets: w.reset ? 'has reset' : w.resetsAt == null ? '' : `resets in ${until(w.resetsAt - now)}` };
