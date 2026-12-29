@@ -8,6 +8,9 @@ import { spawn } from 'node:child_process';
 // the keyring's sockets; the rest are other people's files and plugged-in drives.
 const HIDDEN = ['/tmp', '/var/tmp', '/run/user', '/run/media', '/mnt', '/media'];
 
+// The folders a view empties, whether or not they are there: what lies in one is only seen through `ro` or `rw`.
+export const hiddenDirs = (home = os.homedir()) => [home, ...HIDDEN];
+
 export function sandboxArgs({ cwd, rw = [], ro = [], network = false }) {
   const args = ['--ro-bind', '/', '/', '--dev', '/dev', '--unshare-pid', '--proc', '/proc', '--die-with-parent'];
   for (const dir of [os.homedir(), ...HIDDEN.filter((d) => fs.existsSync(d))]) args.push('--tmpfs', dir);

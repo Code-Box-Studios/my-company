@@ -55,7 +55,7 @@ function treeMap(worktree) {
 const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
 export function createDispatcher({ cfg, store, admission, runner, clickup, git = realGit, now = Date.now, memory = null,
-  sandboxed = realSandboxed, stopAttempt = realStopAttempt, poke = null, log = () => {} }) {
+  sandboxed = realSandboxed, stopAttempt = realStopAttempt, poke = null, log = () => {}, blockers = () => [] }) {
   let ready = false;
   admission.setReady(() => ready);
 
@@ -202,17 +202,22 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
 
   async function pause(on) { await store.update((st) => { st.paused = Boolean(on); }); emit({ type: 'paused', on: Boolean(on) }); if (!on) again(); }
 
-  // Returning work first, then the queue, for as long as a team is free.
+  // Returning work first, then the queue, for as long as a team is free. A ticket whose repository lacks something
+  // the company knows of (`blockers`) keeps waiting with that reason and takes no team: its Setup would only fail,
+  // and the team is free for a repository that lacks nothing.
   async function assignTeams() {
-    const given = [];
+    const given = []; const stops = new Map();
+    const stopOf = (t) => { if (!stops.has(t.repo)) { let s = null; try { s = blockers(t.repo)[0] ?? null; } catch (e) { log(e); } stops.set(t.repo, s); } return stops.get(t.repo); };
     await store.update((st) => {
       if (st.paused) return;
+      const open = (t) => Boolean(t) && t.stage === 'queued' && !stopOf(t);
+      for (const t of Object.values(st.tickets)) if (t.stage === 'queued' && stopOf(t)) t.why = `the bots cannot work on it yet: ${stopOf(t)}`;
       for (;;) {
         const n = freeTeam(st);
-        const back = Object.values(st.tickets).filter((t) => t.stage === 'queued' && t.returning).sort((a, b) => (a.returnedAt ?? 0) - (b.returnedAt ?? 0))[0];
-        const next = back ?? (st.queue ?? []).map((id) => st.tickets[id]).find((t) => t && t.stage === 'queued');
+        const back = Object.values(st.tickets).filter((t) => open(t) && t.returning).sort((a, b) => (a.returnedAt ?? 0) - (b.returnedAt ?? 0))[0];
+        const next = back ?? (st.queue ?? []).map((id) => st.tickets[id]).find(open);
         if (!next) break;
-        if (n == null) { for (const t of Object.values(st.tickets)) if (t.stage === 'queued') t.why = 'no free team'; break; }
+        if (n == null) { for (const t of Object.values(st.tickets)) if (open(t)) t.why = 'no free team'; break; }
         Object.assign(next, { team: n, stage: 'setup', why: null, pending: null });
         st.queue = (st.queue ?? []).filter((id) => id !== next.id);
         given.push(next.id);

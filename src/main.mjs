@@ -24,6 +24,7 @@ import { settings } from './staff.mjs';
 import { staffedRepos, officesOf } from './offices.mjs';
 import { startTurn, stopAttempt as realStopAttempt, onPath } from './runner/turn.mjs';
 import { ensureCodexHome } from './runner/profiles.mjs';
+import { hiddenDirs } from './sandbox.mjs';
 
 const TICK_MS = 3000;
 const LIMITS_MS = 10 * 60_000;
@@ -64,19 +65,32 @@ export function toolsFor(cfg, home = os.homedir()) {
 }
 
 // The program a repository's install runs must be where a bot can run it. A bot's PATH is the config's tools.path
-// and the system's folders, and a bot does not see JB's home folder: a program there, and what it links to, must lie
-// in a folder named under tools.ro. (A launcher script that starts a file somewhere else is only found out by the
-// install itself, whose failure says the same.)
-export function installProblem(repo, tools = {}, { home = os.homedir() } = {}) {
+// and the system's folders, and a bot does not see JB's home folder nor the other folders its view empties: a
+// program there, and what it links to, must lie in a folder named under tools.ro. As in the view itself, a copy a
+// bot cannot see is passed over and the next one on the path is run. `seen`: more folders the install's view holds.
+// (A launcher script that starts a file somewhere else is only found out by the install, whose failure says so.)
+export function installProblem(repo, tools = {}, { home = os.homedir(), seen = [] } = {}) {
   const prog = repo.setup?.install?.[0]; if (!prog) return null;
   const item = (what, fix) => ({ id: `install:${repo.name}`, repo: repo.name, what, fix, blocks: 'repo' });
-  const named = prog.includes('/');
-  const at = named ? prog : onPath(prog, [...(tools.path ?? []), '/usr/local/bin', '/usr/bin', '/bin'].join(':'));
-  if (!named && at === prog) return item(`\`${prog}\`, which installs the dependencies of ${repo.name}, is on no path of a bot`, 'name its folder in the config file under tools.path, and under tools.ro as well when it is in your home folder (docs/setup.md), then start the company again');
   const inside = (p, dir) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
-  const hidden = [at, real(at)].filter(Boolean).find((p) => inside(p, home) && !(tools.ro ?? []).some((d) => inside(p, d)));
-  if (hidden) return item(`\`${prog}\`, which installs the dependencies of ${repo.name}, is in your home folder, which a bot does not see: ${hidden}`, 'name its folder in the config file under tools.ro (docs/setup.md), then start the company again');
-  return null;
+  const open = [...(tools.ro ?? []), ...seen]; const shut = hiddenDirs(home);
+  const hiddenPart = (p) => [p, real(p)].find((x) => x && shut.some((d) => inside(x, d)) && !open.some((d) => inside(x, d))) ?? null;
+  const runs = (p) => { try { fs.accessSync(p, fs.constants.X_OK); return fs.statSync(p).isFile(); } catch { return false; } };
+  const what = `\`${prog}\`, which installs the dependencies of ${repo.name},`;
+  const unseen = (p) => item(`${what} is in a folder a bot does not see: ${p}`, 'name its folder in the config file under tools.ro (docs/setup.md), then start the company again');
+  if (prog.includes('/')) {
+    if (!path.isAbsolute(prog)) return null; // beside the dependency files: only the install can tell
+    if (!runs(prog)) return item(`${what} is not there, or cannot be run`, 'correct the install command of this repository in the config file, then start the company again');
+    const h = hiddenPart(prog); return h ? unseen(h) : null;
+  }
+  let firstHidden = null;
+  for (const dir of [...(tools.path ?? []), '/usr/local/bin', '/usr/bin', '/bin']) {
+    const p = path.join(dir, prog); if (!runs(p)) continue;
+    const h = hiddenPart(p); if (!h) return null;
+    firstHidden ??= h;
+  }
+  if (firstHidden) return unseen(firstHidden);
+  return item(`${what} is on no path of a bot`, 'name its folder in the config file under tools.path, and under tools.ro as well when it is in your home folder (docs/setup.md), then start the company again');
 }
 
 // What is missing before a bot can work, in words for JB. `blocks`: true stops every ticket, 'codex' only those of
@@ -91,7 +105,7 @@ export function setupOf(cfg, { home = os.homedir(), system = (name) => onPath(na
   if (!t.codex) missing.push({ id: 'codex', what: 'the codex program was not found, so no TA/QA can work', fix: 'install Codex, or name it in the config file under tools.codex', blocks: 'codex' });
   else if (!fs.existsSync(path.join(codexHome, 'auth.json'))) missing.push({ id: 'codex-login', what: 'the company has no Codex login of its own, so no TA/QA can work', fix: `mkdir -p -m 700 ${codexHome} && CODEX_HOME=${codexHome} codex login`, blocks: 'codex' });
   if (!staffedRepos(cfg, officesOf({}, cfg, home)).length) missing.push({ id: 'repos', what: 'no repository is configured, so there is nowhere for a bot to work', fix: 'see docs/setup.md', blocks: false });
-  for (const r of cfg.repos ?? []) { const x = installProblem(r, t, { home }); if (x) missing.push(x); }
+  for (const r of cfg.repos ?? []) { const x = installProblem(r, t, { home, seen: [path.join(cfg.stateDir, 'toolhome', r.name)] }); if (x) missing.push(x); }
   return missing;
 }
 
@@ -169,7 +183,7 @@ export async function startCompany(parts, { log = () => {} } = {}) {
   };
   const poke = () => { if (stopped || soon) return; soon = setTimeout(() => { soon = null; tick(); }, 50); };
 
-  const dispatcher = createDispatcher({ cfg, store, admission, runner, clickup, ...(git ? { git } : {}), memory, poke, log, ...(parts.sandboxed ? { sandboxed: parts.sandboxed } : {}), stopAttempt });
+  const dispatcher = createDispatcher({ cfg, store, admission, runner, clickup, ...(git ? { git } : {}), memory, poke, log, blockers, ...(parts.sandboxed ? { sandboxed: parts.sandboxed } : {}), stopAttempt });
   const limits = parts.limits ?? parts.makeLimits?.(() => server.announce({ type: 'limits' })) ?? null;
 
   // One read of the ticket list at a time, and none when no list is configured: the company then has no ticket to

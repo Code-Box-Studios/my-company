@@ -281,6 +281,16 @@ test('the feed keeps the last five, with paths inside the worktree made relative
   const before = []; for (let i = 1; i <= 6; i++) before.push((w) => editOf(w, `src/f${i}.ts`, `t${i}`), okOf(`t${i}`)); before.push({ kind: 'code', id: 'out', file: '/etc/passwd', change: 'write', added: 'x' }, okOf('out'));
   const c = await coding(before); assert.deepEqual(c.feed().edits.map((e) => e.file), ['src/f3.ts', 'src/f4.ts', 'src/f5.ts', 'src/f6.ts', 'passwd']); await c.finish();
 });
+// A ticket that was queued before the company knew what its repository lacks: it keeps waiting, with the reason, and
+// takes no team. It starts by itself once nothing is missing.
+test('a queued ticket of a repository that lacks something waits and takes no team', async () => {
+  let stops = ['pnpm is on no path of a bot (name its folder)'];
+  const w = await world({ deps: { blockers: () => stops } });
+  assert.deepEqual(await w.d.queue(target('t1')), { ok: true }); await w.drain();
+  assert.equal(w.t().team, null); assert.equal(w.t().stage, 'queued'); assert.match(w.t().why, /cannot work on it yet: pnpm is on no path/); assert.equal(w.runner.calls.length, 0);
+  stops = []; await w.drain();
+  assert.equal(w.t().stage, 'built'); assert.equal(w.t().why, null); assert.ok(w.runner.calls.length > 0); // the whole play ran, and its team is free again
+});
 // A message an earlier version of the company took for the PR checker and never delivered: it is closed as not
 // delivered, and no turn starts for a bot that cannot be written to yet.
 test('a message kept for a bot that cannot be written to yet starts no turn', async () => {
