@@ -5,6 +5,7 @@ import { actWords } from './bot-screen.js';
 import { get, post, q } from './api.js';
 import { esc } from './md.js';
 import { roleBadge } from './badge.js';
+import { drafts } from './drafts.js';
 import { codeHtml } from './code.js';
 import { displayName, dutyOf } from './ceo-screen.js';
 import { avatar } from './avatar.js';
@@ -152,6 +153,7 @@ export function createBotPanel({ el, app }) {
     $('[data-model]').replaceWith(modelF.el); $('[data-effort]').replaceWith(effortF.el);
     const known = app.state?.staff?.find((b) => b.id === id);
     $('[data-av]').replaceWith(avatar(known ?? { id }, 44));
+    $('[data-say] textarea').value = drafts().get(`bot:${id}`);
     if (!seen.has(id)) seen.set(id, Date.now());
     showTab(tab);
     if (known) { data = { bot: known, ticket: known.ticketId ? app.state.tickets?.[known.ticketId] ?? null : null, feed: null, events: [], chat: [] }; fill(); }
@@ -160,7 +162,7 @@ export function createBotPanel({ el, app }) {
   function hide() { clearInterval(timer); clearTimeout(soon); timer = null; if (id) app.onBotData?.(id, null); id = null; data = null; delete el.dataset.bot; el.classList.remove('bot'); modelF?.destroy(); effortF?.destroy(); modelF = null; effortF = null; }
 
   let sending = false; // a chat message is on its way
-  el.addEventListener('input', (e) => { if (e.target.closest('[data-set]') && e.target.name) dirty.add(e.target.name); });
+  el.addEventListener('input', (e) => { if (id && e.target.matches('[data-say] textarea')) drafts().set(`bot:${id}`, e.target.value); if (e.target.closest('[data-set]') && e.target.name) dirty.add(e.target.name); });
   el.addEventListener('submit', async (e) => {
     if (!id) return; e.preventDefault(); say(''); const of = id; // an answer for a bot JB has left is not shown on the next one
     if (e.target.matches('[data-say]')) {
@@ -169,8 +171,11 @@ export function createBotPanel({ el, app }) {
       const box = e.target.querySelector('textarea'); const raw = box.value; const text = raw.trim(); if (!text) return say('Write something first.');
       // The words leave the box when they are sent, so whatever is in it afterwards is what JB wrote since, whole. A
       // message that was not sent comes back, in front of what he wrote since: nothing of either is lost.
-      sending = true; box.value = ''; say('Sending…'); let r; try { r = await post('/api/chat', { bot: of, text }); } finally { sending = false; }
-      if (!r.ok) { const since = box.value; box.value = since.trim() ? `${raw}\n${since}` : raw; }
+      sending = true; box.value = ''; drafts().set(`bot:${of}`, ''); say('Sending…'); let r; try { r = await post('/api/chat', { bot: of, text }); } finally { sending = false; }
+      if (!r.ok) {
+        const since = drafts().get(`bot:${of}`); const back = since.trim() ? `${raw}\n${since}` : raw; drafts().set(`bot:${of}`, back);
+        const now = id === of ? $('[data-say] textarea') : null; if (now) now.value = back;
+      }
       if (id !== of) return app.refresh();
       if (r.ok) {
         say(`${r.data?.why ? `Sent. It waits: ${r.data.why}.` : HOW[r.data?.how] ?? 'Sent.'}${box.value.trim() ? ' What you wrote since is still in the box.' : ''}`);

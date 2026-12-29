@@ -5,6 +5,7 @@
 import { get, post } from './api.js';
 import { kindOf, titleOf, nameWithRole, displayName, answerWays, lastSaid, sidesOf } from './ceo-screen.js';
 import { roleBadge } from './badge.js';
+import { drafts } from './drafts.js';
 import { md } from './md.js';
 
 const KIND = { approve: 'Decide', ask: 'Question', note: 'Note' };
@@ -138,18 +139,20 @@ export function createDoor({ el, app }) {
     const n = el.querySelector('.n'); n.hidden = !open.length; n.textContent = String(open.length);
     el.querySelector('[data-calm]').hidden = open.length > 0; el.classList.toggle('calm', need === 0);
     const ids = new Set(open.map((x) => x.d.id));
-    for (const [id, m] of made) if (!ids.has(id)) { m.node.remove(); made.delete(id); info.delete(id); opened.delete(id); shut.delete(id); }
+    for (const [id, m] of made) if (!ids.has(id)) { drafts().cardGone(m.d); m.node.remove(); made.delete(id); info.delete(id); opened.delete(id); shut.delete(id); }
     let prev = null;
     for (const { d, kind } of open) {
       const bot = d.bot ? st.staff.find((b) => b.id === d.bot) : null;
       const sig = JSON.stringify([d.question, d.choices, d.ask, d.blocking, d.kind, bot?.nickname, st.tickets?.[d.ticket]?.code]);
       let m = made.get(d.id);
-      if (!m || m.sig !== sig) { const node = build(d, kind); const typed = m?.node.querySelector('textarea')?.value; if (typed) { const box = node.querySelector('textarea'); if (box) box.value = typed; } if (m) m.node.replaceWith(node); m = { node, sig }; made.set(d.id, m); }
+      if (!m || m.sig !== sig) { const node = build(d, kind); const box = node.querySelector('textarea'); if (box) box.value = drafts().ofCard(d); if (m) m.node.replaceWith(node); m = { node, sig, d }; made.set(d.id, m); }
       if (prev ? prev.nextSibling !== m.node : items.firstChild !== m.node) items.insertBefore(m.node, prev ? prev.nextSibling : items.firstChild);
       prev = m.node; drawAfter(m.node, d); drawInfo(m.node, d);
     }
   }
 
+  const cardOf = (node) => (app.state?.door ?? []).find((x) => x.id === node?.closest('.item')?.dataset.id);
+  el.addEventListener('input', (e) => { const d = e.target.matches('.item textarea') ? cardOf(e.target) : null; if (d) drafts().setCard(d, e.target.value); });
   el.addEventListener('click', async (e) => {
     const see = e.target.closest('[data-bot]'); if (see) return app.select(see.dataset.bot);
     const tk = e.target.closest('[data-ticket]'); if (tk) return app.openTicket?.(tk.dataset.ticket);
@@ -173,8 +176,10 @@ export function createDoor({ el, app }) {
     else return;
     const ways = () => node.querySelectorAll('.btns button, .opts button');
     for (const x of ways()) x.disabled = true; err.textContent = ''; // the ways to the bot, the ticket and the details stay open
+    const d = cardOf(node); const box = node.querySelector('textarea'); const sent = box?.value ?? '';
     const r = await post('/api/door/answer', body);
     if (!r.ok) { for (const x of ways()) x.disabled = false; err.textContent = `Not answered: ${r.why}`; return; }
+    if (d && box && body.text && box.value === sent) drafts().setCard(d, ''); // the bot has these words now; what he wrote since stays
     await app.refresh();
   });
 
