@@ -10,12 +10,20 @@ export function createDrafts(store) {
   // Cards at the door. Each has its own reply. A card that goes with a reply still in it leaves that to the next card of
   // the same bot on the same ticket.
   const next = (d) => (d.ticket && d.bot ? `next:${d.ticket}:${d.bot}` : null);
+  const both = (first, then) => (first.trim() && then.trim() ? `${first}\n${then}` : first.trim() ? first : then);
   return {
     get, set,
     ofCard(d) { const left = next(d); if (!get(`door:${d.id}`) && left && get(left)) { set(`door:${d.id}`, get(left)); set(left, ''); } return get(`door:${d.id}`); },
     draftOf: (d) => get(`door:${d.id}`),
     setCard: (d, text) => set(`door:${d.id}`, text),
-    cardGone(d) { const text = get(`door:${d.id}`); if (!text) return; set(`door:${d.id}`, ''); if (next(d)) set(next(d), text); },
+    cardGone(d) { const text = get(`door:${d.id}`); if (!text) return; set(`door:${d.id}`, ''); const left = next(d); if (left) set(left, both(get(left), text)); },
+    // An answer of card d was refused. open: the cards that are there now. The words come back in front of what he wrote
+    // since: on the card itself, else on the newest one of the same bot and ticket that came after it, else they wait for
+    // the next. → the card that has them now | null
+    refused(d, sent, open) {
+      const heir = open.find((x) => x.id === d.id) ?? (next(d) ? open.filter((x) => next(x) === next(d) && (x.raisedAt ?? 0) >= (d.raisedAt ?? 0)).sort((a, b) => (b.raisedAt ?? 0) - (a.raisedAt ?? 0))[0] : null) ?? null;
+      const key = heir ? `door:${heir.id}` : next(d); if (key && sent) set(key, both(sent, get(key))); return heir;
+    },
   };
 }
 let one = null;

@@ -184,10 +184,9 @@ export function createDoor({ el, app }) {
     sending.add(d.id); lock(node, true); err.textContent = ''; if (sent) { box.value = ''; drafts().setCard(d, ''); }
     let r; try { r = await post('/api/door/answer', body); } finally { sending.delete(d.id); }
     if (r.ok) return void await app.refresh();
-    // Not answered: his words come back, in front of what he wrote since, into the row that is there now.
-    if (sent) { const since = drafts().draftOf(d); drafts().setCard(d, since.trim() ? `${sent}\n${since}` : sent); }
-    const now = made.get(d.id)?.node; if (!now) { drafts().cardGone(d); return; }
-    lock(now, false); const b2 = now.querySelector('textarea'); if (b2 && sent) b2.value = drafts().draftOf(d); now.querySelector('.err').textContent = `Not answered: ${r.why}`;
+    // Not answered: his words come back to the card, or to the one that took its place while the answer was on its way.
+    const heir = drafts().refused(d, sent, [...made.values()].map((m) => m.d)); const now = heir ? made.get(heir.id).node : null; if (!now) return;
+    if (heir.id === d.id) lock(now, false); const b2 = now.querySelector('textarea'); if (b2 && sent) b2.value = drafts().draftOf(heir); now.querySelector('.err').textContent = `Not answered: ${r.why}`;
   });
 
   // Enter sends the answer, Shift+Enter makes a new line, as in the chat with a bot. An Enter that only picks a word

@@ -13,6 +13,14 @@ test('two open cards of one bot have a reply each; one that goes unanswered leav
   a.cardGone(d('d1')); for (const other of [d('d3', { bot: 'taqa-2' }), d('d3', { ticket: 't2' }), { id: 'd3', ticket: null, bot: null }]) assert.equal(a.ofCard(other), ''); assert.equal(a.ofCard(d('d4')), 'use the small'); assert.equal(a.ofCard(d('d5')), '');
   a.setCard(d('d4'), ''); a.cardGone(d('d4')); assert.equal(a.ofCard(d('d6')), '', 'an answer that was sent leaves nothing'); a.setCard({ id: 'n', ticket: null, bot: null }, 'x'); a.cardGone({ id: 'n', ticket: null, bot: null }); assert.equal(a.ofCard({ id: 'm', ticket: null, bot: null }), '');
 });
+test('a refused answer comes back to its card, else to the one that took its place, else to the next, and nothing is written over', () => {
+  const d = (id, raisedAt, more) => ({ id, ticket: 't1', bot: 'taqa-1', raisedAt, ...more }); const a = createDrafts(shelf()); const one = d('d1', 10);
+  a.setCard(one, 'since'); assert.equal(a.refused(one, 'sent', [one]).id, 'd1'); assert.equal(a.ofCard(one), 'sent\nsince');
+  a.setCard(one, 'beside the title'); a.cardGone(one); const two = d('d2', 20); assert.equal(a.ofCard(two), 'beside the title'); const old = d('d0', 5); const other = d('d9', 30, { bot: 'taqa-2' });
+  assert.equal(a.refused(one, 'the calendar icon', [old, two, other]).id, 'd2'); assert.equal(a.ofCard(two), 'the calendar icon\nbeside the title'); assert.equal(a.ofCard(old), ''); assert.equal(a.ofCard(other), '');
+  a.cardGone(two); assert.equal(a.ofCard(d('d3', 40)), 'the calendar icon\nbeside the title');
+  const b = createDrafts(shelf()); assert.equal(b.refused(one, 'sent', [old]), null); b.setCard(one, 'late'); b.cardGone(one); assert.equal(b.ofCard(two), 'sent\nlate'); assert.equal(b.refused({ id: 'n', ticket: null, bot: null }, 'x', []), null);
+});
 test('a browser that keeps nothing, or keeps rubbish, still has the drafts of this visit', () => {
   for (const store of [null, { getItem: () => { throw new Error('no'); }, setItem: () => { throw new Error('no'); }, removeItem() {} }, { ...shelf(), getItem: () => '{broken' }, { ...shelf(), getItem: () => '[1]' }]) { const a = createDrafts(store); assert.equal(a.get('x'), ''); a.set('x', 'words'); assert.equal(a.get('x'), 'words'); }
 });
