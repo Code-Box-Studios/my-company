@@ -107,3 +107,10 @@ test('a commit made while development is being read is not left behind', async (
     assert.ok(reads > 0, how); assert.deepEqual([w.t().kept, w.t().stage, w.card().kind, w.card().ask.of.work, w.t().merged.tip], [1, 'built', 'review', w.tip(), old], how); assert.notEqual(w.tip(), old);
   }
 });
+test('a ticket that waits for his review, or for his own merge, is not put on again', async () => {
+  for (const how of ['review', 'mine']) {
+    const w = await rig(); await w.build(); if (how === 'mine') await w.press(MINE); const before = structuredClone(w.t()); const cards = w.cards().map((c) => c.id);
+    const r = await w.d.queue(target('t1')); assert.equal(r.ok, false, how); assert.match(r.why, /finished/, how); assert.deepEqual([w.t().stage, w.t().land.gen, w.t().land.at, w.cards().map((c) => c.id)], ['built', before.land.gen, before.land.at, cards], how);
+  }
+});
+test('once it is in development, the ticket can be put on again', async () => { const w = await rig(); await w.build(); await w.press(MERGE); await w.rest(); assert.equal(w.t().land.state, 'done'); await w.d.pause(true); assert.deepEqual(await w.d.queue(target('t1')), { ok: true }); assert.equal(w.t().stage, 'queued'); });

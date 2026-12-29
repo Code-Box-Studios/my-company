@@ -167,13 +167,15 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     await store.update((st) => {
       const old = st.tickets[id];
       if (old && OPEN.includes(old.stage)) { why = 'the bots already have this ticket'; return; }
+      // Finished, and not yet in development: its card, and what is known about where it goes, are JB's to answer first.
+      if (old?.stage === 'built' && old.land && old.land.state !== 'done') { why = 'the bots finished this ticket, and it is not in development yet: answer its card in "Needs you", where "Send it back" gives it to the bots again'; return; }
       st.tickets[id] = {
         id, code, title: String(title ?? code), repo, text: String(text ?? ''), branch: old?.branch ?? null, worktree: old?.worktree ?? null, base: old?.base ?? null,
         // Put on again, it goes on with the bots that had it and with their conversations: they know the ticket.
         stage: 'queued', step: null, team: null, kept: old?.kept ?? null, lastTeam: old?.lastTeam ?? null, rounds: {}, asks: 0, failures: 0, returnTo: null, sessions: old?.sessions ?? {}, attempts: {}, turn: null, waiting: null, pending: null,
         returning: null, reworkNote: null, reworkBy: null, why: null, queuedAt: now(), costUsd: 0,
         noPictures: old?.noPictures ?? null, // JB said it about the ticket
-        ...(old?.land?.writing ? { land: old.land } : {}), // something of it may be on its way to GitHub: that is settled first
+        ...(old?.land?.writing || old?.land?.state === 'away' ? { land: old.land } : {}), // what was sent, and the address it was read at, stay known
         instructions: instructions === undefined ? old?.instructions ?? null : instructionsOf(instructions),
       };
       st.queue = [...(st.queue ?? []).filter((x) => x !== id), id];
