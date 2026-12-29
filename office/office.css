@@ -93,6 +93,10 @@ button.pri { background:var(--accent); border-color:var(--accent); color:#0e1020
 #left > #brand { flex:0 0 auto; }
 #left > #tix { flex:0 1 auto; min-height:0; display:flex; flex-direction:column; padding-bottom:8px; }
 #right > #door { flex:0 0 auto; max-height:40vh; overflow:auto; }
+/* Beside a bot's panel "Needs you" keeps to its part. Otherwise it takes all the height there is before it scrolls. */
+#right:not(:has(> #who.bot)) > #door { flex:0 1 auto; min-height:min(40vh, 320px); max-height:none; }
+#right:not(:has(> #who.bot)) > #who { flex:0 0 auto; max-height:24vh; }
+#right:not(:has(> #who.bot)) > #door.calm { min-height:0; }
 #right > #who { flex:0 1 auto; min-height:0; max-height:none; overflow:auto; }
 #right > #who.bot { overflow:clip; }
 #tix h4 { font-size:13px; display:flex; align-items:center; gap:8px; }
@@ -350,7 +354,6 @@ select option { background:#1a1d30; color:var(--ink); }
 #door .item .info details { margin-top:8px; }
 #door .item .info summary { cursor:pointer; color:var(--dim); font-size:11px; font-weight:600; }
 #door .item .info .none { color:var(--dim); font-size:11.5px; margin:6px 0 0; }
-#right.desk > #door { max-height:74vh; }
 #door .item .kind { font-size:9.5px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; border-radius:8px; padding:1px 7px; margin-right:6px; }
 #door .kind.approve { background:rgba(255,184,77,.2); color:var(--amber); }
 #door .kind.ask { background:rgba(255,93,93,.2); color:var(--red); }
@@ -358,6 +361,42 @@ select option { background:#1a1d30; color:var(--ink); }
 #door .item textarea { margin-top:8px; }
 #door .item .need { font-size:14px; font-weight:650; line-height:1.4; margin-top:5px; }
 #door .item .why { margin-top:5px; font-size:12px; line-height:1.5; color:var(--dim); white-space:pre-wrap; overflow-wrap:anywhere; }
+#door .item .what { margin-top:5px; font-size:12px; line-height:1.4; color:var(--dim); overflow-wrap:anywhere; }
+#door .says, #door .names { margin:6px 0 0; padding:0 0 0 15px; font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
+#door .says li::marker { color:var(--dim); }
+#door .names { padding:6px 9px; list-style:none; border-radius:6px; background:rgba(255,184,77,.1); font:11px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+#door .info h6 small { margin-left:auto; font-weight:400; font-variant-numeric:tabular-nums; }
+#door .shots { display:grid; grid-template-columns:repeat(auto-fill, minmax(84px, 1fr)); gap:6px; }
+#door .shot { display:block; min-width:0; padding:0; overflow:hidden; border-radius:6px; background:#0b0d18; text-align:left; }
+#door .shot img { display:block; width:100%; height:70px; object-fit:cover; object-position:top; }
+#door .shot span { display:block; padding:2px 6px; font-size:10px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#door .shot:hover, #door .shot:focus-visible { border-color:var(--accent); }
+#door .file { margin:0 !important; border-top:1px solid var(--line); }
+#door .file:first-child { border-top:none; }
+#door .file > summary { display:flex; align-items:center; gap:7px; padding:5px 0; list-style:none; color:var(--ink) !important; font-weight:400 !important; }
+#door .file > summary::-webkit-details-marker { display:none; }
+#door .file > summary::before { content:''; flex:none; width:5px; height:5px; margin:0 2px; border:solid var(--dim); border-width:0 1.5px 1.5px 0; transform:rotate(-45deg); }
+#door .file[open] > summary::before { transform:rotate(45deg); }
+.file .fn { flex:1 1 auto; min-width:0; display:flex; font:11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space:nowrap; }
+.file .fn .dir { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; color:var(--dim); } /* the folder gives way first, the name last */
+.file .fn b { flex:0 1 auto; min-width:40%; max-width:max-content; overflow:hidden; text-overflow:ellipsis; font-weight:600; }
+.file .plus, .file .minus { flex:none; font-size:11px; font-variant-numeric:tabular-nums; } .file .plus { color:var(--green); } .file .minus { color:var(--red); }
+#door .file.both > summary { padding-left:6px; box-shadow:inset 2px 0 var(--amber); } .file.both .fn b { color:var(--amber); }
+.file .bin { flex:none; font-size:11px; color:var(--dim); }
+#door button.wide { margin:6px 0; font-size:11px; }
+#door .commits { margin:4px 0 0; padding:0; list-style:none; font-size:11.5px; } #door .commits code { color:var(--dim); font-size:10.5px; }
+.diff { max-height:46vh; overflow:auto; overscroll-behavior:contain; border-radius:6px; background:#0b0d18; font:11px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.diff .l { display:grid; grid-template-columns:4ch 1ch minmax(0, 1fr); gap:0 6px; padding-right:6px; }
+.diff .l i { color:var(--dim); font-style:normal; text-align:right; opacity:.7; user-select:none; } .diff .l b { font-weight:400; user-select:none; }
+.diff .l span { white-space:pre-wrap; overflow-wrap:anywhere; tab-size:2; }
+.diff .add { background:rgba(79,214,156,.13); } .diff .add b { color:var(--green); } .diff .del { background:rgba(255,93,93,.13); } .diff .del b { color:var(--red); }
+.diff .at, .diff .note { padding-top:3px; padding-bottom:3px; color:var(--dim); } .diff .at { background:rgba(122,162,255,.08); }
+.diff .none { padding:4px 8px; }
+dialog.big { margin:auto; width:min(1500px, calc(100vw - 32px)); max-width:none; height:calc(100vh - 32px); max-height:none; padding:0; border:1px solid var(--line); border-radius:14px; background:#141829; color:var(--ink); }
+dialog.big[open] { display:flex; flex-direction:column; } dialog.big::backdrop { background:rgba(5,7,16,.7); }
+.big-head { flex:none; display:flex; align-items:center; gap:8px; padding:10px 14px; border-bottom:1px solid var(--line); } .big-head h3 { flex:1 1 auto; min-width:0; margin:0; font-size:13.5px; overflow-wrap:anywhere; }
+.big-body { flex:1 1 auto; min-height:0; overflow:auto; padding:14px; } .big-body img { display:block; max-width:100%; margin:0 auto; }
+.big-body .diff { max-height:none; font-size:12.5px; } .big-body .diff .in { width:max-content; min-width:100%; } .big-body .diff .l { grid-template-columns:5ch 1ch max-content; } .big-body .diff .l span { white-space:pre; }
 #door .opts { display:grid; gap:6px; margin-top:10px; }
 #door .opt { display:grid; gap:3px; width:100%; padding:8px 10px; text-align:left; white-space:normal; overflow-wrap:anywhere; }
 #door .opt.rec { border-color:var(--green); background:rgba(94,211,138,.1); }

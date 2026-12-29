@@ -142,7 +142,7 @@ export function landCard(kind, { of = null, problems = [], conflicts = [], gain 
   const back = { ...own(SEND_BACK, 'Write below what has to change. The same bots change it, check it again, and then ask you again.'), words: true };
   const mine = own(MERGE_MINE, 'The company leaves it alone. Once your merge is on GitHub, the company sees it by itself and the bots are free.');
   const card = (type, question, lines, options, recommended, because, more = {}) => ({ kind, question, choices: options.map((o) => o.label), ask: { v: CARD, type, need: question, why: lines.join(' '), lines, options, recommended, because, box: 'note', of, ...more } });
-  if (kind === 'merge-held') return card('choose', 'This cannot be merged yet.', [why], [{ label: 'Try again', means: 'The company looks at it once more.' }, mine], 'Try again', '');
+  if (kind === 'merge-held') return card('choose', 'This cannot be merged yet.', [why], [{ label: 'Try again', means: 'The company looks at it once more.' }, mine], 'Try again', '', { box: null });
   const checked = proof?.check === 'clean' ? 'The check found nothing open.' : proof?.check === 'accepted' ? `You took it with ${some(proof.points?.length ?? 0, 'open point')}.` : 'There is no proof of a check for this version.';
   if (kind === 'conflict') return card('choose', `This conflicts with development in ${some(conflicts.length, 'file')}. Who merges it?`, [...problems, checked, 'Both sides changed the same places. Nothing was sent.'], [mine, back], MERGE_MINE, 'the company does not solve conflicts yet, and somebody has to decide what both sides meant.', { files: conflicts.slice(0, 50) });
   const unseen = proof?.pictures === 'waived'; const clean = proof?.check === 'clean';

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { sidebarFor, officeRows, placeChoices, placeLabel, shownOffices, hiddenCount, hiddenWords } from '../office/js/sidebar.js';
 import { limitRows, limitsAfter } from '../office/js/limits.js';
 import { codeHtml } from '../office/js/code.js';
+import { companyWords } from '../office/js/tickets.js';
+import { landWords, diffLines, pictureWords } from '../office/js/land.js';
 import { ceoScreen, displayName, shortName, dutyOf, roleOf, nameWithRole, saysRole, answerWays, kindOf, lastSaid, sidesOf } from '../office/js/ceo-screen.js';
 
 // added in v7: test/office-panels.test.mjs
@@ -180,4 +182,28 @@ test('the details of an item are the last words of the bots it concerns', () => 
   assert.deepEqual(sidesOf({ kind: 'question', bot: 'senior-1', ticket: 't1' }, state).map((b) => b.id), ['senior-1']);
   assert.deepEqual(sidesOf({ kind: 'deadlock', bot: 'senior-1', ticket: 't1' }, state).map((b) => b.id), ['senior-1']); assert.deepEqual(sidesOf({ kind: 'deadlock', bot: 'taqa-1', ticket: 't2' }, state).map((b) => b.id), ['taqa-1']);
   assert.deepEqual(sidesOf({ kind: 'held', bot: null, ticket: 't1' }, state), []); assert.deepEqual(sidesOf(null, null), []);
+});
+
+// ---------- a finished ticket on its way into development ----------
+
+test('a finished ticket says where it stands, in the list and in words', () => {
+  const at = new Date(2026, 11, 29, 14, 20).getTime(); const t = (land, more) => ({ stage: 'built', land, ...more }); const of = (land, more, o) => landWords(t(land, more), o);
+  assert.equal(landWords({ stage: 'built' }), null); assert.equal(landWords({ stage: 'steps', land: { state: 'ask' } }), null); assert.equal(landWords(null), null); assert.equal(of({ state: 'away' }), null);
+  assert.deepEqual(of({ state: 'ask', card: 'd1' }), { short: 'for your review', tone: 'red', line: 'It waits for your review.', card: 'd1' });
+  assert.equal(of({ state: 'go' }).line, 'Merging into development.'); assert.equal(of({ state: 'go', why: 'GitHub could not be reached: no network', nextAt: at }).line, 'Merging into development. GitHub could not be reached: no network. Tried again at 14:20.');
+  assert.match(of({ state: 'go' }, {}, { paused: true }).line, /paused/); assert.equal(of({ state: 'go', sending: true }, {}, { paused: true }).line, 'Merging into development.', 'what is on its way is not held back'); assert.match(of({ state: 'look', why: 'x', nextAt: null }).line, /ready for your review\. x\.$/);
+  assert.equal(of({ state: 'done' }, { merged: { at, by: 'company' } }).line, 'In development since 14:20, merged by the company.'); assert.match(of({ state: 'done' }, { merged: { at, by: 'hand' } }).line, /by hand/); assert.match(of({ state: 'mine' }).line, /yourself/);
+  assert.deepEqual(companyWords(t({ state: 'ask' })), ['for your review', 'var(--red)']); assert.deepEqual(companyWords({ stage: 'built' }), ['built', 'var(--green)']); assert.deepEqual(companyWords(t({ state: 'ask' }, { waiting: { door: 'd' } }))[0], 'waits for you');
+});
+test('a card with "Send it back" takes JB\'s words for that alone', () => {
+  const d = (more) => ({ kind: 'review', blocking: true, choices: ['Merge', 'Send it back'], ask: { v: 3, type: 'approve', need: 'OK?', why: 'One. Two.', lines: ['One.', 'Two.'], recommended: 'Merge', because: 'it is clean', box: 'note', options: [{ label: 'Merge', means: 'm' }, { label: 'Send it back', means: 'b', words: true }], ...more } });
+  const w = answerWays(d()); assert.deepEqual(w.lines, ['One.', 'Two.']); assert.equal(w.why, ''); assert.equal(w.files, undefined); assert.match(w.box.placeholder, /^For "Send it back"/);
+  assert.deepEqual(w.options.map((o) => [o.label, o.withText, o.words ?? false, o.alone ?? null, o.enter ?? false]), [['Merge', false, false, 'Send it back', false], ['Send it back', true, true, null, true]]);
+  assert.deepEqual(answerWays(d({ files: ['a.ts', 7] })).files, ['a.ts']); assert.equal(answerWays(d({ box: null })).box, null); assert.equal(answerWays(d({ lines: undefined })).why, 'One. Two.');
+});
+test('a git difference as lines', () => {
+  const text = 'diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -3,3 +3,4 @@ function a() {\n same\n---- a dash line\n+++ a plus line\n+new\n last\n\\ No newline at end of file\n@@ -20 +21 @@\n-old\n+new\n';
+  assert.deepEqual(diffLines(text).map((l) => [l.kind, l.n, l.text]), [['at', null, 'function a() {'], ['same', 3, 'same'], ['del', 4, '--- a dash line'], ['add', 4, '++ a plus line'], ['add', 5, 'new'], ['same', 6, 'last'], ['note', null, 'No newline at end of file'], ['at', null, 'line 21'], ['del', 20, 'old'], ['add', 21, 'new']]);
+  assert.deepEqual(diffLines('diff --git a/x b/y\nsimilarity index 90%\nrename from x\nrename to y\n').map((l) => l.text), ['rename from x', 'rename to y']); assert.deepEqual(diffLines(''), []); assert.deepEqual(diffLines(null), []);
+  assert.equal(pictureWords('desktop-dark_2.png'), 'desktop, dark, 2');
 });

@@ -5,6 +5,7 @@ import { roleBadgeHtml } from './badge.js';
 import { sidebarFor } from './sidebar.js';
 import { inTheWorks, followWords, betweenWords } from './follow.js';
 import { displayName } from './ceo-screen.js';
+import { landWords } from './land.js';
 
 const CODE = /\[([A-Z][A-Z0-9]*-\d+(?:-[A-Z0-9]+)*)\]/;
 export const codeOf = (name) => CODE.exec(String(name ?? ''))?.[1] ?? '';
@@ -43,7 +44,7 @@ export function companyWords(t) {
   if (t.waiting?.door) return ['waits for you', 'var(--red)'];
   if (t.waiting?.jb) return ['you have it', 'var(--amber)'];
   if (t.stage === 'queued') return ['in the queue', 'var(--amber)'];
-  if (t.stage === 'built') return ['built', 'var(--green)'];
+  if (t.stage === 'built') { const l = landWords(t); return l ? [l.short, `var(--${l.tone})`] : ['built', 'var(--green)']; }
   if (t.stage === 'dropped') return ['dropped', 'var(--dim)'];
   return [t.step ?? t.stage, 'var(--green)'];
 }

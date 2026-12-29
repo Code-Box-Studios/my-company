@@ -5,6 +5,7 @@ import { esc, md, plain } from './md.js';
 import { roleBadgeHtml } from './badge.js';
 import { codeOf, titleOf, companyWords } from './tickets.js';
 import { displayName } from './ceo-screen.js';
+import { landWords } from './land.js';
 import { instructionsBox, INSTRUCTIONS_MAX } from './instructions.js';
 
 const fmtDate = (ms) => (ms ? new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
@@ -78,7 +79,9 @@ export function createTicketDetail({ el, app }) {
   }
 
   function foot(t) {
-    const st = app.state; const mine = st?.tickets?.[id]; const says = companyWords(mine); const url = clickup(data?.ticket, id); let btn = ''; const lines = []; const b = box();
+    const st = app.state; const mine = st?.tickets?.[id]; const says = companyWords(mine); const url = clickup(data?.ticket, id); let btn = ''; const lines = [];
+    // While a finished ticket waits for JB or is being merged, nothing here would take his words: "Send it back" does.
+    const land = landWords(mine, { paused: Boolean(st?.paused) }); const onItsWay = Boolean(land) && mine.land.state !== 'done'; const b = onItsWay ? null : box();
     const open = `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open in ClickUp</a>`;
     // The company is asked and has not answered: the button says so and cannot be pressed twice.
     if (doing) return `<div class="td-foot">${boxHtml(b, true)}<div class="btns"><button class="pri busy" disabled aria-busy="true">${doing === 'queue' ? 'Giving it to the bots…' : doing === 'save' ? 'Saving…' : 'Taking it back…'}</button>${open}</div><p role="status">${doing === 'queue' ? 'The company checks the ticket in ClickUp and puts it in the queue. This can take some seconds.' : doing === 'save' ? 'The company saves your instructions.' : 'The company takes it out of the queue.'}</p></div>`;
@@ -94,13 +97,15 @@ export function createTicketDetail({ el, app }) {
       if (!rowOf()) lines.push('Only a ticket of your own list can be given to a bot.');
       else if (asked) { btn = ''; lines.push(`${esc(asked.why)} Which repository is it for?`); }
       else btn = '<button class="pri" data-queue>Put a bot on it</button>';
-      if (mine?.stage === 'built') {
+      if (onItsWay) { btn = land.card ? `<button class="pri" data-review="${esc(land.card)}" title="Your desk opens with what it changes and the ways to answer.">Review it</button>` : ''; asked = null; }
+      if (land) lines.push(`${esc(mine.code)}: ${esc(land.line)}`);
+      else if (mine?.stage === 'built') {
         // Its bots stay its bots until it is merged to development: they know the ticket.
         const bots = mine.kept == null ? [] : st.staff.filter((x) => x.team === mine.kept && /^(senior|junior|taqa)-/.test(x.id));
         lines.push(`The company built ${esc(mine.code)} before.${bots.length ? ` Its bots keep it until it is merged to development, and go on with it if it comes back: ${bots.map((x) => `${esc(displayName(x))}${roleBadgeHtml(x)}`).join(', ')}.` : ''}`);
       }
       if (mine?.stage === 'dropped') lines.push(`${esc(mine.code)} was dropped before.`);
-      if (rowOf() && st) lines.push(st.room?.ok ? 'The PC has room for one more bot team right now.' : `<span class="amber">No room on the PC right now (${esc((st.room?.why ?? []).join(', '))}). A queued ticket waits.</span>`);
+      if (rowOf() && st && btn.includes('data-queue')) lines.push(st.room?.ok ? 'The PC has room for one more bot team right now.' : `<span class="amber">No room on the PC right now (${esc((st.room?.why ?? []).join(', '))}). A queued ticket waits.</span>`);
     }
     const choose = asked ? `<div class="choose">${asked.choices.map((c) => `<button data-repo="${esc(c)}">${esc(c)}</button>`).join('')}<button data-repo-cancel>Cancel</button></div>` : '';
     // The bots have the ticket: what JB types is saved with its own button, which wakes when the words differ.
@@ -216,6 +221,7 @@ export function createTicketDetail({ el, app }) {
 
   el.addEventListener('click', async (e) => {
     if (e.target.closest('[data-close]')) return close();
+    const review = e.target.closest('[data-review]'); if (review) { close(); return app.openCard(review.dataset.review); }
     const jump = e.target.closest('[data-jump]');
     if (jump) { const sec = el.querySelector(`#${jump.dataset.jump}`); if (sec) el.querySelector('.td-body').scrollTop = Math.max(0, sec.offsetTop - 12); return; }
     const more = e.target.closest('[data-more]');

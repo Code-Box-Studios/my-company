@@ -7,6 +7,7 @@ import { kindOf, titleOf, nameWithRole, displayName, answerWays, lastSaid, sides
 import { roleBadge } from './badge.js';
 import { drafts } from './drafts.js';
 import { md } from './md.js';
+import { cardClosed, reviewPaper } from './review.js';
 
 const KIND = { approve: 'Decide', ask: 'Question', note: 'Note' };
 const ORDER = ['approve', 'ask', 'note'];
@@ -31,17 +32,21 @@ export function createDoor({ el, app }) {
     from.append(chip, bot?.nickname || titleOf(d.bot) || 'Dispatcher', ...(badge ? [badge] : []), ...(t?.code ? [` · ${t.code}`] : []));
     if (bot) { const see = document.createElement('button'); see.type = 'button'; see.dataset.bot = bot.id; see.textContent = 'Show'; see.style.cssText = 'margin-left:8px;padding:0 8px;font-size:10.5px'; see.title = 'See the office from its eyes'; see.setAttribute('aria-label', `Show ${nameWithRole(bot, bot.nickname || bot.title)}`); from.append(see); }
     const text = document.createElement('div'); text.className = ways.word ? 'q need' : 'q'; text.textContent = d.ask?.need || d.question;
-    node.append(from, text);
+    if (ways.lines && t?.title) { const what = document.createElement('div'); what.className = 'what'; what.textContent = t.title; node.append(from, what, text); } else node.append(from, text);
     if (ways.why) { const why = document.createElement('div'); why.className = 'why'; why.textContent = ways.why; node.append(why); }
+    const list = (cls, items) => { const ul = document.createElement('ul'); ul.className = cls; for (const x of items) { const li = document.createElement('li'); li.textContent = x; ul.append(li); } node.append(ul); };
+    if (ways.lines) list('says', ways.lines);
+    if (ways.files) list('names', ways.files.length > 6 ? [...ways.files.slice(0, 5), `and ${ways.files.length - 5} more`] : ways.files);
+    let late = null;
     if (d.blocking) {
       const more = document.createElement('button'); more.type = 'button'; more.dataset.details = '1'; more.textContent = 'Details'; more.style.cssText = 'margin-left:6px;padding:0 8px;font-size:10.5px'; more.setAttribute('aria-expanded', 'false'); more.setAttribute('aria-controls', `door-info-${d.id}`);
       from.append(more);
-      const box = document.createElement('div'); box.className = 'info'; box.id = `door-info-${d.id}`; box.hidden = true; node.append(box);
+      const box = document.createElement('div'); box.className = 'info'; box.id = `door-info-${d.id}`; box.hidden = true; if (!ways.lines) node.append(box); else late = box; // a finished ticket brings many papers: the ways to answer stay above them
     }
     if (ways.options?.length) {
       const opts = document.createElement('div'); opts.className = 'opts';
       for (const o of ways.options) {
-        const b = document.createElement('button'); b.type = 'button'; b.className = o.recommended ? 'opt rec' : 'opt'; b.dataset.choice = o.choice; if (o.withText) b.dataset.withText = '1'; if (o.enter) b.dataset.enter = '1';
+        const b = document.createElement('button'); b.type = 'button'; b.className = o.recommended ? 'opt rec' : 'opt'; b.dataset.choice = o.choice; if (o.withText) b.dataset.withText = '1'; if (o.enter) b.dataset.enter = '1'; if (o.words) b.dataset.words = '1'; if (o.alone) b.dataset.alone = o.alone;
         const line = (cls, words) => { const s = document.createElement('span'); s.className = cls; s.textContent = words; return s; };
         const top = document.createElement('span'); top.className = 'top'; top.append(line('lab', o.label), ...(o.recommended ? [line('best', 'Recommended')] : [])); b.append(top);
         if (o.means) b.append(line('means', o.means)); if (o.because) b.append(line('because', `Why: ${o.because}`));
@@ -62,7 +67,7 @@ export function createDoor({ el, app }) {
       btns.append(b);
     }
     const err = document.createElement('div'); err.className = 'err'; err.setAttribute('role', 'alert');
-    if (btns.childElementCount) node.append(btns); node.append(err);
+    if (btns.childElementCount) node.append(btns); node.append(err); if (late) node.append(late);
     return node;
   }
 
@@ -119,6 +124,7 @@ export function createDoor({ el, app }) {
     if (t?.code) { const tk = document.createElement('button'); tk.type = 'button'; tk.className = 'tk'; tk.dataset.ticket = d.ticket; tk.textContent = t.title ? `${t.code} · ${t.title}` : t.code; tk.title = 'Open the ticket'; out.push(tk); }
     if (rec.state !== 'read') { const p = document.createElement('p'); p.className = 'none'; p.textContent = 'Reading what this is about…'; out.push(p); }
     for (const x of rec.papers) {
+      const own = reviewPaper(d.id, x, () => info.get(d.id) === rec); if (own) { out.push(...own); continue; }
       if (Array.isArray(x.points)) { const ol = document.createElement('ol'); for (const point of x.points) { const li = document.createElement('li'); li.textContent = String(point); ol.append(li); } out.push(head(String(x.title ?? '')), ol); continue; }
       const fold = document.createElement('details'); const sum = document.createElement('summary'); sum.textContent = String(x.title ?? ''); fold.append(sum, paper(String(x.text ?? '')));
       if (x.clipped) { const p = document.createElement('p'); p.className = 'none'; p.textContent = 'The file is longer. This is its start.'; fold.append(p); }
@@ -139,7 +145,7 @@ export function createDoor({ el, app }) {
     const n = el.querySelector('.n'); n.hidden = !open.length; n.textContent = String(open.length);
     el.querySelector('[data-calm]').hidden = open.length > 0; el.classList.toggle('calm', need === 0);
     const ids = new Set(open.map((x) => x.d.id));
-    for (const [id, m] of made) if (!ids.has(id)) { drafts().cardGone(m.d); m.node.remove(); made.delete(id); info.delete(id); opened.delete(id); shut.delete(id); }
+    for (const [id, m] of made) if (!ids.has(id)) { drafts().cardGone(m.d); cardClosed(id); m.node.remove(); made.delete(id); info.delete(id); opened.delete(id); shut.delete(id); }
     let prev = null;
     for (const { d, kind } of open) {
       const bot = d.bot ? st.staff.find((b) => b.id === d.bot) : null;
@@ -176,6 +182,9 @@ export function createDoor({ el, app }) {
     if (more) { const box = more.closest('.after'); const on = !box.classList.contains('open'); box.classList.toggle('open', on); more.setAttribute('aria-expanded', String(on)); more.textContent = on ? 'Show less' : 'Show all'; return; }
     const node = e.target.closest('.item'); const b = e.target.closest('button'); if (!node || !b) return;
     const err = node.querySelector('.err'); const body = { id: node.dataset.id };
+    const typed = node.querySelector('textarea')?.value.trim() ?? '';
+    if (b.dataset.words && !typed) { err.textContent = 'Write what has to change.'; node.querySelector('textarea')?.focus(); return; }
+    if (b.dataset.alone && typed) { err.textContent = `What you wrote goes only with "${b.dataset.alone}". Empty the box to press this one.`; return; }
     if (b.dataset.choice != null) { body.choice = b.dataset.choice; if (b.dataset.withText) { const words = node.querySelector('textarea')?.value.trim(); if (words) body.text = words; } } // his words go with the button
     else if (b.dataset.send) { body.text = node.querySelector('textarea').value.trim(); if (!body.text) { err.textContent = 'Write your answer first.'; return; } }
     else if (b.dataset.seen) body.text = 'seen';
@@ -201,5 +210,6 @@ export function createDoor({ el, app }) {
   });
 
   // open(id): the details of that item are open from now on, also away from JB's desk.
-  return { render, open: (id) => { shut.delete(id); opened.add(id); } };
+  // show(id): bring it into sight.
+  return { render, open: (id) => { shut.delete(id); opened.add(id); }, show: (id) => made.get(id)?.node.scrollIntoView({ block: 'nearest' }) };
 }

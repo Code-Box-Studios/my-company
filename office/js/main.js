@@ -289,6 +289,14 @@ app.toDesk = (item = null) => {
   if (narrow()) return; const f = app.follow && item?.ticket && app.follow.ticket === item.ticket ? app.follow : null;
   if (f) f.item = item.id; if (app.selected !== 'ceo') select('ceo', { following: Boolean(f) });
 };
+// The card with this id, open at his desk.
+app.openCard = (id) => { const d = (app.state?.door ?? []).find((x) => x.id === id && !x.answer); if (!d) return said('That does not wait for you any more.'); door.open(id); app.toDesk(d); if (narrow()) drawer('right', true); door.render(); door.show(id); };
+// What became of a ticket JB said yes to, in one line when it happens.
+let landKnown = null;
+function landed(st) {
+  const now = new Map(Object.values(st.tickets ?? {}).map((t) => [t.id, t.land?.state ?? null])); const was = landKnown; landKnown = now; if (!was) return;
+  for (const t of Object.values(st.tickets ?? {})) { const s = now.get(t.id); if (s === was.get(t.id)) continue; if (s === 'go') said(`${t.code} is being merged into development.`); else if (s === 'done') said(`${t.code} is in development. Its bots are free.`); }
+}
 // A bot that newly needs JB brings him to his desk with that item open. What already waited when the page opened
 // brings him nowhere, and neither does anything while he writes or has a dialog open: then one line says who waits.
 let doorKnown = null;
@@ -337,7 +345,7 @@ function apply(st) {
   if (floor) { floor.setState(st); floor.setCeoScreen(ceoScreen(st.door, names), codes); }
   followStep();
   if (app.selected?.startsWith('hand-') && !(st.hand ?? []).some((h) => `hand-${h.pid}` === app.selected)) release();
-  renderBrand(); renderViews(); door.render(); TABS[tab].render(); offices.render(); needsYou(st);
+  renderBrand(); renderViews(); door.render(); TABS[tab].render(); offices.render(); landed(st); needsYou(st);
   if (!isBot(app.selected)) { const k = JSON.stringify([app.selected, (st.door ?? []).length, st.hand]); if (who.dataset.key !== k) { who.dataset.key = k; renderWho(); } } else delete who.dataset.key;
   if (app.ticketId) { const k = JSON.stringify([st.tickets?.[app.ticketId], st.queue, st.room]); if (k !== footKey) { footKey = k; detail.render(); } }
 }

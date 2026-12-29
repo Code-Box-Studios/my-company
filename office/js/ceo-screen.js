@@ -42,17 +42,20 @@ const ASKS = { approve: 'Approve', choose: 'Choose', answer: 'Answer' };
 function cardWays(d) {
   const a = d.ask; const withText = Boolean(a.box);
   const all = Array.isArray(a.options) ? a.options.filter((o) => o && typeof o.label === 'string') : [];
+  // An option that lives from his words ("Send it back") takes them alone: the others say that they do not.
+  const taker = all.find((o) => o.words)?.label ?? null;
   const options = all.filter((o) => o.label !== 'Drop it').map((o) => {
-    const rec = o.label === a.recommended;
-    return { label: o.label, choice: o.label, means: o.means || '', recommended: rec, because: rec ? a.because || '' : '', withText, ...(rec && d.kind === 'failed' ? { enter: true } : {}) };
+    const rec = o.label === a.recommended; const words = taker ? (o.words ? { words: true, enter: true } : { alone: taker }) : {};
+    return { label: o.label, choice: o.label, means: o.means || '', recommended: rec, because: rec ? a.because || '' : '', withText: taker ? Boolean(o.words) : withText, ...(rec && d.kind === 'failed' ? { enter: true } : {}), ...words };
   });
   const drop = all.find((o) => o.label === 'Drop it');
   const enter = options.some((o) => o.enter);
   const box = a.box === 'answer' ? { placeholder: options.length ? 'Or say it in your own words. Enter sends.' : 'Your answer. Enter sends, Shift+Enter makes a new line.' }
-    : a.box === 'note' ? { placeholder: enter ? 'Optional: what to do differently. Enter tries again.' : 'Optional: a note that goes with the button you press.' } : null;
+    : a.box === 'note' ? { placeholder: taker ? `For "${taker}": write what has to change. Enter sends it.` : enter ? 'Optional: what to do differently. Enter tries again.' : 'Optional: a note that goes with the button you press.' } : null;
   const buttons = [...(a.box === 'answer' ? [{ label: options.length ? 'Send my own words' : 'Send answer', send: true, ...(options.length ? {} : { pri: true }) }] : []),
     ...(drop ? [{ label: 'Drop the ticket', choice: 'Drop it', withText, title: drop.means || '' }] : [])];
-  return { word: ASKS[a.type] ?? 'Answer', why: a.why || '', options, help: '', box, buttons };
+  const lines = Array.isArray(a.lines) ? a.lines.filter((l) => typeof l === 'string' && l) : []; const files = Array.isArray(a.files) ? a.files.filter((f) => typeof f === 'string') : [];
+  return { word: ASKS[a.type] ?? 'Answer', why: lines.length ? '' : a.why || '', ...(lines.length ? { lines } : {}), ...(files.length ? { files } : {}), options, help: '', box, buttons };
 }
 export function answerWays(d) {
   if (d?.blocking && d.ask) return cardWays(d);
