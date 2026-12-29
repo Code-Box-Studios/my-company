@@ -23,7 +23,7 @@ async function office(o = {}) {
   const stateDir = path.join(home, '.local/state/my-company'); const store = await openState(stateDir);
   const cu = await fakeWorld({ abc123xyz: 'selected for development', shared1xyz: 'selected for development', other9xyz: 'in progress' },
     { store, list: { abc123xyz: 'L1', shared1xyz: 'SHARED', other9xyz: 'L9' }, names: { abc123xyz: '[OE-1] A ticket', shared1xyz: '[OE-2] Shared', other9xyz: '[XX-9] Elsewhere' } });
-  const cfg = { stateDir, port: 0, floors: { availGb: 4, pressure: 10, estGb: 0.6 }, staffDefaults: { listener: { model: 'haiku', effort: null } },
+  const cfg = { ...(o.cfg ?? {}), stateDir, port: 0, floors: { availGb: 4, pressure: 10, estGb: 0.6 }, staffDefaults: { listener: { model: 'haiku', effort: null } },
     repos: CFG.repos.map((r) => ({ ...r, office: 'browns', path: path.join(home, 'Documents/Github', r.name), worktreeDir: path.join(home, 'wt', r.name) })) };
   const row = (id, listId, name, status = 'selected for development') => ({ id, status, priority: null, name, tags: [], listId, parentId: null });
   await store.update((st) => { st.me = { id: String(ME.id), username: 'JB' }; st.listener = { rows: [row('abc123xyz', 'L1', '[OE-1] A ticket'), row('shared1xyz', 'SHARED', '[OE-2] Shared'), row('other9xyz', 'L9', '[XX-9] Elsewhere', 'in progress')], at: 1000, error: null, pending: [], news: {} }; });
@@ -126,7 +126,31 @@ test('effort must be one of that engine\'s values', async () => {
   assert.equal((await f.post('/api/bot/settings?id=junior-1', { effort: 'ludicrous' })).status, 400); assert.equal((await f.post('/api/bot/settings?id=taqa-1', { effort: 'max' })).status, 400, 'max is a Claude value'); assert.equal((await f.post('/api/bot/settings?id=nobody', { effort: 'low' })).status, 404);
   assert.equal((await f.post('/api/bot/settings?id=junior-1', { model: null })).status, 200); assert.deepEqual(f.store.get().bots['junior-1'], { effort: 'low' }, 'null gives the setting back to the default, and what was not named stays');
 });
-test('a model name cannot carry a flag', async () => { const f = await office(); for (const model of ['--dangerously-skip', 'a b', 'x'.repeat(65), 'UPPER', 7, { a: 1 }]) assert.equal((await f.post('/api/bot/settings?id=junior-1', { model })).status, 400, String(model)); assert.equal((await f.post('/api/bot/settings?id=junior-1', { model: 'claude-opus-5-6[1m]' })).status, 200); assert.equal(f.store.get().bots['junior-1'].model, 'claude-opus-5-6[1m]'); });
+test('a model is one of the list, and the list comes with the bot', async () => {
+  const f = await office(); const row = (await f.get('/api/bot?id=junior-1')).json().bot;
+  assert.deepEqual(row.models.map((m) => m.value), ['fable', 'opus', 'sonnet', 'haiku']); assert.ok((await f.get('/api/state')).json().staff.find((b) => b.id === 'taqa-1').models.length > 0);
+  const r = await f.post('/api/bot/settings?id=junior-1', { model: 'gpt-6.2-sol' }); assert.equal(r.status, 400); assert.match(r.json().why, /fable, opus, sonnet, haiku/);
+  assert.equal((await f.post('/api/bot/settings?id=junior-1', { model: 'claude-made-up' })).status, 400, 'a name that looks right but is not in the list');
+  assert.equal((await f.post('/api/bot/settings?id=taqa-1', { model: 'opus' })).status, 400, 'a Claude model for a Codex bot');
+  assert.equal((await f.post('/api/bot/settings?id=junior-1', { model: 'sonnet' })).status, 200); assert.equal((await f.post('/api/bot/settings?id=junior-1', { model: '' })).status, 200); assert.equal(f.store.get().bots['junior-1'].model, undefined);
+});
+test('the bot says what is its own setting and what is the default', async () => {
+  const f = await office(); const row = async (id) => (await f.get('/api/state')).json().staff.find((b) => b.id === id);
+  assert.deepEqual((await row('listener')).own, { model: null, effort: null }); assert.deepEqual((await row('listener')).defaults, { model: 'haiku', effort: null }); assert.equal((await row('listener')).model, 'haiku');
+  await f.post('/api/bot/settings?id=listener', { model: 'sonnet', effort: 'low' });
+  assert.deepEqual((await row('listener')).own, { model: 'sonnet', effort: 'low' }); assert.deepEqual((await row('listener')).defaults, { model: 'haiku', effort: null });
+  assert.deepEqual((await row('senior-1')).defaults, { model: null, effort: null });
+});
+test('a model kept from before the list stays as it is until it is changed', async () => {
+  const f = await office(); await f.store.update((s) => { s.bots['junior-2'] = { model: 'claude-old-one' }; });
+  assert.equal((await f.post('/api/bot/settings?id=junior-2', { model: 'claude-old-one', effort: 'low' })).status, 200); assert.equal(f.store.get().bots['junior-2'].model, 'claude-old-one');
+});
+test('a model name cannot carry a flag', async () => { const f = await office(); for (const model of ['--dangerously-skip', 'a b', 'x'.repeat(65), 'UPPER', 7, { a: 1 }]) assert.equal((await f.post('/api/bot/settings?id=junior-1', { model })).status, 400, String(model)); assert.equal((await f.post('/api/bot/settings?id=junior-1', { model: 'claude-opus-5-6[1m]' })).status, 400, 'a full name is taken only when the config file lists it'); });
+test('the config file can list a full model name', async () => {
+  const f = await office({ cfg: { models: { claude: ['claude-opus-5-6[1m]', 'opus'] } } });
+  assert.equal((await f.post('/api/bot/settings?id=junior-1', { model: 'claude-opus-5-6[1m]' })).status, 200); assert.equal(f.store.get().bots['junior-1'].model, 'claude-opus-5-6[1m]');
+  assert.equal((await f.post('/api/bot/settings?id=junior-1', { model: 'haiku' })).status, 400, 'the list of the config file replaces the built-in one');
+});
 test('an empty or huge chat message is refused', async () => {
   const f = await office(); assert.equal((await f.post('/api/chat', { bot: 'senior-1', text: '' })).status, 400); assert.equal((await f.post('/api/chat', { bot: 'senior-1', text: 'x'.repeat(20001) })).status, 400); assert.equal((await f.post('/api/chat', { bot: 'senior-1' })).status, 400); assert.equal((await f.post('/api/chat', 'not json')).status, 400); assert.equal((await f.post('/api/chat', [1])).status, 400); assert.equal(f.said.length, 0);
   const ok = await f.post('/api/chat', { bot: 'senior-1', ticket: 'abc123xyz', text: 'hi', extra: 'ignored' }); assert.equal(ok.status, 200); assert.deepEqual(f.said, [{ bot: 'senior-1', ticket: 'abc123xyz', text: 'hi' }]); assert.deepEqual(ok.json(), { id: 'msg-1', how: 'started' });

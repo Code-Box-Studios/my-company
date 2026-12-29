@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sidebarFor, officeRows } from '../office/js/sidebar.js';
+import { sidebarFor, officeRows, placeChoices, placeLabel } from '../office/js/sidebar.js';
 import { limitRows, limitsAfter } from '../office/js/limits.js';
 import { codeHtml } from '../office/js/code.js';
-import { ceoScreen, displayName } from '../office/js/ceo-screen.js';
+import { ceoScreen, displayName, shortName } from '../office/js/ceo-screen.js';
 
 // added in v7: test/office-panels.test.mjs
 test('the offices dialog lets JB rename every placed office and remove only what he added', () => {
@@ -56,3 +56,26 @@ test('a ticket of a list two offices share is shown once in its company and in b
 });
 test('a view of an office that is gone shows what the campus shows', () => assert.deepEqual(ids(sidebarFor({ at: 'company', id: 'gone' }, offices, tickets, hand)), ['a', 'b', 'c']));
 test('a change made by a command, and one whose text is hidden, show the file and say so', () => { assert.ok(codeHtml({ file: 'a.ts', change: 'command' }).includes('changed by a command')); const h = codeHtml({ file: '.env', change: 'write', hidden: true }); assert.ok(h.includes('not shown')); assert.ok(!h.includes('<pre>')); });
+
+// ---------- the picker of offices in the views bar ----------
+
+const PLACES = { companies: [{ id: 'browns', name: 'Browns Office', repos: [{ id: 'fe', name: 'frontend' }, { id: 'sched', name: 'scheduling' }] }, { id: 'cbs', name: 'Code Box Studios', repos: [] }] };
+test('the offices to go to: each company, and its repo offices under it', () => {
+  const rows = placeChoices(PLACES, { co: { browns: 3 }, repo: { fe: 2 } });
+  assert.deepEqual(rows.map((r) => [r.label, r.depth, r.badge]), [['Browns Office', 0, 3], ['frontend', 1, 2], ['scheduling', 1, 0], ['Code Box Studios', 0, 0]]);
+  assert.deepEqual(JSON.parse(rows[1].value), { at: 'repo', id: 'fe' }); assert.deepEqual(JSON.parse(rows[3].value), { at: 'company', id: 'cbs' });
+  assert.equal(rows[1].hint, 'Browns Office', 'a repo office says whose it is, for when the list is searched'); assert.equal(rows[1].mono, true);
+  assert.deepEqual(placeChoices(null), []); assert.deepEqual(placeChoices({ companies: [{ id: 'x', name: 'X' }] }).length, 1);
+});
+test('the picker says where JB is', () => {
+  const nowhere = { text: 'Offices', value: '', in: false, company: null, repo: null };
+  assert.deepEqual(placeLabel({ at: 'campus' }, PLACES), nowhere);
+  assert.deepEqual(placeLabel({ at: 'company', id: 'cbs' }, PLACES), { text: 'Code Box Studios', value: JSON.stringify({ at: 'company', id: 'cbs' }), in: true, company: 'Code Box Studios', repo: null });
+  const r = placeLabel({ at: 'repo', id: 'sched' }, PLACES); assert.equal(r.text, 'Browns Office / scheduling'); assert.equal(r.value, JSON.stringify({ at: 'repo', id: 'sched' })); assert.equal(r.in, true); assert.deepEqual([r.company, r.repo], ['Browns Office', 'scheduling']);
+  assert.deepEqual(placeLabel({ at: 'company', id: 'gone' }, PLACES), nowhere, 'an office that is gone is nowhere'); assert.deepEqual(placeLabel(null, null), nowhere);
+});
+test('the name over a head is short: the nickname, else the job and its number', () => {
+  assert.equal(shortName({ id: 'senior-2', title: 'Senior Software Engineer' }), 'Senior 2'); assert.equal(shortName({ id: 'junior-3' }), 'Junior 3'); assert.equal(shortName({ id: 'taqa-1', title: 'TA/QA' }), 'TA/QA 1');
+  assert.equal(shortName({ id: 'dev-branch', title: 'Senior Software Engineer' }), 'Dev branch'); assert.equal(shortName({ id: 'qa-branch' }), 'QA branch'); assert.equal(shortName({ id: 'pr-checker' }), 'PR checker'); assert.equal(shortName({ id: 'listener' }), 'Listener');
+  assert.equal(shortName({ id: 'senior-2', nickname: 'Mike' }), 'Mike'); assert.equal(shortName({ id: 'ceo', title: 'CEO JB' }), 'CEO JB'); assert.equal(shortName(null), 'Bot');
+});

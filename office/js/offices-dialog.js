@@ -2,24 +2,28 @@
 // form to add one. A name is shown with textContent only; what the server refuses is said in a live region.
 import { post, del, q } from './api.js';
 import { officeRows } from './sidebar.js';
+import { pickField } from './pick.js';
 
 export function createOffices({ dialog, opener, app }) {
+  const coF = pickField({ name: 'company', label: 'Company', id: 'of-co' });
   const body = dialog.querySelector('.body'); let editing = null; let asking = null; const errs = new Map(); let drawn = null; let sameKey = false;
   body.innerHTML = `<div data-rows></div>
     <form class="oform" data-add><h4 class="full" style="font-size:13px;margin-top:4px">Add an office</h4>
-      <label for="of-kind">Kind</label><select id="of-kind" name="kind"><option value="company">A company</option><option value="repo">A repo office in a company</option></select>
-      <label for="of-co" data-co hidden>Company</label><select id="of-co" name="company" data-co hidden></select>
+      <span id="of-kind-l">Kind</span><span class="seg" role="radiogroup" aria-labelledby="of-kind-l"><label><input type="radio" name="kind" value="company" checked><span>A company</span></label><label><input type="radio" name="kind" value="repo"><span>A repo office in a company</span></label></span>
+      <label for="of-co" data-co hidden>Company</label><span data-co data-co-field hidden></span>
       <label for="of-name">Name</label><input id="of-name" name="name" maxlength="40" autocomplete="off" required>
       <label for="of-folder">Folder</label><input id="of-folder" name="folder" maxlength="400" autocomplete="off" spellcheck="false" required placeholder="/home/…">
       <div class="full btns" style="margin-top:0"><button class="pri" type="submit">Add</button></div>
       <div class="full err" data-said role="status" aria-live="polite"></div>
     </form>`;
   const rowsEl = body.querySelector('[data-rows]'); const form = body.querySelector('[data-add]'); const said = body.querySelector('[data-said]');
+  body.querySelector('[data-co-field]').append(coF.el); let coOf = null;
 
   function render() {
     const offices = app.state?.offices; const rows = officeRows(offices);
-    const co = form.elements.company; const want = (offices?.companies ?? []).map((c) => `${c.id}\n${c.name}`).join('\n\n');
-    if (co.dataset.of !== want) { const keep = co.value; co.dataset.of = want; co.replaceChildren(...(offices?.companies ?? []).map((c) => Object.assign(document.createElement('option'), { value: c.id, textContent: c.name }))); if ([...co.options].some((o) => o.value === keep)) co.value = keep; }
+    // the company a repo office goes under: JB's choice stays while that company is there, else the first one
+    const cos = offices?.companies ?? []; const want = cos.map((c) => `${c.id}\n${c.name}`).join('\n\n');
+    if (coOf !== want) { coOf = want; coF.set(cos.map((c) => ({ value: c.id, label: c.name })), cos.some((c) => c.id === coF.value) ? coF.value : cos[0]?.id ?? ''); }
     // The page draws this dialog again with every state it reads. When nothing of it changed, nothing is touched:
     // a name JB is typing stays as he typed it. When it has to be drawn anew, his words and his caret are kept.
     const sig = JSON.stringify([rows, editing, asking, [...errs]]); if (sig === drawn) return; drawn = sig;
@@ -54,7 +58,7 @@ export function createOffices({ dialog, opener, app }) {
   const changed = async () => { await app.refresh(); app.loadTickets?.(); };
   function giveUp() { const id = editing ?? asking; if (!id) return; const was = editing ? 'rename' : 'remove'; editing = null; asking = null; render(); rowsEl.querySelector(`.orow[data-id="${CSS.escape(id)}"] [data-act="${was}"]`)?.focus(); }
   const kind = () => { const repo = form.elements.kind.value === 'repo'; for (const x of form.querySelectorAll('[data-co]')) x.hidden = !repo; };
-  form.elements.kind.addEventListener('change', kind);
+  form.addEventListener('change', (e) => { if (e.target.name === 'kind') kind(); });
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); const f = form.elements; said.textContent = '';
     const r = await post('/api/offices', { kind: f.kind.value, name: f.name.value, folder: f.folder.value, ...(f.kind.value === 'repo' ? { company: f.company.value } : {}) });
@@ -83,8 +87,7 @@ export function createOffices({ dialog, opener, app }) {
   rowsEl.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (editing || asking)) { e.preventDefault(); e.stopPropagation(); sameKey = true; setTimeout(() => { sameKey = false; }, 0); giveUp(); } });
   dialog.addEventListener('cancel', (e) => { if (editing || asking) { e.preventDefault(); giveUp(); } else if (sameKey) e.preventDefault(); });
   dialog.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) dialog.close(); });
-  dialog.addEventListener('close', () => { editing = null; asking = null; errs.clear(); said.textContent = ''; drawn = null; opener.focus(); });
-  opener.addEventListener('click', () => { kind(); render(); dialog.showModal(); });
+  dialog.addEventListener('close', () => { editing = null; asking = null; errs.clear(); said.textContent = ''; drawn = null; coF.pick.close(false); opener.focus(); });
 
-  return { render: () => { if (dialog.open) render(); } };
+  return { render: () => { if (dialog.open) render(); }, open: () => { if (dialog.open) return; kind(); render(); dialog.showModal(); } };
 }

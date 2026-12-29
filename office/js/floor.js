@@ -5,11 +5,11 @@
 import * as THREE from '../vendor/three/three.module.js';
 import { OrbitControls } from '../vendor/three/OrbitControls.js';
 import { campus, standOf, CEO } from './campus.js';
-import { lookOf, labelInk } from './looks.js';
+import { lookOf } from './looks.js';
 import { povPose } from './pov.js';
-import { displayName } from './ceo-screen.js';
+import { shortName } from './ceo-screen.js';
 import { Batch, floorTextures, canvasTexture, screenTexture, palette, clockHours, lights, desk, chair, stool, plant, shelf, sofa, poolTable, arcade, arcadeGlow, coffee, highTable, counter, lampPost, floorLamp, tree, whiteboardFrame, wall, hoopCourt, pickleCourt, bench, fountain, flowerBed, yogaMat, canteenTable, servery, vending, snackKiosk, parasolTable } from './dressing.js';
-import { makeFigure, figureMaterial } from './bodies.js';
+import { makeFigure, figureMaterial, poseFigure } from './bodies.js';
 import { breakPlan } from './breaks.js';
 
 const PALE = 0xf1ece3; const GAME_FROM = 20; // the game room starts this far from a company's door
@@ -72,7 +72,7 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
     const screenAt = (x, y, z, ry) => screens.push({ x, y, z, ry }) - 1;
     // A lamp is two parts in two meshes: its post and its lit shade. Both stand at the same place.
     const lit = (x, z, ry, piece) => b.solid.at(x, z, ry, (so) => b.glow.at(x, z, ry, (gl) => piece(so, gl)));
-    const zone = (text, x, z, y = 2.6) => { const el = document.createElement('div'); el.className = 'room'; el.textContent = text; labels.append(el); zones.push({ el, x, y, z }); };
+    const zone = (text, x, z, y = 2.6) => { const el = document.createElement('div'); el.className = 'room'; el.textContent = text; labels.append(el); zones.push({ el, x, y, z, w: String(text).length * 6.6 + 8, covered: false }); };
     const rects = [plan.ceo, ...plan.companies];
     const minX = Math.min(...rects.map((r) => r.x)); const maxX = Math.max(...rects.map((r) => r.x + r.w)); const minZ = Math.min(...rects.map((r) => r.z)); const maxZ = Math.max(...rects.map((r) => r.z + r.d));
     const x0 = Math.min(minX - 6, PARK.x - 2); const x1 = Math.max(maxX + 6, PARK.x + PARK.w + 2); const z1 = Math.max(maxZ + 6, PARK.z + PARK.d + 2);
@@ -308,7 +308,7 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
     let a = actors.get(id); if (a) return a;
     const look = lookOf(who); const mesh = makeFigure(look, mats.figure); mesh.userData.id = id; scene.add(mesh);
     const el = document.createElement('button'); el.className = 'tag'; el.type = 'button'; el.tabIndex = -1; el.setAttribute('aria-hidden', 'true'); el.dataset.id = id;
-    el.style.background = look.colour; el.style.color = labelInk(look.colour); el.addEventListener('click', () => onPick({ type: 'actor', id })); labels.append(el);
+    el.style.setProperty('--c', look.colour); el.addEventListener('click', () => onPick({ type: 'actor', id })); labels.append(el);
     a = { id, mesh, look, x: 0, y: 0, z: 0, facing: 0, route: [], spot: null, placed: false, el, phase: (hash(id) % 628) / 100, text: '' };
     actors.set(id, a); return a;
   }
@@ -328,7 +328,16 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
   }
   // What somebody on a break does. Until it has arrived it is on its way there.
   const doing = (a) => (!a?.spot?.doing ? null : a.spot.loop || a.route.length <= 1 ? a.spot.doing : `off to ${a.spot.where ?? 'a break'}`);
-  function label(a, name, sub, cls) { const text = `${name}\n${sub}\n${cls}`; if (text === a.text) return; a.text = text; a.tw1 = String(name).length * 6.4 + 20; a.tw2 = Math.max(a.tw1, String(sub ?? '').length * 5.3 + 20); a.th2 = sub ? 37 : 22; a.el.className = `tag ${cls}`; a.el.replaceChildren(document.createTextNode(name)); if (sub) { const s = document.createElement('small'); s.textContent = sub; a.el.append(s); } }
+  // A name over a head: the bot's colour as a dot, its short name, and the code of its ticket when it has one. What
+  // it does is a second line that the pointer opens. Its width is reckoned from the text, so that no frame has to
+  // ask the page for it.
+  function label(a, name, sub, cls, code = '') {
+    const text = `${name}\n${sub}\n${cls}\n${code}`; if (text === a.text) return; a.text = text;
+    a.tw = String(name).length * 6.2 + 26 + (code ? String(code).length * 5.8 + 8 : 0);
+    a.el.className = `tag ${cls}${a.mini ? ' mini' : ''}`;
+    const part = (tag, c, words) => { const e = document.createElement(tag); if (c) e.className = c; if (words != null) e.textContent = words; return e; };
+    a.el.replaceChildren(part('i'), part('span', 'nm', name), ...(code ? [part('span', 'tk', code)] : []), ...(sub ? [part('small', '', sub)] : []));
+  }
 
   function sync() {
     if (!state || !world) return;
@@ -353,8 +362,9 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
       else s = pickOf(co?.touch, team * 2 + (b.role === 'junior' ? 1 : 0));
       if (s) send(a, s);
       if (b.status === 'working' && s?.screen != null) lit.set(s.screen, a.look.colour);
-      const words = b.status === 'working' ? [t?.code, b.step].filter(Boolean).join(' · ') : b.status === 'door' ? `${t?.code ?? ''} waits for you`.trim() : b.status === 'waiting' ? [t?.code, 'break', doing(a)].filter(Boolean).join(' · ') : [b.phase > 1 ? `phase ${b.phase}` : 'break', doing(a)].filter(Boolean).join(' · ');
-      label(a, displayName(b), words, b.status === 'door' ? 'need' : b.status);
+      // the ticket's code stands in the name already; the second line says only what the bot does
+      const words = b.status === 'working' ? b.step ?? '' : b.status === 'door' ? 'waits for you' : b.status === 'waiting' ? ['break', doing(a)].filter(Boolean).join(' · ') : [b.phase > 1 ? `phase ${b.phase}` : 'break', doing(a)].filter(Boolean).join(' · ');
+      label(a, shortName(b), words, b.status === 'door' ? 'need' : b.status, t?.code ?? '');
     }
     // sessions JB runs by hand: visitors of their company
     const count = {};
@@ -485,13 +495,32 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
       // somebody who walks in the park goes round and round its loop, slowly
       if (!a.route.length && a.spot?.loop && !still) { a.loopAt = ((a.loopAt ?? a.spot.at) + 1) % a.spot.loop.length; a.route.push(a.spot.loop[a.loopAt]); }
       if (a.route.length) {
-        const [tx, tz] = a.route[0]; const dx = tx - a.x; const dz = tz - a.z; const dist = Math.hypot(dx, dz); const step = (a.loopAt != null ? 2.1 : a.spot?.act ? 6.5 : 12) * dt; // a stroll is slow; who is called to work hurries
+        // a stroll is slow, a walk to a break is a walk, and who is called to work runs
+        a.pace = a.loopAt != null ? 1.9 : a.spot?.act ? 3.6 : 10;
+        const [tx, tz] = a.route[0]; const dx = tx - a.x; const dz = tz - a.z; const dist = Math.hypot(dx, dz); const step = a.pace * dt;
         if (dist <= step) { a.x = tx; a.z = tz; a.route.shift(); } else { a.x += (dx / dist) * step; a.z += (dz / dist) * step; a.facing = Math.atan2(dx, dz); }
         walking = a.route.length > 0 || a.loopAt != null;
       } else if (a.spot) { let d = a.spot.face - a.facing; d = Math.atan2(Math.sin(d), Math.cos(d)); a.facing += d * Math.min(1, dt * 8); }
-      const rest = a.spot?.y ?? 0; const m = a.spot?.mode;
-      a.y = walking ? (still ? 0 : Math.abs(Math.sin(t * (a.loopAt != null ? 5 : 9) + a.phase)) * 0.07) : rest + (still ? 0 : m === 'type' ? Math.sin(t * 6 + a.phase) * 0.012 : m === 'hop' ? Math.abs(Math.sin(t * 3.4 + a.phase)) * 0.14 : Math.sin(t * 1.7 + a.phase) * 0.025);
-      a.mesh.position.set(a.x, a.y, a.z); a.mesh.rotation.set(walking && !still ? 0.07 : 0, a.facing, !walking && !still && m === 'stretch' ? Math.sin(t * 1.1 + a.phase) * 0.3 : 0);
+      // Nobody floats. Who walks swings legs and arms in step with the pace, and the body sinks as the legs open,
+      // so the feet stay on the floor. Who stands keeps its feet where they are and only breathes. Who sits has
+      // its legs to the front and its hips on the seat.
+      const rest = a.spot?.y ?? 0; const m = a.spot?.mode; const H = a.look.height; const leg = a.mesh.userData.leg;
+      const want = walking && !still ? Math.min(1, 0.42 + a.pace * 0.058) : 0; a.swing = (a.swing ?? 0) + (want - (a.swing ?? 0)) * Math.min(1, dt * 9);
+      if (walking && !still) a.gait = (a.gait ?? a.phase) + Math.min(13.5, 4.6 + a.pace * 0.85) * dt;
+      const sw = a.swing < 0.02 ? 0 : Math.sin(a.gait ?? 0) * a.swing;
+      let pose = [-sw * 0.95, sw * 0.95, sw * 0.8, -sw * 0.8]; let y = rest - leg * (1 - Math.cos(sw * 0.95)); let lean = sw === 0 ? 0 : 0.03 + a.swing * 0.11; let sway = 0; let breath = 0;
+      if (!walking) {
+        const sits = m === 'sit' && rest > 0;
+        if (sits) { pose = [-1.3, -1.3, -0.35, -0.35]; y = rest + 0.245 - 0.18 * H; }
+        if (!still) {
+          breath = Math.sin(t * 1.7 + a.phase) * 0.012;
+          if (m === 'type') pose = [0, 0, -0.62 + Math.sin(t * 11 + a.phase) * 0.07, -0.62 + Math.sin(t * 11 + a.phase + 2.1) * 0.07];
+          else if (m === 'hop') { const up = Math.abs(Math.sin(t * 3.4 + a.phase)); y = rest + up * 0.16; pose = [0.18 * (1 - up), 0.18 * (1 - up), -2.5 * up, -2.5 * up]; }
+          else if (m === 'stretch') { sway = Math.sin(t * 1.1 + a.phase) * 0.3; pose = [0, 0, -2.7, -2.7]; }
+        }
+      }
+      poseFigure(a.mesh, pose); a.y = y;
+      a.mesh.position.set(a.x, a.y, a.z); a.mesh.rotation.set(lean, a.facing, sway); a.mesh.scale.y = 1 + breath;
     }
     play(t, still);
     if (flight) {
@@ -509,24 +538,37 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
     // moves up until it is free. Sizes are reckoned from the text, so that no frame has to ask the page for them.
     // On a phone, seen from far, a name is a dot in the bot's colour: the names would cover the whole campus.
     const dots = far && w < 600; labels.classList.toggle('dots', dots);
-    const tags = []; const short = far || Boolean(pov);
+    const tags = [];
     // From JB's chair his screen is the thing to read: a name that would lie on it is not shown.
     let glass = null;
     if (pov?.id === 'ceo') { const m = ceoBoard.mesh.position; const c = [[-0.8, 0.65], [0.8, -0.65]].map(([dx, dy]) => { v3.set(m.x + dx, m.y + dy, m.z).project(camera); return [(v3.x * 0.5 + 0.5) * w, (-v3.y * 0.5 + 0.5) * h]; }); glass = { l: Math.min(c[0][0], c[1][0]), r: Math.max(c[0][0], c[1][0]), t: Math.min(c[0][1], c[1][1]), b: Math.max(c[0][1], c[1][1]) }; }
     for (const a of actors.values()) {
       if (pov?.id === a.id) { a.el.style.display = 'none'; continue; }
       if (!place(a.el, a.x, (a.spot?.y ?? 0) + a.look.height + 0.42, a.z)) continue;
-      const tag = { a, x: parseFloat(a.el.style.left), y: parseFloat(a.el.style.top), w: dots ? 12 : short ? a.tw1 : a.tw2, h: dots ? 12 : short ? 22 : a.th2 };
+      const y = parseFloat(a.el.style.top); const tag = { a, x: parseFloat(a.el.style.left), y, y0: y, w: dots ? 12 : a.tw, h: dots ? 12 : 20 };
       if (glass && tag.x + tag.w / 2 > glass.l && tag.x - tag.w / 2 < glass.r && tag.y > glass.t && tag.y - tag.h < glass.b) { a.el.style.display = 'none'; continue; }
       tags.push(tag);
     }
     tags.sort((p, q) => (Math.round(q.y / 8) - Math.round(p.y / 8)) || (p.a.id < q.a.id ? -1 : 1));
     for (let i = 0; i < tags.length; i++) {
-      const t = tags[i]; let moved = false;
-      for (let n = 0; n < 24; n++) { let hit = null; for (let k = 0; k < i && !hit; k++) { const d = tags[k]; if (Math.abs(d.x - t.x) < (d.w + t.w) / 2 + 2 && t.y > d.y - d.h - 2 && t.y - t.h < d.y + 2) hit = d; } if (!hit) break; t.y = hit.y - hit.h - 3; moved = true; }
-      if (moved) t.a.el.style.top = `${t.y}px`;
+      const t = tags[i];
+      const settle = () => { for (let n = 0; n < 24; n++) { let hit = null; for (let k = 0; k < i && !hit; k++) { const d = tags[k]; if (Math.abs(d.x - t.x) < (d.w + t.w) / 2 + 3 && t.y > d.y - d.h - 3 && t.y - t.h < d.y + 3) hit = d; } if (!hit) break; t.y = hit.y - hit.h - 4; } };
+      settle();
+      // A name that would have to climb far from its bot shrinks to the bot's own dot, which stays on its head;
+      // the pointer opens it again. It grows back only when there is clearly room, so it does not flicker.
+      const climb = t.y0 - t.y; const mini = !dots && (t.a.mini ? climb > 22 : climb > 46);
+      if (mini) { t.w = 20; t.y = t.y0; settle(); }
+      if (mini !== Boolean(t.a.mini)) { t.a.mini = mini; t.a.el.classList.toggle('mini', mini); }
+      if (t.y !== t.y0) t.a.el.style.top = `${t.y}px`;
     }
-    if (world) for (const z of world.zones) { if (pov || away > 100) { z.el.style.display = 'none'; continue; } place(z.el, z.x, z.y, z.z); }
+    // The name of a room gives way to the name of a bot that stands in front of it.
+    if (world) for (const z of world.zones) {
+      if (pov || away > 100) { z.el.style.display = 'none'; continue; }
+      if (!place(z.el, z.x, z.y, z.z)) continue;
+      const zx = parseFloat(z.el.style.left); const zy = parseFloat(z.el.style.top);
+      const covered = tags.some((t) => Math.abs(t.x - zx) < (t.w + z.w) / 2 + 4 && zy + 9 > t.y - t.h - 2 && zy - 9 < t.y + 2);
+      if (covered !== z.covered) { z.covered = covered; z.el.style.opacity = covered ? '0' : ''; }
+    }
   }
 
   return {

@@ -1,4 +1,6 @@
 // A figure built from a look (looks.js). The whole figure is one mesh: its origin is at its feet and it faces +z.
+// Its two legs and two arms are runs of points inside that one mesh. poseFigure() turns each of them about its hip
+// or shoulder, so a figure walks, sits and types without costing a second draw call.
 import * as THREE from '../vendor/three/three.module.js';
 import { Batch } from './dressing.js';
 
@@ -99,19 +101,45 @@ function prop(b, look, H, w, d) {
 // → a THREE.Mesh. `material` is shared by every figure: one material with the colours kept in the mesh.
 export function makeFigure(look, material) {
   const H = look.height; const [bw, bd] = BUILD[look.build] ?? BUILD.tall; const w = bw * H; const d = bd * H;
-  const b = new Batch();
+  const b = new Batch(); const limbs = []; const count = () => b.p.length / 3;
+  // A limb is what fn writes: a run of points, and the place it turns about.
+  const limb = (pivot, held, fn) => { const start = count(); fn(); limbs.push({ start, end: count(), pivot, held }); };
   const person = look.outfit === 'suit'; const legs = person ? look.colour : look.outfit === 'trench' ? look.colour : look.outfit === 'fur' ? look.colour : 0x2b2f44;
-  for (const s of [-1, 1]) b.cyl(0.05 * H, 0.22 * H, s * w * 0.45, 0.12 * H, 0, legs).box(0.1 * H, 0.04 * H, 0.15 * H, s * w * 0.45, 0.02 * H, 0.025 * H, look.outfit === 'fur' ? 0xffffff : INK);
+  for (const s of [-1, 1]) limb([s * w * 0.45, 0.23 * H, 0], false, () => b.cyl(0.05 * H, 0.22 * H, s * w * 0.45, 0.12 * H, 0, legs).box(0.1 * H, 0.04 * H, 0.15 * H, s * w * 0.45, 0.02 * H, 0.025 * H, look.outfit === 'fur' ? 0xffffff : INK));
   const t = torso(b, look, H, w, d);
   const sleeve = look.outfit === 'vest' ? 0x4a4f66 : t.c;
   const hand = person ? 0xe9b996 : look.outfit === 'fur' ? 0xffffff : look.accent;
-  for (const s of [-1, 1]) b.cyl(0.04 * H, 0.27 * H, s * (w + 0.035 * H), 0.5 * H, 0.03 * H, sleeve, 1, -0.22, s * 0.1).ball(0.045 * H, s * (w + 0.05 * H), 0.365 * H, 0.07 * H, hand);
+  // The hand that carries something stays where its thing is: a laptop is held in both, anything else in the right.
+  const carries = (s) => (HELD.has(look.prop) ? look.prop === 'laptop' || s > 0 : false);
+  for (const s of [-1, 1]) limb([s * (w + 0.035 * H), 0.62 * H, 0], carries(s), () => b.cyl(0.04 * H, 0.27 * H, s * (w + 0.035 * H), 0.5 * H, 0.03 * H, sleeve, 1, -0.22, s * 0.1).ball(0.045 * H, s * (w + 0.05 * H), 0.365 * H, 0.07 * H, hand));
   outfit(b, look, H, w, d, t);
   const h = head(b, look, H);
   face(b, look, H, h); crown(b, look, H, h); prop(b, look, H, w, d);
   const mesh = b.mesh(material, { cast: true, receive: false });
-  mesh.userData.height = H;
+  const g = mesh.geometry; g.attributes.position.setUsage(THREE.DynamicDrawUsage); g.attributes.normal.setUsage(THREE.DynamicDrawUsage);
+  mesh.userData.height = H; mesh.userData.leg = 0.23 * H; mesh.userData.limbs = limbs; mesh.userData.pose = '';
+  mesh.userData.rest = { p: Float32Array.from(g.attributes.position.array), n: Float32Array.from(g.attributes.normal.array) };
   return mesh;
+}
+
+const HELD = new Set(['tablet', 'laptop', 'clipboard', 'wrench', 'magnifier', 'phone', 'mug', 'carrot']);
+
+// Turns the limbs of a figure: angles = [left leg, right leg, left arm, right arm] in radians, 0 as it was built,
+// below 0 to the front. Only the points of the limbs are written again, and nothing is when the pose is the same.
+export function poseFigure(mesh, angles) {
+  const u = mesh.userData; const key = angles.map((a) => Math.round(a * 150)).join(' '); if (key === u.pose) return false; u.pose = key;
+  const pos = mesh.geometry.attributes.position; const nor = mesh.geometry.attributes.normal; const P = pos.array; const N = nor.array; const p0 = u.rest.p; const n0 = u.rest.n;
+  pos.clearUpdateRanges(); nor.clearUpdateRanges();
+  u.limbs.forEach((L, k) => {
+    const a = L.held ? 0 : angles[k]; const c = Math.cos(a); const s = Math.sin(a); const py = L.pivot[1]; const pz = L.pivot[2];
+    for (let i = L.start * 3; i < L.end * 3; i += 3) {
+      const dy = p0[i + 1] - py; const dz = p0[i + 2] - pz; P[i + 1] = py + dy * c - dz * s; P[i + 2] = pz + dy * s + dz * c;
+      N[i + 1] = n0[i + 1] * c - n0[i + 2] * s; N[i + 2] = n0[i + 1] * s + n0[i + 2] * c;
+    }
+    pos.addUpdateRange(L.start * 3, (L.end - L.start) * 3); nor.addUpdateRange(L.start * 3, (L.end - L.start) * 3);
+  });
+  pos.needsUpdate = true; nor.needsUpdate = true;
+  return true;
 }
 
 export const figureMaterial = () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.02 });

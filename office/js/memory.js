@@ -1,9 +1,11 @@
 // The memory the bots share: what they found and the rules JB gave them, one repository at a time.
 import { get, q } from './api.js';
 import { esc, md } from './md.js';
+import { pickField } from './pick.js';
 
 export function createMemory({ head, list, app }) {
   let repo = null; let notes = null; let why = ''; let reading = null; let loaded = '';
+  const repoF = pickField({ name: 'repo', label: 'Repository', id: 'mem-repo' });
 
   const repos = () => app.state?.repos ?? [];
   // The repository of the office JB looks at, when that office is one of the config file.
@@ -17,8 +19,13 @@ export function createMemory({ head, list, app }) {
 
   function draw() {
     const names = repos();
-    head.innerHTML = `<h4>Shared memory</h4><div class="src">${names.length ? 'What the bots of a repository know together. Claude and Codex read the same notes.' : 'No repository is set up yet, so there is no memory to show (docs/setup.md).'}</div>`
-      + (names.length > 1 ? `<label class="sr" for="mem-repo">Repository</label><select id="mem-repo" style="margin-bottom:8px;width:100%">${names.map((n) => `<option value="${esc(n)}"${n === repo ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>` : '');
+    // The head is written anew only when the repositories change, so the picker in it keeps its place and the focus.
+    const hk = names.join('\n'); if (head.dataset.of !== hk) {
+      head.dataset.of = hk; repoF.pick.close(false);
+      head.innerHTML = `<h4>Shared memory</h4><div class="src">${names.length ? 'What the bots of a repository know together. Claude and Codex read the same notes.' : 'No repository is set up yet, so there is no memory to show (docs/setup.md).'}</div>`;
+      if (names.length > 1) { const w = document.createElement('div'); w.className = 'mem-pick'; w.append(repoF.el); head.append(w); }
+    }
+    if (names.length > 1) repoF.set(names.map((n) => ({ value: n, label: n, mono: true })), repo ?? '');
     if (reading) {
       list.innerHTML = `<div class="mem"><div class="btns" style="margin:0 0 10px"><button data-back>Back to the notes</button></div><div class="reader"><div class="md">${md(reading.text.replace(/^---\n[\s\S]*?\n---\n?/, ''))}</div></div></div>`;
       list.querySelector('[data-back]').focus({ preventScroll: true }); return;
@@ -36,7 +43,7 @@ export function createMemory({ head, list, app }) {
     draw(); load(false);
   }
 
-  head.addEventListener('change', (e) => { if (e.target.id === 'mem-repo') { repo = e.target.value; notes = null; reading = null; loaded = ''; draw(); load(true); } });
+  head.addEventListener('change', (e) => { if (e.target.name === 'repo') { repo = e.target.value; notes = null; reading = null; loaded = ''; draw(); load(true); } });
   list.addEventListener('click', async (e) => {
     if (e.target.closest('[data-back]')) { const file = reading?.file; reading = null; draw(); if (file) list.querySelector(`[data-file="${CSS.escape(file)}"]`)?.focus({ preventScroll: true }); return; }
     const b = e.target.closest('[data-file]'); if (!b) return;

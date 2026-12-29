@@ -6,6 +6,7 @@ import { esc } from './md.js';
 import { codeHtml } from './code.js';
 import { displayName } from './ceo-screen.js';
 import { avatar } from './avatar.js';
+import { pickField } from './pick.js';
 
 const STATUS = { working: ['Working', ''], idle: ['On a break', 'idle'], waiting: ['Waits for its team', 'wait'], door: ['Waits for you', 'need'] };
 const SENT = { waiting: 'waits to be delivered', sent: 'delivered', acked: 'read', failed: 'not delivered' };
@@ -37,11 +38,11 @@ const SKELETON = `
     <section data-pane="set" hidden>
       <form class="set" data-set>
         <label class="wide">Nickname<input name="nickname" maxlength="24" autocomplete="off" placeholder="none"></label>
-        <label>Model<input name="model" maxlength="64" autocomplete="off" spellcheck="false" placeholder="default"></label>
-        <label>Effort<select name="effort"></select></label>
+        <div class="f"><span class="fl">Model</span><span data-model></span></div>
+        <div class="f"><span class="fl">Effort</span><span data-effort></span></div>
         <div class="wide btns"><button class="pri" type="submit">Save</button></div>
       </form>
-      <p class="bp-note">A nickname shows over the bot, in the staff list and at your door. A new model or effort counts from the bot's next turn. Leave a field empty for the default.</p>
+      <p class="bp-note">A nickname shows over the bot, in the staff list and at your door. A new model or effort counts from the bot's next turn.</p>
     </section>
     <div class="err" data-err role="status"></div>
   </div>`;
@@ -50,8 +51,9 @@ let tab = 'live'; // JB's choice stays when he looks at another bot
 const seen = new Map(); // bot id → when JB last had its chat open
 
 export function createBotPanel({ el, app }) {
-  let id = null; let data = null; let timer = null; let soon = null; let dirty = new Set(); let command = null;
+  let id = null; let data = null; let timer = null; let soon = null; let dirty = new Set(); let command = null; let modelF = null; let effortF = null;
   const $ = (sel) => el.querySelector(sel);
+  const EFFORT = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
   const say = (text) => { const e = $('[data-err]'); if (e) e.textContent = text ?? ''; };
 
   function showTab(next) {
@@ -112,9 +114,14 @@ export function createBotPanel({ el, app }) {
     const held = Boolean(t?.waiting?.jb); $('[data-takeover]').hidden = held; $('[data-takeover]').disabled = !t; $('[data-giveback]').hidden = !held;
     $('[data-cmd]').hidden = !command || !held;
     // settings: never write over a field JB is in or has changed
-    const set = $('[data-set]'); const eff = set.elements.effort; const want = ['', ...(b.efforts ?? [])].join('|');
-    if (eff.dataset.of !== want) { eff.dataset.of = want; eff.replaceChildren(...['', ...(b.efforts ?? [])].map((v) => Object.assign(document.createElement('option'), { value: v, textContent: v || 'default' }))); }
-    for (const [field, value] of [['nickname', b.nickname ?? ''], ['model', b.model ?? ''], ['effort', b.effort ?? '']]) { const input = set.elements[field]; if (!dirty.has(field) && document.activeElement !== input) input.value = value; }
+    const set = $('[data-set]'); const nick = set.elements.nickname; if (!dirty.has('nickname') && document.activeElement !== nick) nick.value = b.nickname ?? '';
+    // Model and effort are picked from the lists the server gives. The first choice is the default, and says what
+    // that comes to: the one the config file names for this bot, else what the engine takes by itself.
+    const own = b.own ?? { model: b.model, effort: b.effort }; const dflt = b.defaults ?? {}; const models = b.models ?? []; const engine = b.engine === 'codex' ? 'Codex' : 'Claude';
+    const nameOf = (v) => models.find((m) => m.value === v)?.label ?? v;
+    const fields = [[modelF, 'model', [{ value: '', label: 'Default', hint: dflt.model ? nameOf(dflt.model) : `${engine} decides` }, ...models.map((m) => ({ value: m.value, label: m.label, hint: m.label.toLowerCase() === m.value ? '' : m.value }))]],
+      [effortF, 'effort', [{ value: '', label: 'Default', hint: dflt.effort ? EFFORT[dflt.effort] ?? dflt.effort : `${engine} decides` }, ...(b.efforts ?? []).map((v) => ({ value: v, label: EFFORT[v] ?? v }))]]];
+    for (const [field, name, options] of fields) if (field) field.set(options, dirty.has(name) || field.busy ? undefined : own[name] ?? '');
   }
 
   async function load() {
@@ -127,6 +134,8 @@ export function createBotPanel({ el, app }) {
     if (next === id) return load();
     hide(); id = next; data = null; dirty = new Set(); command = null;
     el.classList.add('bot'); el.innerHTML = SKELETON; el.dataset.bot = id;
+    modelF = pickField({ name: 'model', label: 'Model' }); effortF = pickField({ name: 'effort', label: 'Effort' });
+    $('[data-model]').replaceWith(modelF.el); $('[data-effort]').replaceWith(effortF.el);
     const known = app.state?.staff?.find((b) => b.id === id);
     $('[data-av]').replaceWith(avatar(known ?? { id }, 44));
     if (!seen.has(id)) seen.set(id, Date.now());
@@ -134,7 +143,7 @@ export function createBotPanel({ el, app }) {
     if (known) { data = { bot: known, ticket: known.ticketId ? app.state.tickets?.[known.ticketId] ?? null : null, feed: null, events: [], chat: [] }; fill(); }
     load(); timer = setInterval(() => { if (!document.hidden) load(); }, 2500);
   }
-  function hide() { clearInterval(timer); clearTimeout(soon); timer = null; id = null; data = null; delete el.dataset.bot; el.classList.remove('bot'); }
+  function hide() { clearInterval(timer); clearTimeout(soon); timer = null; id = null; data = null; delete el.dataset.bot; el.classList.remove('bot'); modelF?.destroy(); effortF?.destroy(); modelF = null; effortF = null; }
 
   el.addEventListener('input', (e) => { if (e.target.closest('[data-set]') && e.target.name) dirty.add(e.target.name); });
   el.addEventListener('submit', async (e) => {
@@ -146,8 +155,9 @@ export function createBotPanel({ el, app }) {
     } else if (e.target.matches('[data-set]')) {
       const b = data?.bot ?? {}; const f = e.target.elements; const body = {};
       if (f.nickname.value.trim() !== (b.nickname ?? '')) body.nickname = f.nickname.value.trim();
-      if (f.model.value.trim() !== (b.model ?? '')) body.model = f.model.value.trim();
-      if (f.effort.value !== (b.effort ?? '')) body.effort = f.effort.value;
+      const own = b.own ?? { model: b.model, effort: b.effort };
+      if (f.model.value !== (own.model ?? '')) body.model = f.model.value;
+      if (f.effort.value !== (own.effort ?? '')) body.effort = f.effort.value;
       if (!Object.keys(body).length) return say('Nothing was changed.');
       const r = await post(`/api/bot/settings?${q({ id: of })}`, body); if (id !== of) return app.refresh();
       if (r.ok) { dirty = new Set(); say('Saved.'); await app.refresh(); load(); } else say(`Not saved: ${r.why}`);

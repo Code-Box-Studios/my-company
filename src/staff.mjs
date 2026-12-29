@@ -35,6 +35,25 @@ export function settings(state, cfg, botId) {
 // values of Codex's `model_reasoning_effort` (JB's own config uses "xhigh").
 export const EFFORTS = { claude: ['low', 'medium', 'high', 'xhigh', 'max'], codex: ['low', 'medium', 'high', 'xhigh'] };
 
+// The models JB can give a bot, by engine: he picks from a list and types no name. For Claude these are the CLI's
+// own aliases, each of which follows the newest model of its family. For Codex the names come from the list the
+// company's own Codex login keeps (models_cache.json in its home); until that login exists, the names of
+// 2026-12-29 stand in. The config file may name its own lists under `models`, and then those are the lists.
+export const MODEL_NAME = /^[a-z0-9][a-z0-9.\-[\]]{0,63}$/;
+const named = (value, label) => ({ value, label: label || value });
+export const MODELS = {
+  claude: [named('fable', 'Fable'), named('opus', 'Opus'), named('sonnet', 'Sonnet'), named('haiku', 'Haiku')],
+  codex: [['gpt-6.3-astra', 'GPT-6.3-Astra'], ['gpt-6.2-astra', 'GPT-6.2-Astra'], ['gpt-6.2-sol', 'GPT-6.2-Sol'], ['gpt-6.1-terra', 'GPT-6.1 Terra'], ['gpt-6.1-sol', 'GPT-6.1-Sol'], ['gpt-6-astra', 'GPT-6-Astra'], ['gpt-6-sol', 'GPT-6-Sol'], ['gpt-6-luna', 'GPT-6-Luna'], ['gpt-5.6-luna', 'GPT-5.6-Luna']].map(([v, l]) => named(v, l)),
+};
+const clean = (list) => (Array.isArray(list) ? list : []).map((m) => (typeof m === 'string' ? named(m) : m && typeof m === 'object' ? named(m.value, typeof m.label === 'string' ? m.label.slice(0, 60) : '') : null))
+  .filter((m) => m && typeof m.value === 'string' && MODEL_NAME.test(m.value));
+// modelsOf(engine, cfg, codexCache) → [{ value, label }]. codexCache is the parsed models_cache.json, or null.
+export function modelsOf(engine, cfg = {}, codexCache = null) {
+  const own = clean(cfg?.models?.[engine]); if (own.length) return own;
+  if (engine === 'codex') { const kept = clean((Array.isArray(codexCache?.models) ? codexCache.models : []).filter((m) => m?.visibility === 'list').map((m) => ({ value: m.slug, label: m.display_name }))); if (kept.length) return kept; }
+  return MODELS[engine] ?? [];
+}
+
 // What JB calls a bot. Letters, digits, spaces and . ' - only: the name is shown in the office and told to the bot,
 // so it can carry no markup and no line of its own.
 export const NICKNAME = /^[\p{L}\p{N} .'-]{1,24}$/u;

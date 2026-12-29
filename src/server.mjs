@@ -12,7 +12,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { STAFF, bot as staffBot, settings, EFFORTS, nameOf, setNickname, NICKNAME } from './staff.mjs';
+import { STAFF, bot as staffBot, settings, EFFORTS, modelsOf, MODEL_NAME, nameOf, setNickname, NICKNAME } from './staff.mjs';
 import { TASK_ID } from './clickup.mjs';
 import { resolveTarget } from './listener.mjs';
 import { open as openDoor, find as findDoor, answer as answerDoor } from './door.mjs';
@@ -23,7 +23,6 @@ import * as realChat from './chat.mjs';
 
 const OFFICE = fileURLToPath(new URL('../office/', import.meta.url));
 const MAX_BODY = 64 * 1024;
-const MODEL = /^[a-z0-9][a-z0-9.\-[\]]{0,63}$/;
 const BOT_ID = /^[a-z0-9-]{1,32}$/;
 const OFFICE_ID = /^[a-z0-9-]{1,64}(\/[a-z0-9-]{1,64})?$/;
 const PICTURE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.(png|jpe?g|webp)$/;
@@ -61,13 +60,20 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
 
   // ---------- what the page reads ----------
 
+  // The models a bot can be given. The Codex list is the one the company's own login keeps; it is read again only
+  // when its file changes.
+  const codexList = { file: path.join(cfg.stateDir, 'codex-home', 'models_cache.json'), at: -1, data: null };
+  function modelsFor(engine) {
+    if (engine === 'codex') { let at = 0; try { at = fs.statSync(codexList.file).mtimeMs; } catch { at = 0; } if (at !== codexList.at) { codexList.at = at; try { codexList.data = at ? JSON.parse(fs.readFileSync(codexList.file, 'utf8')) : null; } catch { codexList.data = null; } } }
+    return modelsOf(engine, cfg, engine === 'codex' ? codexList.data : null);
+  }
   function staffOf(state) {
     const held = (b) => (b.team == null ? null : Object.values(state.tickets ?? {}).find((t) => t.team === b.team) ?? null);
     return STAFF.map((b) => {
       const s = settings(state, cfg, b.id); const t = held(b); const cur = dispatcher.working(b.id);
       const status = cur ? 'working' : !t ? 'idle' : (t.waiting?.door || t.waiting?.jb || t.waiting?.hold) ? 'door' : 'waiting';
       return {
-        id: b.id, title: b.title, role: b.role, engine: b.engine, team: b.team ?? null, phase: b.phase ?? 1, model: s.model, effort: s.effort, efforts: EFFORTS[b.engine] ?? [], nickname: nameOf(state, b.id),
+        id: b.id, title: b.title, role: b.role, engine: b.engine, team: b.team ?? null, phase: b.phase ?? 1, model: s.model, effort: s.effort, efforts: EFFORTS[b.engine] ?? [], models: modelsFor(b.engine), own: { model: state.bots?.[b.id]?.model ?? null, effort: state.bots?.[b.id]?.effort ?? null }, defaults: { model: cfg.staffDefaults?.[b.id]?.model ?? null, effort: cfg.staffDefaults?.[b.id]?.effort ?? null }, nickname: nameOf(state, b.id),
         status, ticket: t?.code ?? null, ticketId: t?.id ?? null, step: cur?.step ?? (t && t.turn?.bot === b.id ? t.turn.step : null), since: cur ? (dispatcher.feedOf(b.id)?.startedAt ?? null) : null,
       };
     });
@@ -174,7 +180,13 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     },
     '/api/bot/settings': async (q, body) => {
       const b = botOf(q); const change = {};
-      if ('model' in body) { if (body.model !== null && body.model !== '' && (typeof body.model !== 'string' || !MODEL.test(body.model))) refuse(400, 'that is not a model name'); change.model = body.model || null; }
+      // A model is picked from the bot's list. The one it already has may stay, also when the list has moved on.
+      if ('model' in body) {
+        const m = body.model; const list = modelsFor(b.engine).map((x) => x.value);
+        if (m !== null && m !== '' && (typeof m !== 'string' || !MODEL_NAME.test(m))) refuse(400, 'that is not a model name');
+        if (m && !list.includes(m) && m !== (store.get().bots?.[b.id]?.model ?? null)) refuse(400, `the model of a ${b.engine} bot is one of: ${list.join(', ')}`);
+        change.model = m || null;
+      }
       if ('effort' in body) { if (body.effort !== null && body.effort !== '' && !(EFFORTS[b.engine] ?? []).includes(body.effort)) refuse(400, `the effort of a ${b.engine} bot is one of: ${(EFFORTS[b.engine] ?? []).join(', ')}`); change.effort = body.effort || null; }
       // The whole request is checked before any of it is kept.
       if ('nickname' in body) {

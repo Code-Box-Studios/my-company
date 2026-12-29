@@ -10,6 +10,14 @@ its Setup and its checks. A repository is a place the bots work only when its `o
 out. Offices added from the office page are for watching only: nothing typed into a page can make a bot run
 anything.
 
+The model of a bot is picked from a list in its Settings tab. For Claude the list is the CLI's own names (`fable`,
+`opus`, `sonnet`, `haiku`). For Codex it is the list the company's Codex login keeps; until that login exists, a
+built-in list stands in. To offer other names, give the lists in the config file, and then only those are offered:
+
+```json
+"models": { "claude": ["opus", "sonnet", { "value": "claude-opus-5-6[1m]", "label": "Opus, 1M context" }], "codex": ["gpt-6.2-sol"] }
+```
+
 ## 2. The company's own Codex login
 
 The TA/QA bots and the limits board use a Codex login that belongs to the company, kept apart from JB's own

@@ -33,3 +33,22 @@ export function officeRows(offices) {
   for (const r of offices?.unplaced ?? []) rows.push({ id: r.id, name: r.name ?? r.id, kind: 'repo', depth: 0, canRename: false, canRemove: false, note: 'the config file names an office that does not exist', repos: 0 });
   return rows;
 }
+
+// The offices JB can go to, for the picker in the views bar: each company, and under it its repo offices. `busy`
+// counts who works where ({ co: { id: n }, repo: { id: n } }). The value of a row is its view, as JSON.
+const viewKey = (at, id) => JSON.stringify({ at, id });
+export function placeChoices(offices, busy = {}) {
+  const rows = [];
+  for (const c of offices?.companies ?? []) {
+    rows.push({ value: viewKey('company', c.id), label: c.name, depth: 0, badge: busy.co?.[c.id] ?? 0, badgeTitle: 'working here' });
+    for (const r of c.repos ?? []) rows.push({ value: viewKey('repo', r.id), label: r.name, depth: 1, mono: true, hint: c.name, badge: busy.repo?.[r.id] ?? 0, badgeTitle: 'working here' });
+  }
+  return rows;
+}
+// What the picker's button says: the office in view, or "Offices" when JB looks at none.
+export function placeLabel(view, offices) {
+  const cos = offices?.companies ?? [];
+  if (view?.at === 'company') { const c = cos.find((x) => x.id === view.id); if (c) return { text: c.name, value: viewKey('company', c.id), in: true, company: c.name, repo: null }; }
+  if (view?.at === 'repo') { for (const c of cos) { const r = (c.repos ?? []).find((x) => x.id === view.id); if (r) return { text: `${c.name} / ${r.name}`, value: viewKey('repo', r.id), in: true, company: c.name, repo: r.name }; } }
+  return { text: 'Offices', value: '', in: false, company: null, repo: null };
+}

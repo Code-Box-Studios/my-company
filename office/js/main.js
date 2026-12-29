@@ -14,6 +14,8 @@ import { createMemory } from './memory.js';
 import { createLimitsPanel } from './limits-panel.js';
 import { createOffices } from './offices-dialog.js';
 import { avatar } from './avatar.js';
+import { createPick, chevron } from './pick.js';
+import { placeChoices, placeLabel } from './sidebar.js';
 
 const $ = (id) => document.getElementById(id);
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -32,7 +34,7 @@ const detail = createTicketDetail({ el: $('tdetail'), app });
 const panel = createBotPanel({ el: who, app });
 const door = createDoor({ el: $('door'), app });
 const limitsPanel = createLimitsPanel({ app });
-const offices = createOffices({ dialog: $('offices'), opener: $('offices-btn'), app });
+const offices = createOffices({ dialog: $('offices'), opener: $('place-btn'), app });
 const TABS = { tickets, staff: roster, memory };
 
 // ---------- the drawers of a narrow window ----------
@@ -93,9 +95,19 @@ function census(st) {
 }
 
 let barAt = null; // the place the views bar was last scrolled to
+// The offices are one button in the bar, however many there are: it says where JB is, and opens the list of every
+// company with its repo offices under it. The last line of the list opens the dialog that adds, renames and removes.
+const EDIT_OFFICES = 'edit';
+const placeBtn = $('place-btn');
+createPick({
+  trigger: placeBtn, label: 'Offices',
+  options: () => [...placeChoices(app.state?.offices, census(app.state)), { value: EDIT_OFFICES, label: 'Add, rename or remove an office…', action: true }],
+  value: () => (pov.of ? '' : placeLabel(app.view, app.state?.offices).value),
+  onPick: (v) => (v === EDIT_OFFICES ? offices.open() : setView(JSON.parse(v))),
+});
+const pressedView = () => $('views').querySelector('.v[aria-pressed="true"]');
 function renderViews() {
   const st = app.state; const cos = st?.offices?.companies ?? []; const v = app.view; const held = pov.of;
-  const inCo = v.at === 'company' ? v.id : v.at === 'repo' ? cos.find((c) => c.repos.some((r) => r.id === v.id))?.id : null;
   const busy = census(st); const door = (st?.door ?? []).length; const needs = (st?.door ?? []).filter((d) => d.blocking).length;
   const eyes = !held ? null : held === 'ceo' ? 'your own eyes' : held === 'coderabbit' ? 'CodeRabbit' : held.startsWith('hand-') ? 'a session by hand' : displayName(st?.staff?.find((b) => b.id === held));
   const key = JSON.stringify([cos.map((c) => [c.id, c.name, c.repos.map((r) => [r.id, r.name])]), v, eyes, busy, door, needs]); const box = $('view-btns'); if (box.dataset.key === key) return; box.dataset.key = key;
@@ -113,18 +125,17 @@ function renderViews() {
   all.push(btn('Campus', { at: 'campus' }, { icon: ICON.campus }));
   all.push(btn('Park', { at: 'park' }, { icon: ICON.park }));
   all.push(btn('CEO room', { at: 'ceo' }, { icon: ICON.ceo, badge: count(door, needs ? 'wait for you' : 'notes for you', needs ? 'need' : 'note') }));
-  for (const c of cos) {
-    const open = inCo === c.id && c.repos.length > 0;
-    const g = document.createElement('span'); g.className = `vg${open ? ' open' : ''}`; g.setAttribute('role', 'group'); g.setAttribute('aria-label', c.repos.length ? `${c.name} and its repo offices` : c.name);
-    g.append(btn(c.name, { at: 'company', id: c.id }, { icon: ICON.company, cls: 'co', badge: count(busy.co[c.id], 'working here') }));
-    if (open) { const j = document.createElement('span'); j.className = 'join'; g.append(j); for (const r of c.repos) g.append(btn(r.name, { at: 'repo', id: r.id }, { cls: 'repo', badge: count(busy.repo[r.id], 'working here') })); }
-    all.push(g);
-  }
   box.replaceChildren(...all);
+  // the office button: where JB is, and how many work there (in all the offices, when he is in none)
+  const at = placeLabel(v, st?.offices); const n = at.in ? (v.at === 'company' ? busy.co[v.id] : busy.repo[v.id]) ?? 0 : Object.values(busy.co).reduce((a, b) => a + b, 0);
+  const lb = document.createElement('span'); lb.className = 'lb';
+  if (at.repo) { for (const [cls, text] of [['co', at.company], ['sl', '/'], ['rp', at.repo]]) { const s = document.createElement('span'); s.className = cls; s.textContent = text; lb.append(s); } } else lb.textContent = at.text;
+  placeBtn.setAttribute('aria-pressed', String(at.in && !held)); placeBtn.dataset.v = at.value;
+  placeBtn.replaceChildren(); placeBtn.insertAdjacentHTML('beforeend', ICON.company); placeBtn.append(lb, ...[count(n, at.in ? 'working here' : 'working in the offices')].filter(Boolean)); placeBtn.insertAdjacentHTML('beforeend', chevron);
   if (had) [...box.querySelectorAll('button')].find((b) => b.dataset.v === had)?.focus({ preventScroll: true });
   // On a narrow window the bar scrolls sideways. When JB goes to another place the bar follows him there. It does not
   // move otherwise: it stays where he scrolled it, and a control that has the focus stays on the screen.
-  const here = box.querySelector('[aria-pressed="true"]'); const place = here?.dataset.v ?? null;
+  const here = pressedView(); const place = here?.dataset.v ?? null;
   if (narrow() && here && place !== barAt) here.scrollIntoView({ block: 'nearest', inline: 'center' });
   barAt = place;
 }
@@ -174,7 +185,7 @@ function release({ toView = false } = {}) {
   app.selected = null; back.hidden = true; renderWho(); renderViews(); if (tab === 'staff') roster.render();
   // The focus goes back to where it was. If that place lies in a drawer that is closed now, it goes to the drawer's button.
   const f = lastFocus; lastFocus = null; const shut = f?.isConnected ? f.closest('[inert]') : null;
-  if (shut) focusOn($(`open-${shut.id}`)); else if (f?.isConnected) focusOn(f); else if (document.activeElement === document.body || document.activeElement === back) focusOn($('view-btns').querySelector('[aria-pressed="true"]'));
+  if (shut) focusOn($(`open-${shut.id}`)); else if (f?.isConnected) focusOn(f); else if (document.activeElement === document.body || document.activeElement === back) focusOn(pressedView());
 }
 
 function select(id) {

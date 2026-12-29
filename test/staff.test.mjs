@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openState } from '../src/state.mjs';
-import { STAFF, team, freeTeam, settings, EFFORTS, bot, setNickname, nameOf, NICKNAME } from '../src/staff.mjs';
+import { STAFF, team, freeTeam, settings, EFFORTS, MODELS, modelsOf, bot, setNickname, nameOf, NICKNAME } from '../src/staff.mjs';
 
 test('thirteen bots: nine Claude, four Codex', () => {
   assert.equal(STAFF.length, 13); assert.equal(STAFF.filter((b) => b.engine === 'claude').length, 9);
@@ -27,6 +27,22 @@ test('the listener defaults to its configured model', () => assert.deepEqual(set
 test('a bot\'s own setting wins', () => assert.equal(settings({ bots: { listener: { model: 'sonnet', effort: 'low' } } }, { staffDefaults: { listener: { model: 'haiku' } } }, 'listener').model, 'sonnet'));
 test('a bot with no setting anywhere runs on the CLI\'s own default', () => assert.deepEqual(settings({ bots: {} }, { staffDefaults: {} }, 'senior-1'), { model: null, effort: null }));
 test('one part set by JB keeps the other from the default', () => assert.deepEqual(settings({ bots: { listener: { effort: 'low' } } }, { staffDefaults: { listener: { model: 'haiku', effort: null } } }, 'listener'), { model: 'haiku', effort: 'low' }));
+test('the model of a bot is chosen from a list', () => {
+  assert.deepEqual(modelsOf('claude').map((m) => m.value), ['fable', 'opus', 'sonnet', 'haiku']); assert.equal(modelsOf('claude')[0].label, 'Fable');
+  assert.ok(modelsOf('codex').length > 0); assert.deepEqual(modelsOf('codex'), MODELS.codex); assert.deepEqual(modelsOf('nobody'), []);
+});
+test('the config file may name the models itself', () => {
+  assert.deepEqual(modelsOf('claude', { models: { claude: ['claude-opus-5-6', { value: 'sonnet', label: 'Sonnet, the quick one' }] } }), [{ value: 'claude-opus-5-6', label: 'claude-opus-5-6' }, { value: 'sonnet', label: 'Sonnet, the quick one' }]);
+  assert.deepEqual(modelsOf('claude', { models: { claude: ['--flag', 'a b', 7, 'opus'] } }).map((m) => m.value), ['opus'], 'a name that could be a flag is left out');
+  assert.deepEqual(modelsOf('claude', { models: { claude: [] } }), MODELS.claude, 'an empty list is no list');
+});
+test('the Codex models come from the list the company login keeps', () => {
+  const cache = { models: [{ slug: 'gpt-9-sol', display_name: 'GPT-9-Sol', visibility: 'list' }, { slug: 'gpt-hidden', display_name: 'Hidden', visibility: 'hide' }, { slug: '--bad', visibility: 'list' }, { display_name: 'no slug', visibility: 'list' }] };
+  assert.deepEqual(modelsOf('codex', {}, cache), [{ value: 'gpt-9-sol', label: 'GPT-9-Sol' }]);
+  assert.deepEqual(modelsOf('codex', {}, { models: [] }), MODELS.codex); assert.deepEqual(modelsOf('codex', {}, 'not a list'), MODELS.codex);
+  assert.deepEqual(modelsOf('codex', { models: { codex: ['gpt-mine'] } }, cache).map((m) => m.value), ['gpt-mine'], 'the config file comes first');
+  assert.deepEqual(modelsOf('claude', {}, cache), MODELS.claude, 'the Codex list says nothing about Claude');
+});
 test('each engine has its effort values', () => { assert.deepEqual(EFFORTS.claude, ['low', 'medium', 'high', 'xhigh', 'max']); assert.ok(EFFORTS.codex.length > 0); });
 
 const dirs = [];
