@@ -156,11 +156,17 @@ export function createBotPanel({ el, app }) {
   el.addEventListener('submit', async (e) => {
     if (!id) return; e.preventDefault(); say(''); const of = id; // an answer for a bot JB has left is not shown on the next one
     if (e.target.matches('[data-say]')) {
-      if (sending) return; // one message for one Enter, however long the key is held and however slow the answer
-      const box = e.target.querySelector('textarea'); const text = box.value.trim(); if (!text) return say('Write something first.');
-      sending = true; let r; try { r = await post('/api/chat', { bot: of, text }); } finally { sending = false; }
+      // One message for one Enter, however long the key is held and however slow the answer. What JB writes while
+      // a message is on its way stays in the box: it is not sent with it and not cleared with it.
+      if (sending) return say('Your last message is still on its way. This one stays in the box: send it when that one is sent.');
+      const box = e.target.querySelector('textarea'); const raw = box.value; const text = raw.trim(); if (!text) return say('Write something first.');
+      sending = true; say('Sending…'); let r; try { r = await post('/api/chat', { bot: of, text }); } finally { sending = false; }
       if (id !== of) return app.refresh();
-      if (r.ok) { box.value = ''; say(r.data?.why ? `Sent. It waits: ${r.data.why}.` : HOW[r.data?.how] ?? 'Sent.'); app.refresh(); await load(); $('.bp-body').scrollTop = $('.bp-body').scrollHeight; } else say(`Not sent: ${r.why}`);
+      if (r.ok) {
+        const now = box.value; box.value = now === raw ? '' : now.startsWith(raw) ? now.slice(raw.length).trimStart() : now; // only the words that were sent leave the box
+        say(`${r.data?.why ? `Sent. It waits: ${r.data.why}.` : HOW[r.data?.how] ?? 'Sent.'}${box.value ? ' What you wrote since is still in the box.' : ''}`);
+        app.refresh(); await load(); $('.bp-body').scrollTop = $('.bp-body').scrollHeight;
+      } else say(`Not sent: ${r.why}`);
     } else if (e.target.matches('[data-set]')) {
       const b = data?.bot ?? {}; const f = e.target.elements; const body = {};
       if (f.nickname.value.trim() !== (b.nickname ?? '')) body.nickname = f.nickname.value.trim();
