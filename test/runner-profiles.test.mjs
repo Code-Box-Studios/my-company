@@ -11,7 +11,7 @@ fs.mkdirSync(dir, { mode: 0o755 });
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
 const ctx = { worktree: '/w', memoryDir: '/m', skillsDir: '/s', repoGit: '/repo/.git', tools: { path: ['/tools/bin'], ro: ['/tools'] }, home: '/home/jb', engineHome: '/st/codex-home' };
-test('no profile can bypass', () => { for (const k of ['worker', 'taqa', 'clickup-read', 'clickup-status']) { const p = profile(k, ctx); assert.ok(![...p.fresh, ...p.resumed].join(' ').match(/bypass|dangerously/)); } });
+test('no profile can bypass', () => { for (const k of ['worker', 'reader', 'taqa', 'clickup-read', 'clickup-status']) { const p = profile(k, ctx); assert.ok(![...p.fresh, ...p.resumed].join(' ').match(/bypass|dangerously/)); } });
 test('a worker is restricted, sandboxed and has no connector', () => {
   const p = profile('worker', ctx);
   for (const a of ['--restricted', '--strict-mcp-config', 'dontAsk']) assert.ok(p.fresh.includes(a));
@@ -28,6 +28,11 @@ test('a worker\'s settings travel in its arguments, and its memory and skills ca
   assert.deepEqual(JSON.parse(p.fresh[at + 1]), p.settings);
   for (const r of ['Edit(//m/**)', 'Write(//m/**)', 'Edit(//s/**)', 'Write(//s/**)']) assert.ok(p.settings.permissions.deny.includes(r), r);
   const dirs = p.fresh.slice(p.fresh.indexOf('--add-dir') + 1, p.fresh.indexOf('--add-dir') + 3); assert.deepEqual(dirs, ['/m', '/s']);
+});
+test('a bot that answers on a card reads its own folder and has no command, no edit and no connector', () => {
+  const p = profile('reader', ctx); const a = p.fresh; for (const x of ['--restricted', '--strict-mcp-config', 'dontAsk']) assert.ok(a.includes(x)); assert.equal(a[a.indexOf('--tools') + 1], 'Read,Glob,Grep'); assert.ok(!a.includes('--add-dir'));
+  assert.deepEqual(p.settings.permissions.allow, ['Read(//w/**)']); for (const d of [...DENY, 'Bash', 'Edit', 'Write']) assert.ok(p.settings.permissions.deny.includes(d), d); for (const d of ['Bash', 'Edit', 'Write']) assert.ok(a.slice(a.indexOf('--disallowedTools')).includes(d), d);
+  assert.deepEqual(JSON.parse(a[a.indexOf('--settings') + 1]), p.settings); assert.deepEqual(p.fresh, p.resumed);
 });
 test('a TA/QA takes its limits from the company config, the same fresh and resumed', () => {
   const p = profile('taqa', ctx);

@@ -63,7 +63,12 @@ export function usedBy(dir, procRoot = '/proc') {
   const here = pids.filter((pid) => { if (Number(pid) === process.pid) return false; try { const cwd = fs.readlinkSync(path.join(procRoot, pid, 'cwd')); return cwd === target || cwd.startsWith(target + path.sep); } catch { return false; } });
   if (!here.length) return [];
   const parents = new Set(pids.map((pid) => { const s = read(pid, 'stat'); return s.slice(s.lastIndexOf(')') + 2).split(' ')[1]; }));
-  const idle = (pid) => { const [cmd = '', ...args] = read(pid, 'cmdline').split('\0').filter(Boolean); return /^-?(zsh|bash|fish|sh|dash)$/.test(path.basename(cmd)) && args.every((a) => /^-[il]+$|^--(login|interactive)$/.test(a)) && !parents.has(pid); };
+  // Its input is a terminal, and no argument names a script or a command: whatever other flags it was started with.
+  const typed = (pid) => { try { return /^\/dev\/(pts\/\d+|tty\d*)$/.test(fs.readlinkSync(path.join(procRoot, pid, 'fd', '0'))); } catch { return false; } };
+  const idle = (pid) => {
+    const [cmd = '', ...args] = read(pid, 'cmdline').split('\0').filter(Boolean); if (!/^-?(zsh|bash|fish|sh|dash)$/.test(path.basename(cmd)) || parents.has(pid) || !typed(pid)) return false;
+    const rest = args.filter((a, i) => !/^(--rcfile|--init-file|[-+][oO])$/.test(args[i - 1] ?? '')); return rest.every((a) => /^\+[A-Za-z]+$|^--[a-z][a-z-]*(=.*)?$|^-[A-Za-z]+$/.test(a) && !/^--command|^-[A-Za-z]*c/.test(a));
+  };
   return here.filter((pid) => !idle(pid)).map((pid) => ({ pid: Number(pid), name: read(pid, 'comm').trim() || 'a program' }));
 }
 export const inUse = (dir, procRoot) => usedBy(dir, procRoot).length > 0;
@@ -93,6 +98,8 @@ const realCp = (src, dst) => new Promise((resolve) => {
 
 const keyOf = (line) => line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/)?.[1] ?? null;
 const matches = (key, patterns) => patterns.some((p) => globToRegex(p).test(key));
+// The settings file of a repository, spelled the way git spells it: "./.env.local" and ".env.local" are one file. → null, there is none
+export const settingsOf = (repoCfg) => (repoCfg.setup.env.from ? path.posix.normalize(repoCfg.setup.env.from) : null);
 // Of a settings file only the lines whose key is safe.
 export const safeSettings = (text, keep) => `${text.split('\n').filter((line) => { const k = keyOf(line); return k && matches(k, keep); }).join('\n')}\n`;
 const valueOf = (text, key) => {
@@ -256,7 +263,7 @@ async function dependencies({ repoCfg, repo, worktree, base, cdir, deps }) {
 // ticket = { code, title, replace? }. deps = { stateDir, sandboxed, recorded, record, tools?, env?, attempt?, cp?, procRoot? }.
 // aside: JB said that changes nobody committed go into git's stash.
 export async function setupWorktree(repoCfg, { code, title, replace = false, aside = false }, deps) {
-  const repo = repoCfg.path; const setup = repoCfg.setup; const from = setup.env.from;
+  const repo = repoCfg.path; const setup = repoCfg.setup; const from = settingsOf(repoCfg);
   const fetched = repoGit(repo, ['fetch', '--quiet', 'origin']);
   if (!fetched.ok) return fail(`the fetch failed: ${tail(fetched.err, 5)}`);
 

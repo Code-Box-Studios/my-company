@@ -24,6 +24,7 @@ import { papersOf } from './papers.mjs';
 import { collect } from './memory.mjs';
 import { landed, landOf, unland } from './landing.mjs';
 import { createProof } from './proof.mjs';
+import { isPrivate } from './work.mjs';
 import { sandboxed as realSandboxed } from './sandbox.mjs';
 import { stopAttempt as realStopAttempt } from './runner/turn.mjs';
 import * as realContext from './context.mjs';
@@ -526,10 +527,10 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   // `dir` is the folder the bot works in. `project` says that it is a ticket's worktree, where a command can change
   // files too: those are found by looking at the tree (a seat has no project to look at).
   // `askedModel` is the model the turn was started with, as JB chose it ("opus"); null when the engine decides.
-  function wire(turn, { b, attempt, step, gate, ticket = null, code = null, dir = null, project = false, askedModel = null, onSession, onEnd }) {
+  function wire(turn, { b, attempt, step, gate, ticket = null, code = null, dir = null, project = false, askedModel = null, card = null, onSession, onEnd }) {
     // `code` is the ticket's code. `edits` is what the bot is coding: the last five changes that happened.
     const feed = { bot: b.id, ticket, code, step, attempt, startedAt: now(), say: '', think: '', thinking: false, acts: [], refused: [], notes: [], edits: [], model: null, spoke: false, events: 0 };
-    const cur = { turn, ticket, attempt, step, feed, injected: [] };
+    const cur = { turn, ticket, attempt, step, feed, card, injected: [] }; // card: the one at the door this turn answers on
     feeds.set(b.id, feed); turns.set(b.id, cur);
     let handled = Promise.resolve(); const named = []; // the writes of the conversation's id
     running.set(attempt, { stop: async () => { await turn.stop(); await handled; }, ticket, bot: b.id });
@@ -991,6 +992,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
 
   async function tick() {
     if (!ready) return;
+    hush();
     await assignTeams();
     // A message kept for a bot that cannot be written to yet (an earlier version of the company took it) is closed as
     // not delivered: it must not start a turn now, nor on the day that bot's phase begins.
@@ -1126,6 +1128,15 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     record('ask', { door: id, ticket }); emit({ type: 'door', id, ticket });
     const r = await talk(id); return r.ok ? { ok: true, how: 'started' } : { ok: true, how: 'queued', why: r.why };
   }
+  // What the ticket changes, as of the commit the card is about, without the files that belong on this PC only.
+  function evidence(t, item) {
+    if (!t?.worktree || !t.base) return ''; const of = item.ask?.of?.work; const upTo = /^[0-9a-f]{40}$/.test(of ?? '') ? of : 'HEAD'; const names = worktreeGit(t.worktree, ['diff', '--name-only', '--no-renames', '-z', `${t.base}..${upTo}`]).out.split('\0').filter((n) => n && !isPrivate(n) && !n.split('/').includes('node_modules'));
+    return names.length ? clip(worktreeGit(t.worktree, ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--no-renames', `${t.base}..${upTo}`, '--', ...names]).out, 400_000) : '';
+  }
+  // A card that was decided, or is not there any more, needs no answer: the turn that writes one is stopped.
+  function hush() {
+    for (const cur of turns.values()) if (cur.card && !cur.hushed) { const d = find(store.get(), cur.card); if (!d || d.answer) { cur.hushed = true; Promise.resolve(cur.turn.stop()).catch(log); } }
+  }
   function talk(id) {
     if (talks.has(id)) return talks.get(id);
     const job = runTalk(id).catch((e) => { log(e); return { ok: false, why: String(e?.message ?? e) }; }).then(async (r) => {
@@ -1142,26 +1153,27 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const t = item.ticket ? tk(item.ticket) : null; const dir = path.join(TALKS, id); const none = path.join(cfg.stateDir, 'seats', '.no-memory');
     fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.mkdirSync(none, { recursive: true, mode: 0o700 }); repoGit(dir, ['init', '-q']);
     const papers = []; const put = (file, words) => { if (words) { fs.writeFileSync(path.join(dir, file), words); papers.push(file); } };
-    try { put('papers.md', papersOf(t, item).map((p) => `# ${p.title}\n\n${p.text ?? p.points.map((x, i) => `${i + 1}. ${x}`).join('\n')}`).join('\n\n')); if (t?.worktree && t.base) put('ticket.diff', clip(worktreeGit(t.worktree, ['diff', '--no-ext-diff', '--no-textconv', `${t.base}..HEAD`]).out, 400_000)); } catch (e) { log(e); }
+    try { put('papers.md', papersOf(t, item).map((p) => `# ${p.title}\n\n${p.text ?? p.points.map((x, i) => `${i + 1}. ${x}`).join('\n')}`).join('\n\n')); put('ticket.diff', evidence(t, item)); } catch (e) { log(e); }
     const s = settings(store.get(), cfg, b.id); const sessionId = b.engine === 'claude' ? crypto.randomUUID() : null; const away = () => fs.rmSync(dir, { recursive: true, force: true });
     let admitted; const gate = new Promise((r) => { admitted = r; }); let mine = [];
     // Inside a state update: what JB asked in this turn is answered, waits again, or could not be answered in two tries.
     const end = (st, attempt, state, why = null) => { for (const m of (st.door ?? []).find((x) => x.id === id)?.talk ?? []) if (m.attempt === attempt) { delete m.attempt; delete m.why; if (state === 'failed') { m.tries = (m.tries ?? 0) + 1; m.state = m.tries >= 2 ? 'failed' : 'waiting'; if (why) m.why = why; } else m.state = state; } };
     const r = await admission.start({ kind: 'chat', bot: b.id, worktree: dir, messages: [] }, async (attempt) => {
-      await store.update((st) => { const d = (st.door ?? []).find((x) => x.id === id); for (const m of d?.talk ?? []) if (m.state === 'waiting') Object.assign(m, { state: 'asked', attempt, by: b.id }); mine = structuredClone(d?.talk ?? []); });
+      await store.update((st) => { mine = null; const d = (st.door ?? []).find((x) => x.id === id); if (!d || d.answer) return; for (const m of d.talk ?? []) if (m.state === 'waiting') Object.assign(m, { state: 'asked', attempt, by: b.id }); mine = structuredClone(d.talk ?? []); });
+      if (!mine) throw new Error('the card is answered');
       const turn = runner.startTurn({
-        bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', cwd: dir, attempt, sessionId, resume: false, model: s.model, effort: 'low',
+        bot: b, kind: b.engine === 'codex' ? 'taqa' : 'reader', cwd: dir, attempt, sessionId, resume: false, model: s.model, effort: 'low',
         ctx: { worktree: dir, memoryDir: none, skillsDir: cfg.skillsDir, repoGit: path.join(dir, '.git'), tools: cfg.tools, home: os.homedir(), engineHome: path.join(cfg.stateDir, 'codex-home') },
         prompt: cardBrief({ bot: b, nickname: nameOf(store.get(), b.id), card: item, talk: mine, papers, ticket: t?.code ? { code: t.code, title: t.title, text: clip(t.text, 20_000), instructions: t.instructions?.text ?? null, repo: t.repo } : null }),
         minutes: Math.min(cfg.limits.minutes, 10), usd: cfg.limits.usd, logFile: path.join(cfg.stateDir, 'logs', 'talks', `${attempt}.jsonl`), step: 'chat', ticket: null,
       });
       wire(turn, {
-        b, attempt, step: 'chat', gate, dir, ticket: item.ticket, code: t?.code ?? null, askedModel: s.model ?? null, onSession: () => {},
+        b, attempt, step: 'chat', gate, dir, ticket: item.ticket, code: t?.code ?? null, askedModel: s.model ?? null, card: id, onSession: () => {},
         onEnd: async (res) => {
-          const said = res.ok ? String(feeds.get(b.id)?.say ?? '').trim() : ''; const cut = res.error === 'busy';
+          const said = res.ok ? String(feeds.get(b.id)?.say ?? '').trim() : ''; const cut = ['stopped', 'busy'].includes(res.error);
           await store.update((st) => {
             delete st.attempts[attempt]; end(st, attempt, said ? 'answered' : cut ? 'waiting' : 'failed', said || cut ? null : `${name} could not answer${res.error ? ` (${res.error})` : ''}`);
-            const d = (st.door ?? []).find((x) => x.id === id); if (said && d) d.talk.push({ id: `say-${crypto.randomUUID()}`, from: b.id, text: clip(said, 4000), at: now() });
+            const d = (st.door ?? []).find((x) => x.id === id); if (said && d && !d.answer) d.talk.push({ id: `say-${crypto.randomUUID()}`, from: b.id, text: clip(said, 4000), at: now() });
           });
           away(); record('ask-ended', { door: id, bot: b.id, attempt, ok: Boolean(said), error: res.error ?? null, costUsd: res.costUsd ?? null }); emit({ type: 'door', id, ticket: item.ticket });
         },
@@ -1175,7 +1187,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   // JB's words into a turn that is running. Only Claude takes them (proof P3). → whether they went in.
   async function inject(botId, id) {
     const cur = turns.get(botId); const m = msgs().find((x) => x.id === id);
-    if (!cur || !m || m.state !== 'waiting') return false;
+    if (!cur || !m || m.state !== 'waiting' || cur.card) return false; // a turn that answers on a card takes no other message: this one waits for the next
     if (staffBot(botId)?.engine !== 'claude') return false; // a Codex turn takes nothing while it runs (proof P3 is Claude's)
     if (!cur.turn.send(whileWorking(m.text))) return false;
     cur.injected.push({ id, events: cur.feed.events });

@@ -35,6 +35,7 @@ function repo(entry, i) {
   const setup = entry.setup ?? {}; const land = entry.land ?? null; const at = `config: repo ${entry.name}`;
   if (land && (typeof land.url !== 'string' || !/^[^\s-]\S*$/.test(land.url))) throw new Error(`${at}: land.url must be the address of origin`);
   if (land && !(Array.isArray(land.published ?? []) && (land.published ?? []).every((n) => typeof n === 'string' && n))) throw new Error(`${at}: land.published must be a list of package names`);
+  const from = setup.env?.from ?? null; if (from !== null && !(typeof from === 'string' && from && !path.isAbsolute(from) && !/^\.\.(\/|$)|^\.?\/?$|\/$/.test(path.posix.normalize(from)))) throw new Error(`${at}: setup.env.from must be a file of the repository`);
   // checks: what is run on a merge whose conflicts a bot solved, before JB is asked: [{ name, run: [argument, …] }].
   const checks = land?.checks ?? []; if (!Array.isArray(checks) || !checks.every((c) => c && typeof c === 'object' && typeof c.name === 'string' && c.name.trim() && c.name.length <= 40 && Array.isArray(c.run) && c.run.length && c.run.every((a) => typeof a === 'string' && a && !a.includes('\0')))) throw new Error(`${at}: land.checks must be a list of { "name": "Types", "run": ["a program", "an argument"] }`);
   if (new Set(checks.map((c) => c.name)).size !== checks.length) throw new Error(`${at}: land.checks names two checks alike`);
@@ -45,7 +46,7 @@ function repo(entry, i) {
   return {
     ...REPO_DEFAULTS, ...entry, about,
     path: expand(entry.path), worktreeDir: expand(entry.worktreeDir),
-    setup: { ...SETUP_DEFAULTS, ...setup, env: { ...SETUP_DEFAULTS.env, ...(setup.env ?? {}) } },
+    setup: { ...SETUP_DEFAULTS, ...setup, env: { ...SETUP_DEFAULTS.env, ...(setup.env ?? {}), from: from && path.posix.normalize(from) } },
     run: { ...RUN_DEFAULTS, ...(entry.run ?? {}) },
     land: land && { url: land.url, published: land.published ?? [], checks: checks.map(({ name, run }) => ({ name, run })) }, // without it nothing of this repository is ever sent
   };

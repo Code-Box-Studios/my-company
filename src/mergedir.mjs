@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { copyModules, depsDir, installed, rmNoFollow, safeSettings, withFlock } from './git.mjs';
+import { copyModules, depsDir, installed, rmNoFollow, safeSettings, settingsOf, withFlock } from './git.mjs';
 import { botEnv, plainEnv } from './runner/env.mjs';
 import { sandboxed as realSandboxed } from './sandbox.mjs';
 import { DEPS, MANIFESTS, called, isPrivate } from './work.mjs';
@@ -67,8 +67,8 @@ export function createMergeDir({ cfg, merge, sandboxed = realSandboxed, env: giv
   });
   // What is no part of the merge and still needed to work in it: the packages of `development`, and the safe settings.
   async function furnish(at, { dir, development, repoCfg, attempt }) {
-    const { env, install } = repoCfg.setup; const settings = env.from ? path.join(dir, env.from) : null;
-    if (settings && !lst(settings)) { const source = path.join(repoCfg.path, env.from); if (!lst(source)?.isFile()) return `${env.from} is missing in ${repoCfg.path}`; fs.mkdirSync(path.dirname(settings), { recursive: true }); fs.writeFileSync(settings, safeSettings(fs.readFileSync(source, 'utf8'), env.keep), { mode: 0o600, flag: 'wx' }); }
+    const { env, install } = repoCfg.setup; const from = settingsOf(repoCfg); const settings = from ? path.join(dir, from) : null;
+    if (settings && !lst(settings)) { const source = path.join(repoCfg.path, from); if (!lst(source)?.isFile()) return `${from} is missing in ${repoCfg.path}`; fs.mkdirSync(path.dirname(settings), { recursive: true }); fs.writeFileSync(settings, safeSettings(fs.readFileSync(source, 'utf8'), env.keep), { mode: 0o600, flag: 'wx' }); }
     if (!install.length) return null;
     const r = await installed({ repoCfg, repo: repoCfg.path, git: at.dir, base: development, deps: { stateDir, tools, sandboxed, env: given, attempt } }, async (cache) => {
       for (const [rel, entries] of cache.folders) { const bad = await copyModules({ cache: cache.dir, rel, entries, worktree: dir, staging: path.join(path.dirname(dir), 'node_modules.staging') }); if (bad) return bad; }
@@ -99,7 +99,7 @@ export function createMergeDir({ cfg, merge, sandboxed = realSandboxed, env: giv
     let bad = await checkout(at, { dir, tree: p.tree, attrs: development });
     if (!bad) {
       // A repository of its own, so the bot can see what it changed. It knows no other one. Nothing of the bot is here yet.
-      const { from } = repoCfg.setup.env; const inside = () => { fs.mkdirSync(path.join(dir, '.git', 'info'), { recursive: true }); fs.writeFileSync(path.join(dir, '.git', 'info', 'exclude'), ['.superpowers/', 'node_modules', ...(from ? [`/${from}`] : [])].join('\n') + '\n'); return { ok: true }; };
+      const from = settingsOf(repoCfg); const inside = () => { fs.mkdirSync(path.join(dir, '.git', 'info'), { recursive: true }); fs.writeFileSync(path.join(dir, '.git', 'info', 'exclude'), ['.superpowers/', 'node_modules', ...(from ? [`/${from}`] : [])].join('\n') + '\n'); return { ok: true }; };
       for (const step of [() => g('init', '--quiet', '--template='), () => g('add', '--all', '--force'), () => g('-c', 'user.name=the company', '-c', 'user.email=company@localhost', 'commit', '--quiet', '--allow-empty', '-m', 'The merge with its conflicts, before anybody solved them'), inside]) { const r = await step(); if (!r.ok) { bad = `the folder could not be made ready: ${tail(r.err, 4)}`; break; } }
     }
     bad ??= await papers(at, { dir, code, development, tip, files: p.conflicts }); bad ??= await furnish(at, { dir, development, repoCfg, attempt });
@@ -112,7 +112,7 @@ export function createMergeDir({ cfg, merge, sandboxed = realSandboxed, env: giv
   async function collect(at, { dir, development, tip, named = [], repoCfg }) {
     const wrong = []; const p = await merge.preview(at, { development, tip }); if (!p.ok) return no(p.why, { wrong: [p.why] }); if (!lst(dir)?.isDirectory()) return { ok: false, wrong: ['The folder is gone.'] };
     const said = new Set(); for (const n of named) { const x = path.posix.normalize(String(n)); if (!x || x === '.' || path.posix.isAbsolute(x) || x.startsWith('..') || x.includes('\0') || x.split('/').includes('.git')) wrong.push(`${n} is not a file of this folder.`); else said.add(x); }
-    const outside = path.join(at.dir, `exclude.${crypto.randomUUID()}`); const { from } = repoCfg.setup.env;
+    const outside = path.join(at.dir, `exclude.${crypto.randomUUID()}`); const from = settingsOf(repoCfg);
     // It starts as the exact automatic merge, so a file git holds stays in sight whatever an ignore rule says of it.
     const read = await withIndex(at, async (index) => {
       fs.writeFileSync(outside, ['.superpowers/', 'node_modules', ...(from ? [`/${from}`] : [])].join('\n') + '\n');

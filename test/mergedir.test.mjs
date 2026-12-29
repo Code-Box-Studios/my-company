@@ -53,7 +53,7 @@ test('packages come from development\'s own lockfile, and only the safe keys of 
 test('what was laid for the same two is used again, and laid anew for others or when it was cut', async (t) => {
   const w = await world(t); const dir = await laid(w); fs.writeFileSync(path.join(dir, 'a.txt'), 'half done\n'); assert.equal(await laid(w), dir); assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'half done\n');
   const other = await w.d.lay(w.at, { solve: 's1', code: 'OE-1', development: git(w.repo, 'rev-parse', 'main'), tip: w.tip, repoCfg: w.repoCfg, attempt: 'a' }); assert.equal(other.ok, false); assert.equal(other.clean, true); assert.ok(!fs.existsSync(dir), 'nothing to solve, so there is no folder');
-  w.hook.run = (argv) => (argv[0] === 'fake-install' ? { code: 1, signal: null, out: 'no net' } : null); fs.rmSync(path.join(w.stateDir, 'deps'), { recursive: true }); const cut = await w.lay(); assert.equal(cut.ok, false); assert.match(cut.why, /install failed[\s\S]*no net/); assert.equal(cut.retry, true); w.hook.run = null; await laid(w); assert.match(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), /<<<<<<</);
+  w.hook.run = (argv) => (argv[0] === 'fake-install' ? { code: 1, signal: null, out: 'no net' } : null); fs.rmSync(path.join(w.stateDir, 'deps'), { recursive: true }); const cut = await w.lay(); assert.equal(cut.ok, false); assert.match(cut.why, /install failed[\s\S]*no net/); assert.equal(cut.retry, true); assert.ok(!fs.existsSync(path.dirname(dir)), 'nothing half made is left'); w.hook.run = null; await laid(w); assert.match(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), /<<<<<<</);
   for (const solve of ['../x', '', 'a/b', '.', null]) await assert.rejects(w.lay(solve), /not a name/);
 });
 
@@ -65,11 +65,12 @@ test('a solved folder gives the solution, and the tree that comes of it', async 
 });
 
 test('an unnamed change, a link, a repository inside, a dependency file, a path that leads out: each is named in the answer', async (t) => {
-  const w = await world(t); const cases = [
+  const w = await world(t); w.repoCfg.setup.depFiles.push('tools/patch.cjs'); const cases = [
     [(d) => write(d, { 'c.txt': 'c changed\n' }), [], /c\.txt.*did not name/], [(d) => write(d, { 'c.txt': null }), [], /c\.txt.*did not name/], [(d) => { fs.symlinkSync('/etc/hostname', path.join(d, 'l')); }, ['l'], /l is a link/],
     [(d) => { fs.rmSync(path.join(d, 'a.txt')); fs.symlinkSync('c.txt', path.join(d, 'a.txt')); }, [], /a\.txt is a link/], [(d) => { fs.mkdirSync(path.join(d, 'in')); git(path.join(d, 'in'), 'init', '-q'); git(path.join(d, 'in'), 'config', 'user.name', 'x'); git(path.join(d, 'in'), 'config', 'user.email', 'x@example.invalid'); commit(path.join(d, 'in'), { x: 'x' }); }, ['in'], /in is a repository/],
     [(d) => { fs.renameSync(path.join(d, 'src'), path.join(w.root, `src-${Math.random()}`)); fs.symlinkSync(w.root, path.join(d, 'src')); }, ['src', 'src/b.js'], /src is a link/], [(d) => write(d, { 'pnpm-lock.yaml': LOCK(3) }), ['pnpm-lock.yaml'], /pnpm-lock\.yaml.*packages/], [(d) => write(d, { 'packages/x/package.json': '{}' }), ['packages/x/package.json'], /package\.json.*packages/],
-    [() => {}, ['../out.txt'], /\.\.\/out\.txt.*not a file of this folder/], [() => {}, ['/etc/passwd'], /\/etc\/passwd.*not a file of this folder/], [(d) => fs.chmodSync(path.join(d, 'a.txt'), 0o755), [], /a\.txt.*may be run/], [(d) => write(d, { '.env.test': 'A=1\n' }), ['.env.test'], /\.env\.test.*this PC/]];
+    [() => {}, ['../out.txt'], /\.\.\/out\.txt.*not a file of this folder/], [() => {}, ['/etc/passwd'], /\/etc\/passwd.*not a file of this folder/], [() => {}, ['.git/config'], /\.git\/config.*not a file of this folder/],
+    [(d) => fs.rmSync(path.join(d, 'a.txt')), [], /a\.txt is gone, and it is one of the files that conflict/], [(d) => write(d, { 'tools/patch.cjs': 'x\n' }), ['tools/patch.cjs'], /tools\/patch\.cjs decides what packages/], [(d) => fs.chmodSync(path.join(d, 'a.txt'), 0o755), [], /a\.txt.*may be run/], [(d) => write(d, { '.env.test': 'A=1\n' }), ['.env.test'], /\.env\.test.*this PC/]];
   for (const [i, [change, named, want]] of cases.entries()) { const l = await w.lay(`c${i}`); assert.equal(l.ok, true, l.why); write(l.dir, { 'a.txt': 'solved\n' }); change(l.dir); const r = await w.collect(l.dir, named); assert.equal(r.ok, false, String(want)); assert.equal(r.wrong.length, 1, JSON.stringify(r.wrong)); assert.match(r.wrong[0], want); }
 });
 
@@ -81,8 +82,8 @@ test('a marker left behind is found, also with another label, and a line that st
 
 test('a hook, a filter or a setting the bot wrote into the folder\'s own .git does not run when the company reads it back', async (t) => {
   const w = await world(t); const dir = await laid(w); const ran = path.join(w.root, 'ran'); const sh = `sh -c 'echo x >> ${ran}; cat'`;
-  git(dir, 'config', 'filter.f.clean', sh); git(dir, 'config', 'core.fsmonitor', sh); git(dir, 'config', 'core.hooksPath', path.join(w.root, 'hooks')); write(dir, { '.gitattributes': '*.txt filter=f\n', 'a.txt': 'solved\n', '.git/hooks/post-index-change': `#!/bin/sh\necho x >> ${ran}\n` });
-  const r = await w.collect(dir, ['.gitattributes']); assert.equal(r.ok, true, JSON.stringify(r)); assert.equal(await w.show(r.tree, 'a.txt'), 'solved\n'); assert.ok(!fs.existsSync(ran)); fs.rmSync(path.join(dir, '.git'), { recursive: true }); assert.equal((await w.collect(dir, ['.gitattributes'])).tree, r.tree, 'its .git is not needed');
+  git(dir, 'config', 'filter.f.clean', sh); git(dir, 'config', 'core.fsmonitor', sh); git(dir, 'config', 'core.hooksPath', path.join(w.root, 'hooks')); write(dir, { '.gitattributes': '*.txt filter=f text\n', 'a.txt': 'solved\r\n', '.git/hooks/post-index-change': `#!/bin/sh\necho x >> ${ran}\n` });
+  const r = await w.collect(dir, ['.gitattributes']); assert.equal(r.ok, true, JSON.stringify(r)); assert.equal(await w.show(r.tree, 'a.txt'), 'solved\r\n', 'read as development says, whatever attributes the folder has'); assert.ok(!fs.existsSync(ran)); fs.rmSync(path.join(dir, '.git'), { recursive: true }); assert.equal((await w.collect(dir, ['.gitattributes'])).tree, r.tree, 'its .git is not needed');
 });
 
 test('the result is checked in a new folder with that tree only, and the folder goes', async (t) => {
@@ -97,10 +98,10 @@ test('a module the bot generated, ignored by git and missing from the tree, does
 });
 
 test('a check that cannot run is never a passed one', async (t) => {
-  const w = await world(t, { checks: [{ name: 'Lost', run: ['no-such-program'] }, { name: 'Slow', run: ['slow'] }, { name: 'Red', run: ['sh', '-c', 'seq 1 200; exit 3'] }, { name: 'None', run: ['x', '{files}'] }] }); const dir = await laid(w); write(dir, { 'a.txt': 'solved\n' }); const { tree } = await w.collect(dir);
-  w.hook.run = (argv) => (argv[0] === 'slow' ? { code: 137, signal: 'SIGKILL', out: 'half', late: true } : argv[0] === 'no-such-program' ? { code: 1, signal: null, out: 'bwrap: execvp no-such-program: No such file or directory' } : null);
-  const { list } = await w.check(tree, ['gone.txt']); assert.deepEqual(list.map((c) => c.ok), [null, null, false, null]); assert.match(list[0].said, /could not be started/); assert.match(list[2].said, /200$/); assert.ok(!/^1$/m.test(list[2].said), 'the last lines only'); assert.match(list[3].said, /no file/);
-  w.repoCfg.setup.install = ['other-install']; w.hook.run = () => ({ code: 1, signal: null, out: 'no net' }); const r = await w.check(tree, ['a.txt']); assert.deepEqual([r.tree, r.list.every((c) => c.ok === null), r.list.length], [tree, true, 4]); assert.match(r.list[0].said, /no net/); assert.deepEqual(fs.readdirSync(path.dirname(dir)).sort(), ['laid.json', 'work']);
+  const w = await world(t, { checks: [{ name: 'Lost', run: ['no-such-program'] }, { name: 'Slow', run: ['slow'] }, { name: 'Red', run: ['sh', '-c', 'seq 1 200; exit 3'] }, { name: 'None', run: ['x', '{files}'] }, { name: 'Gone', run: ['sh', '-c', 'exit 127'] }] }); const dir = await laid(w); write(dir, { 'a.txt': 'solved\n' }); const { tree } = await w.collect(dir);
+  w.hook.run = (argv) => (argv[0] === 'slow' ? { code: 137, signal: 'SIGKILL', out: 'half', late: true } : argv.includes('exit 127') ? { code: 127, signal: null, out: 'node_modules/.bin/tsc: not found' } : argv[0] === 'no-such-program' ? { code: 1, signal: null, out: 'bwrap: execvp no-such-program: No such file or directory' } : null);
+  const { list } = await w.check(tree, ['gone.txt']); assert.deepEqual(list.map((c) => c.ok), [null, null, false, null, null]); assert.match(list[0].said, /could not be started/); assert.match(list[2].said, /200$/); assert.ok(!/^1$/m.test(list[2].said), 'the last lines only'); assert.match(list[3].said, /no file/);
+  w.repoCfg.setup.install = ['other-install']; w.hook.run = () => ({ code: 1, signal: null, out: 'no net' }); const r = await w.check(tree, ['a.txt']); assert.deepEqual([r.tree, r.list.every((c) => c.ok === null), r.list.length], [tree, true, 5]); assert.match(r.list[0].said, /no net/); assert.deepEqual(fs.readdirSync(path.dirname(dir)).sort(), ['laid.json', 'work']);
   w.repoCfg.land.checks = []; assert.deepEqual(await w.check(tree), { tree, list: [] });
 });
 

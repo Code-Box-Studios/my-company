@@ -53,6 +53,11 @@ test('a repository is only merged when its settings say where to', () => {
   for (const bad of ['x', {}, [1], [{ name: 'T' }], [{ run: ['x'] }], [{ name: ' ', run: ['x'] }], [{ name: 'T', run: [] }], [{ name: 'T', run: 'x' }], [{ name: 'T', run: ['x', 1] }], [{ name: 'T', run: ['x', ''] }], [checks[0], checks[0]]]) assert.throws(() => at({ url: 'u', checks: bad }), /config: repo a: land\.checks/, JSON.stringify(bad));
 });
 
+test('the settings file is a file of the repository, spelled the way git spells it', () => {
+  const at = (env) => loadConfig(tmpFile(JSON.stringify({ repos: [{ name: 'a', path: '~/x', worktreeDir: '~/w', setup: env === undefined ? {} : { env } }] }))).repos[0].setup.env.from;
+  assert.equal(at(undefined), null); assert.equal(at({ keep: ['A'] }), null); assert.equal(at({ from: '.env.local' }), '.env.local'); assert.equal(at({ from: './.env.local' }), '.env.local'); assert.equal(at({ from: 'app//./.env' }), 'app/.env');
+  for (const from of ['', '.', './', '..', '../.env', 'a/../../.env', '/etc/x', 1, []]) assert.throws(() => at({ from }), /config: repo a: setup\.env\.from/, JSON.stringify(from));
+});
 test('what a repository is, in a few words, and the folders of its packages', () => {
   const at = (more) => loadConfig(tmpFile(JSON.stringify({ repos: [{ name: 'a', path: '~/x', worktreeDir: '~/w', ...more }] }))).repos[0];
   assert.equal(at({}).about, null); assert.equal(at({ about: 'the booking service' }).about, 'the booking service'); assert.deepEqual(at({ setup: { modules: ['packages/ui/node_modules'] } }).setup.modules, ['packages/ui/node_modules']);

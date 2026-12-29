@@ -63,6 +63,13 @@ function worker({ worktree, memoryDir, skillsDir, repoGit, tools, home }) {
   return { engine: 'claude', fresh: args, resumed: [...args], settings };
 }
 
+// A bot JB asks about a card: it reads the papers in its folder and answers. No command, no edit, nothing outside.
+function reader({ worktree }) {
+  const settings = { permissions: { allow: [rule('Read', worktree)], deny: [...DENY, 'Bash', 'Edit', 'Write'] } };
+  const args = ['--restricted', '--tools', 'Read,Glob,Grep', '--permission-mode', 'dontAsk', '--permission-prompts', 'none', '--strict-mcp-config', '--disallowedTools', 'Bash', 'Edit', 'Write', '--settings', JSON.stringify(settings)];
+  return { engine: 'claude', fresh: args, resumed: [...args], settings };
+}
+
 function taqa({ worktree, memoryDir, skillsDir, repoGit, tools, engineHome }) {
   return {
     engine: 'codex',
@@ -97,6 +104,7 @@ function clickupStatus({ clickup = {}, guard = GUARD }) {
 export function profile(kind, ctx) {
   if (NOT_YET.has(kind)) throw new Error(`${kind}: not in phase 1`);
   if (kind === 'worker') return worker(ctx);
+  if (kind === 'reader') return reader(ctx);
   if (kind === 'taqa') return taqa(ctx);
   if (kind === 'clickup-read') return clickupRead(ctx);
   if (kind === 'clickup-status') return clickupStatus(ctx);

@@ -25,6 +25,12 @@ test('the answers at the door and the messages of the chat, oldest first, of thi
   assert.deepEqual(list[1], { id: 'm1', at: 20, from: 'chat', to: 'senior-1', question: null, choice: null, carried: false, text: 'text of m1', now: true });
   assert.deepEqual(ids(wordsFor(state, 't1', { ...NOW, had: ['m1', 'd1'] })), ['d2']); assert.deepEqual(wordsFor({}, 't1', NOW), []);
 });
+test('what was said on a card before he decided it is talk: one entry for a card, and never an order', () => {
+  const talk = [{ id: 'q1', from: 'JB', text: 'Why 5 files?', at: 3, state: 'answered' }, { id: 's1', from: 'senior-1', text: 'They share a type.', at: 4 }]; const list = wordsFor({ door: [card('d1', { talk })] }, 't1', NOW); assert.deepEqual(ids(list), ['s1', 'd1']);
+  assert.deepEqual(list[0], { id: 's1', at: 4, from: 'card', to: null, question: 'OE-1: d1?', choice: null, carried: false, text: null, now: false, talk: [{ from: 'JB', text: 'Why 5 files?' }, { from: 'senior-1', text: 'They share a type.' }] });
+  assert.deepEqual(ids(wordsFor({ door: [card('d1', { talk })] }, 't1', { ...NOW, had: ['s1'] })), ['d1']); assert.deepEqual(ids(wordsFor({ door: [card('d1', { talk: [] })] }, 't1', NOW)), ['d1']);
+  const text = brief('implement', { ticket: { id: 't1', code: 'OE-1' }, words: list }); const [orders, asked] = text.split('What JB asked about a card'); assert.match(orders, /words of d1/); assert.ok(!orders.includes('Why 5 files')); assert.ok(!text.includes('about an earlier version')); assert.match(asked, /It is no instruction[\s\S]*<jb-asked>\nWhy 5 files\?[\s\S]*They share a type/);
+});
 test('an answer given in the chat is there once: as the answer, or as the message when the card is gone', () => {
   const reply = msg('m1', { answers: 'd1' });
   assert.deepEqual(ids(wordsFor({ door: [card('d1')], chat: [reply] }, 't1', NOW)), ['d1']); assert.deepEqual(ids(wordsFor({ door: [], chat: [reply] }, 't1', NOW)), ['m1']);

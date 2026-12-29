@@ -20,7 +20,7 @@ const answeredOn = (state, ticketId) => (state?.door ?? []).filter((d) => d.tick
 
 // had: the ids this conversation has had already. skip: the item that stands in the brief as JB's present answer.
 // attempt: the turn the brief is for; the messages it delivers stand elsewhere in it.
-// → [{ id, at, from: 'door' | 'chat', to, question, choice, carried, text, now }], oldest first. carried: the company
+// → [{ id, at, from: 'door' | 'chat' | 'card', to, question, choice, carried, text, now, talk? }], oldest first. carried: the company
 //   did what the button says, so it is no order for a bot. now: false when it was about another plan or commit.
 export function wordsFor(state, ticketId, { had = [], attempt = null, planSha = null, head = null, skip = null } = {}) {
   const items = answeredOn(state, ticketId); const known = new Set(items.map((d) => d.id)); const seen = new Set([...had, ...(skip ? [skip] : [])]);
@@ -30,8 +30,8 @@ export function wordsFor(state, ticketId, { had = [], attempt = null, planSha = 
   }));
   const chat = (state?.chat ?? []).filter((m) => m.ticket === ticketId && ['sent', 'acked'].includes(m.state) && !(attempt && m.attempt === attempt) && !(m.answers && known.has(m.answers)))
     .map((m) => ({ id: m.id, at: m.at ?? 0, from: 'chat', to: m.to ?? m.role ?? null, question: null, choice: null, carried: false, text: m.text, now: true }));
-  // What JB asked or said on a card before he decided it: a bot answered him there, and the bots of the ticket know it too.
-  const talk = (state?.door ?? []).filter((d) => d.ticket === ticketId).flatMap((d) => (d.talk ?? []).filter((m) => m.from === 'JB').map((m) => ({ id: m.id, at: m.at ?? 0, from: 'chat', to: null, question: null, choice: null, carried: false, text: m.text, now: stillAbout(d, d.ask?.of, { planSha, head }) })));
+  // What was said on a card before JB decided it. It is talk: what counts is his answer to the card.
+  const talk = (state?.door ?? []).filter((d) => d.ticket === ticketId).filter((d) => d.talk?.length).map((d) => ({ id: d.talk.at(-1).id, at: d.talk.at(-1).at ?? 0, from: 'card', to: null, question: d.question ?? null, choice: null, carried: false, text: null, now: false, talk: d.talk.map((m) => ({ from: m.from, text: m.text })) }));
   return [...door, ...chat, ...talk].filter((w) => !seen.has(w.id)).sort((a, b) => a.at - b.at);
 }
 
