@@ -25,19 +25,29 @@ export function followTarget(ticket, staff, last = null) {
 }
 
 // What a state is called where JB reads it: a few words, and the tone of its dot.
-const WORDS = { working: ['works on it', 'green'], door: ['waits for you', 'red'], jb: ['you have it', 'amber'], between: ['between two turns', 'dim'], queue: ['in the queue', 'amber'], built: ['built', 'green'], dropped: ['dropped', 'dim'], gone: ['no longer with the bots', 'dim'] };
+const WORDS = { working: ['works on it', 'green'], door: ['waits for you', 'red'], jb: ['you have it', 'amber'], between: ['waits for its next turn', 'dim'], queue: ['in the queue', 'amber'], built: ['built', 'green'], dropped: ['dropped', 'dim'], gone: ['no longer with the bots', 'dim'] };
 export const followWords = (state) => WORDS[state] ?? [String(state ?? ''), 'dim'];
 
 const RANK = { working: 0, door: 1, jb: 2, between: 3, queue: 4 };
 // The tickets the bots have now, for the list JB follows from: the ones being worked on first, then the ones that
 // wait for him, then the rest; the queue keeps its order. A view of one office shows the tickets of that office.
 // state = /api/state; view = { at, id? }; following = { ticket, bot } | null
-// → [{ id, code, title, step, bot, state }]
+// → [{ id, code, title, step, bot, state, wait }]
+// wait: for a ticket whose next turn has not started, what holds it ({ what, why }), or null when nothing does and
+// the turn starts in a moment.
 export function inTheWorks(state, view = null, following = null) {
   const queue = state?.queue ?? []; const place = (id) => { const i = queue.indexOf(id); return i < 0 ? queue.length : i; };
   return Object.values(state?.tickets ?? {})
     .filter((t) => t?.id && !OVER.has(t.stage))
     .filter((t) => (view?.at === 'company' ? t.office?.company === view.id : view?.at === 'repo' ? t.office?.repo === view.id : true))
-    .map((t) => { const at = followTarget(t, state.staff, following?.ticket === t.id ? following.bot : null); return { id: t.id, code: t.code, title: t.title ?? '', step: at.state === 'working' ? (state.staff.find((b) => b.id === at.bot)?.step ?? t.turn?.step ?? t.step ?? null) : t.step ?? null, bot: at.bot, state: at.state }; })
+    .map((t) => { const at = followTarget(t, state.staff, following?.ticket === t.id ? following.bot : null); return { id: t.id, code: t.code, title: t.title ?? '', step: at.state === 'working' ? (state.staff.find((b) => b.id === at.bot)?.step ?? t.turn?.step ?? t.step ?? null) : t.step ?? null, bot: at.bot, state: at.state, wait: at.state === 'between' && t.pending?.why ? { what: String(t.pending.what ?? 'the next turn'), why: String(t.pending.why) } : null }; })
     .sort((a, b) => (RANK[a.state] ?? 9) - (RANK[b.state] ?? 9) || place(a.id) - place(b.id) || String(a.code).localeCompare(String(b.code)));
+}
+
+// The words for a ticket whose next turn has not started. → [words, tone, title]
+// A turn is one run of a bot for one step. Between two of them the ticket is with its team and nobody works on it:
+// for a moment, or for as long as the PC has no room for the next run.
+export function betweenWords(w) {
+  if (w?.wait) return [`waits: ${w.wait.why}`, 'amber', `The next turn (${w.wait.what}) has not started: ${w.wait.why}. It starts by itself when that has passed.`];
+  return [w?.step ? `next: ${w.step}` : 'waits for its next turn', 'dim', 'The last turn has ended. The next one starts in a moment.'];
 }

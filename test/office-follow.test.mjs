@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { followTarget, followWords, inTheWorks } from '../office/js/follow.js';
+import { followTarget, followWords, inTheWorks, betweenWords } from '../office/js/follow.js';
 
 // A team of three with one ticket; all names and codes are made up.
 const team = (ticketId, working = null, n = 1) => [`senior-${n}`, `junior-${n}`, `taqa-${n}`].map((id) => ({ id, team: n, ticketId, status: id === working ? 'working' : ticketId ? 'waiting' : 'idle', step: id === working ? 'plan' : null }));
@@ -56,4 +56,13 @@ test('the list on top of the tickets names each ticket, who has it, and which on
   assert.match(html, /class="fw on" data-follow="t3" aria-pressed="true"/); assert.match(html, /<span class="at red">waits for you<\/span><span class="go">.*Following<\/span>/);
   assert.match(html, /<span class="at amber">in the queue<\/span>/);
   assert.equal(worksHtml({ tickets: {}, staff: [] }, { at: 'campus' }, null), ''); assert.equal(worksHtml(state, { at: 'repo', id: 'none' }, null), '');
+});
+
+test('a ticket whose next turn has not started says what holds it, or which step comes next', () => {
+  const staff = [{ id: 'senior-1', ticketId: 't1', status: 'idle' }];
+  const held = inTheWorks({ staff, queue: [], tickets: { t1: { id: 't1', code: 'DM-1', title: 'T', stage: 'steps', step: 'review-plan', pending: { what: 'the review-plan step', why: 'only 3.4 GB of memory free' } } } })[0];
+  assert.deepEqual(held.wait, { what: 'the review-plan step', why: 'only 3.4 GB of memory free' });
+  const [words, tone, title] = betweenWords(held); assert.equal(words, 'waits: only 3.4 GB of memory free'); assert.equal(tone, 'amber'); assert.match(title, /has not started: only 3\.4 GB of memory free\. It starts by itself/);
+  const free = inTheWorks({ staff, queue: [], tickets: { t1: { id: 't1', code: 'DM-1', title: 'T', stage: 'steps', step: 'review-plan', pending: null } } })[0];
+  assert.equal(free.wait, null); assert.deepEqual(betweenWords(free).slice(0, 2), ['next: review-plan', 'dim']); assert.deepEqual(betweenWords({ step: null, wait: null }).slice(0, 2), ['waits for its next turn', 'dim']);
 });

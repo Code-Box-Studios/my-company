@@ -2,7 +2,7 @@
 import { post } from './api.js';
 import { esc } from './md.js';
 import { sidebarFor } from './sidebar.js';
-import { inTheWorks, followWords } from './follow.js';
+import { inTheWorks, followWords, betweenWords } from './follow.js';
 import { displayName } from './ceo-screen.js';
 
 const CODE = /\[([A-Z][A-Z0-9]*-\d+(?:-[A-Z0-9]+)*)\]/;
@@ -42,11 +42,11 @@ export function worksHtml(state, view, following) {
   const rows = inTheWorks(state, view, following); if (!rows.length) return '';
   const nameOf = (id) => displayName(state.staff?.find((b) => b.id === id));
   return `<div class="works"><h5>With the bots<span>${rows.length}</span></h5>${rows.map((w) => {
-    const [words, tone] = followWords(w.state); const on = following?.ticket === w.id;
+    const [words, tone, why] = w.state === 'between' ? betweenWords(w) : followWords(w.state); const on = following?.ticket === w.id;
     const line = w.state === 'working' ? `${nameOf(w.bot)} · ${w.step ?? words}` : w.state === 'between' && w.bot ? `${nameOf(w.bot)} · ${words}` : words;
     return `<button type="button" class="fw${on ? ' on' : ''}" data-follow="${esc(w.id)}" aria-pressed="${on}" title="${esc(on ? `You follow ${w.code}. Press to stop and go back to the office.` : `Follow ${w.code}: see it through the eyes of the bot that works on it. Your view goes with it to the next bot.`)}">`
       + `<span class="code">${esc(w.code)}</span><span class="tt">${esc(w.title)}</span>`
-      + `<span class="at ${tone}">${esc(line)}</span><span class="go">${EYE}${on ? 'Following' : 'Follow'}</span></button>`;
+      + `<span class="at ${tone}"${why ? ` title="${esc(why)}"` : ''}>${esc(line)}</span><span class="go">${EYE}${on ? 'Following' : 'Follow'}</span></button>`;
   }).join('')}</div>`;
 }
 
