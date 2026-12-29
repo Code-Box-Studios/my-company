@@ -105,3 +105,24 @@ needed and stays hidden.
 The company reads the config file when it starts, so start it again after a change. Until the program can be found,
 the office lists it under what is missing and holds the tickets of that repository; a ticket that had already failed
 waits at your door with "Try again".
+
+## 6. Merging a finished ticket into `development`
+
+Without this nothing leaves the PC: a finished ticket stays built. To be asked about each finished ticket, and to
+have it merged on your word, give the repository a `land` part in the config file:
+
+```json
+"land": { "url": "git@github.com:your-org/your-repo.git", "published": ["@your-org/a-package"] }
+```
+
+- `url`: the address of `origin`, written exactly as `git remote get-url origin` prints it. The company sends to this
+  address only, and to nothing when the repository's own `origin` is another one.
+- `published`: packages that must come from the registry. A ticket that takes one of them from a folder on this PC,
+  or that changes any dependency, is never merged by the company.
+
+A finished ticket then waits in "Needs you" with its screenshots, its files and what the check said. "Merge into
+development" sends its branch and one merge commit, and nothing else. It is used once, for the commit you saw. A
+ticket that conflicts with `development` is not merged: the card names the files, and you merge it yourself.
+
+The company uses the key your own `git fetch` uses, without asking for a passphrase. Your own `origin/development`
+moves at your next fetch. Start the company again after a change of the config file.

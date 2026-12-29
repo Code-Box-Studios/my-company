@@ -195,3 +195,15 @@ Note: `of` has one shape, `approved` with `gen`.
 1. The gate lets exactly one commit through that is not on the card: the merge commit made in this step, checked by its parents and its tree. Everything else a write sends must be on the card, for both writes (Task 4).
 2. Two bases. The ticket's recorded base says whose commits these are; `development` at the time of the card says what it gets, and dependencies are judged there. Both stay on the card (Tasks 2 and 4).
 Note: a tip that moved on is fetched before the ancestry is asked, and an object that is gone everywhere gives `unknown` (Task 1).
+
+## As built, where it differs from the words above
+
+- Task 1 and 2 are factories (`createMerge`, `createWork`), and `write()` reads origin and checks the merge's parents and tree itself.
+- The third card's kind is `merge-held`: `held` is the default kind of `dispatcher.hold()`. After "Try again" JB is asked once more before anything is sent. That card has no box.
+- `merge.reach()` gives a place that can only be read: for settling a write, and for the papers of a card.
+- `src/review.mjs` (new) reads what the page shows: `papers`, `diff`, `picture`. One git reading at a time, kept for each card. So a GET can start git, and only for the card that is open now.
+- Any answer to one of the three cards is refused while the bots of the ticket work, not only "Merge": the other two would be lost. An answer that nobody had read when a talk began is kept, and what JB wrote with "Send it back" holds for a later commit too.
+- "Merge" and "I merge it myself" are not taken while there are words in the box: they go only with "Send it back". Enter in the box presses "Send it back".
+- On these cards the ways to answer stand above the papers. Pictures and a file's changes also open large.
+- main.mjs and the demo are wired in Task 5. The demo's repositories have a `development` branch, and one demo ticket conflicts with it.
+- No dry run against GitHub was made: JB's rule is that `git push` is his. Reading from GitHub works.
