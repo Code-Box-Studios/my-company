@@ -16,7 +16,7 @@ import { STAFF, bot as staffBot, settings, EFFORTS, modelsOf, MODEL_NAME, nameOf
 import { TASK_ID } from './clickup.mjs';
 import { resolveTarget } from './listener.mjs';
 import { open as openDoor, find as findDoor, answer as answerDoor } from './door.mjs';
-import { officesOf, officesOfTicket, addCompany, addRepoOffice, renameOffice, removeOffice } from './offices.mjs';
+import { officesOf, officesOfTicket, addCompany, addRepoOffice, renameOffice, removeOffice, hideOffice } from './offices.mjs';
 import { FILES } from './handoff.mjs';
 import { room } from './capacity.mjs';
 import * as realChat from './chat.mjs';
@@ -98,7 +98,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     return {
       // features: what this company can do that an older one could not. The page is served from the files as they
       // are now, so it can be newer than the company that runs, and it asks here before it offers something.
-      at: now(), ready: dispatcher.ready(), paused: Boolean(state.paused), features: ['instructions'], hubstaff: tracked ?? null, pc, room: pc ? room(pc, cfg.floors) : { ok: false, why: ['the PC could not be read'] },
+      at: now(), ready: dispatcher.ready(), paused: Boolean(state.paused), features: ['instructions', 'hide-office'], hubstaff: tracked ?? null, pc, room: pc ? room(pc, cfg.floors) : { ok: false, why: ['the PC could not be read'] },
       staff: staffOf(state), tickets: Object.fromEntries(Object.values(state.tickets ?? {}).filter((t) => t?.id && t.code).map((t) => [t.id, ticketView(t, all)])),
       door: openDoor(state), queue: (state.queue ?? []).filter((id) => state.tickets?.[id]), hand: sessions, offices: all,
       repos: (cfg.repos ?? []).map((r) => r.name), setup: setup(),
@@ -261,6 +261,8 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
       return r;
     },
     '/api/office': async (q, body) => { const r = await renameOffice(store, officeId(q), body.name, env); if (!r.ok) refuse(400, r.why); announce({ type: 'offices' }); return r; },
+    // JB hides an office, or shows it again. Only what the page draws changes.
+    '/api/office/hidden': async (q, body) => { const r = await hideOffice(store, officeId(q), body?.hidden, env); if (!r.ok) refuse(400, r.why); announce({ type: 'offices' }); return r; },
     '/api/limits/refresh': async () => { if (!limits) refuse(404, 'the limits are not read here'); const r = await limits.refresh(); if (r.busy) refuse(409, r.why); return { ...r, limits: limits.get() }; },
   };
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sidebarFor, officeRows, placeChoices, placeLabel } from '../office/js/sidebar.js';
+import { sidebarFor, officeRows, placeChoices, placeLabel, shownOffices, hiddenCount } from '../office/js/sidebar.js';
 import { limitRows, limitsAfter } from '../office/js/limits.js';
 import { codeHtml } from '../office/js/code.js';
 import { ceoScreen, displayName, shortName, dutyOf } from '../office/js/ceo-screen.js';
@@ -83,4 +83,23 @@ test('the name over a head is short: the nickname, else the job and its number',
 test('a bot that is on no team says what it keeps', () => {
   assert.equal(dutyOf({ id: 'dev-branch' }), 'Development branch'); assert.equal(dutyOf({ id: 'qa-branch' }), 'QA branch'); assert.equal(dutyOf({ id: 'pr-checker' }), 'Pull requests'); assert.equal(dutyOf({ id: 'listener' }), 'ClickUp');
   assert.equal(dutyOf({ id: 'senior-1' }), null); assert.equal(dutyOf(null), null);
+});
+
+const SOME_HIDDEN = { companies: [
+  { id: 'browns', name: 'Browns Office', home: true, hidden: false, lists: ['L1', 'L2'], repos: [{ id: 'browns/fe', name: 'fe', lists: ['L1'], hidden: false, fromConfig: true }, { id: 'browns/sched', name: 'sched', lists: ['L2'], hidden: true, fromConfig: true }] },
+  { id: 'cbs', name: 'Code Box Studios', home: false, hidden: true, builtin: true, lists: ['L9'], repos: [{ id: 'cbs/site', name: 'site', lists: ['L9'], hidden: false }, { id: 'cbs/shop', name: 'shop', lists: [], hidden: true }] },
+  { id: 'co-acme', name: 'Acme', home: false, hidden: false, lists: [], repos: [] },
+], unplaced: [{ id: 'unplaced/x', name: 'x' }] };
+test('an office JB hid is out of the campus, the picker and the ticket list, and a hidden company takes its repo offices with it', () => {
+  const shown = shownOffices(SOME_HIDDEN); assert.deepEqual(shown.companies.map((c) => [c.id, c.repos.map((r) => r.id)]), [['browns', ['browns/fe']], ['co-acme', []]]); assert.equal(shown.unplaced, SOME_HIDDEN.unplaced);
+  assert.equal(SOME_HIDDEN.companies[0].repos.length, 2); // the list it was made from is untouched: the dialog still shows every office
+  assert.deepEqual(placeChoices(shown).map((r) => r.label), ['Browns Office', 'fe', 'Acme']);
+  const rows = [{ id: 'a', offices: [{ company: 'browns', repo: 'browns/fe' }] }, { id: 'b', offices: [{ company: 'browns', repo: 'browns/sched' }] }, { id: 'c', offices: [{ company: 'cbs', repo: 'cbs/site' }] }, { id: 'd', offices: [] }];
+  const side = sidebarFor({ at: 'campus' }, shown, rows, []); assert.deepEqual(side.groups.map((g) => [g.name, g.tickets.map((t) => t.id)]), [['Browns Office', ['a', 'b']], ['Other lists', ['d']]]); // a ticket of a hidden repo office stays with its company; the hidden company's tickets are out
+  assert.equal(hiddenCount(SOME_HIDDEN), 2); assert.equal(hiddenCount(shown), 0); assert.equal(hiddenCount(null), 0);
+  assert.equal(shownOffices(null), null); assert.equal(shownOffices(undefined), undefined); assert.deepEqual(shownOffices({}).companies, []);
+});
+test('the offices dialog lists every office, says which are out of sight, and offers Hide for all but the bots\' own company', () => {
+  const rows = officeRows(SOME_HIDDEN);
+  assert.deepEqual(rows.map((r) => [r.id, r.canHide, r.hidden, r.unseen]), [['browns', false, false, false], ['browns/fe', true, false, false], ['browns/sched', true, true, true], ['cbs', true, true, true], ['cbs/site', true, false, true], ['cbs/shop', true, true, true], ['co-acme', true, false, false], ['unplaced/x', false, false, false]]);
 });

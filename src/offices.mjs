@@ -25,14 +25,16 @@ function freeId(base, taken) {
   for (let n = 2; ; n += 1) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
 }
 
-// → { companies: [{ id, name, folder, builtin, lists, repos: [room] }], unplaced: [room] }
-// room = { id, name, company, folder, folders, lists, fromConfig, staffed }
+// → { companies: [{ id, name, folder, builtin, home, hidden, lists, repos: [room] }], unplaced: [room] }
+// room = { id, name, company, folder, folders, lists, fromConfig, staffed, hidden }
+// hidden: JB took the office out of sight. It says only what the page draws: where the bots work, which ticket
+// belongs to which office and where a folder is shown are the same for a hidden office. home: where the bots live.
 export function officesOf(state, cfg, home = os.homedir()) {
-  const saved = state?.offices ?? {}; const names = saved.names ?? {};
+  const saved = state?.offices ?? {}; const names = saved.names ?? {}; const out = new Set(saved.hidden ?? []);
   const companies = [
     ...BUILTIN.map((c) => ({ id: c.id, name: names[c.id] ?? c.name, folder: expand(c.folder, home), builtin: true })),
     ...(saved.companies ?? []).map((c) => ({ id: c.id, name: c.name, folder: c.folder, builtin: false })),
-  ].map((c) => ({ ...c, lists: [], repos: [] }));
+  ].map((c) => ({ ...c, home: c.id === STAFFED, hidden: out.has(c.id), lists: [], repos: [] }));
   const byId = new Map(companies.map((c) => [c.id, c])); const unplaced = [];
 
   for (const r of cfg?.repos ?? []) {
@@ -41,12 +43,13 @@ export function officesOf(state, cfg, home = os.homedir()) {
       id, name: names[id] ?? r.name, company: co?.id ?? null, folder: r.path, folders: [r.path, r.worktreeDir].filter(Boolean),
       lists: (r.clickupLists ?? []).map(String), fromConfig: true, config: r.name,
       staffed: Boolean(co) && key === STAFFED, // only the config file's own word makes a place the bots work
+      hidden: out.has(id),
     };
     (co ? co.repos : unplaced).push(room);
   }
   for (const r of saved.repos ?? []) {
     const co = byId.get(r.company);
-    if (co) co.repos.push({ id: r.id, name: r.name, company: co.id, folder: r.folder, folders: [r.folder], lists: [], fromConfig: false, staffed: false });
+    if (co) co.repos.push({ id: r.id, name: r.name, company: co.id, folder: r.folder, folders: [r.folder], lists: [], fromConfig: false, staffed: false, hidden: out.has(r.id) });
   }
   for (const c of companies) c.lists = [...new Set(c.repos.flatMap((r) => r.lists))];
   return { companies, unplaced };
@@ -81,7 +84,7 @@ function folderOf(given, { cfg, home }) {
 async function change(store, work) {
   let out = { ok: false, why: 'nothing was changed' };
   await store.update((st) => {
-    const offices = { companies: [...(st.offices?.companies ?? [])], repos: [...(st.offices?.repos ?? [])], names: { ...(st.offices?.names ?? {}) } };
+    const offices = { companies: [...(st.offices?.companies ?? [])], repos: [...(st.offices?.repos ?? [])], names: { ...(st.offices?.names ?? {}) }, hidden: [...(st.offices?.hidden ?? [])] };
     out = work(offices, st);
     if (out.ok) st.offices = offices;
   });
@@ -157,7 +160,21 @@ export function removeOffice(store, id, { cfg, home = os.homedir() } = {}) {
       mine.repos = mine.repos.filter((r) => r.id !== id);
     }
     for (const key of Object.keys(mine.names)) if (key === id || key.startsWith(`${id}/`)) delete mine.names[key];
+    mine.hidden = mine.hidden.filter((x) => x !== id && !x.startsWith(`${id}/`));
     return { ok: true };
+  });
+}
+
+// JB takes an office out of sight, or brings it back. Any office can be hidden, also a built-in one and one of the
+// config file, which cannot be removed. The company the bots live in stays: a bot at work must be somewhere.
+export function hideOffice(store, id, hide, { cfg, home = os.homedir() } = {}) {
+  return change(store, (mine, st) => {
+    if (typeof hide !== 'boolean') return { ok: false, why: 'hidden is true or false' };
+    const found = lookup(id, officesOf(st, cfg, home));
+    if (!found) return { ok: false, why: 'there is no office with that id' };
+    if (hide && found.kind === 'company' && found.office.home) return { ok: false, why: `the bots live in ${found.office.name}: it stays on the campus. Its repo offices can be hidden one by one` };
+    mine.hidden = hide ? [...new Set([...mine.hidden, id])] : mine.hidden.filter((x) => x !== id);
+    return { ok: true, office: { id, hidden: hide } };
   });
 }
 

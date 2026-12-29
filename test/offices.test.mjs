@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openState } from '../src/state.mjs';
-import { BUILTIN, officesOf, addCompany, addRepoOffice, renameOffice, removeOffice, placeOf, officesOfTicket, staffedRepos } from '../src/offices.mjs';
+import { BUILTIN, officesOf, addCompany, addRepoOffice, renameOffice, removeOffice, hideOffice, placeOf, officesOfTicket, staffedRepos } from '../src/offices.mjs';
 import { resolveTarget } from '../src/listener.mjs';
 import { fakeWorld, cleanup, ME } from './helpers/fake-clickup.mjs';
 
@@ -118,4 +118,24 @@ test('only a repo office the bots work in can be a target', async () => {
   const f = await fresh(); await acme(f); const w = await fakeWorld({ 1: 'selected for development', 9: 'selected for development' }, { list: { 1: 'L1', 9: 'L9' } }); const offices = officesOf(f.store.get(), f.cfg, f.home);
   const no = await resolveTarget('9', { cfg: f.cfg, snapshot: [{ id: '9' }], clickup: w.clickup, me: ME, offices }); assert.equal(no.ok, false); assert.match(no.why, /no repo/);
   assert.equal((await resolveTarget('1', { cfg: f.cfg, snapshot: [{ id: '1' }], clickup: w.clickup, me: ME, offices })).target.repo, 'fe');
+});
+
+test('JB hides an office and shows it again, and nothing but the flag changes', async () => {
+  const f = await fresh(); await acme(f); const all = () => officesOf(f.store.get(), f.cfg, f.home); const flags = () => all().companies.flatMap((c) => [[c.id, c.hidden], ...c.repos.map((r) => [r.id, r.hidden])]);
+  assert.deepEqual(flags(), [['browns', false], ['browns/fe', false], ['cbs', false], ['co-acme', false], ['co-acme/app', false]]); assert.deepEqual(all().companies.map((c) => c.home), [true, false, false]);
+  for (const id of ['browns/fe', 'cbs', 'co-acme/app']) assert.deepEqual(await hideOffice(f.store, id, true, f.env), { ok: true, office: { id, hidden: true } });
+  assert.deepEqual(flags(), [['browns', false], ['browns/fe', true], ['cbs', true], ['co-acme', false], ['co-acme/app', true]]);
+  // what the bots may work in, which office a ticket belongs to and where a folder is shown are as before
+  assert.deepEqual(staffedRepos(f.cfg, all()).map((r) => r.name), ['fe']); assert.deepEqual(officesOfTicket({ listId: 'L1' }, all()), [{ company: 'browns', repo: 'browns/fe' }]); assert.equal(placeOf(path.join(f.home, 'Documents/Github/fe/src'), all()).repo, 'browns/fe');
+  assert.equal((await hideOffice(f.store, 'cbs', true, f.env)).ok, true); assert.deepEqual(f.store.get().offices.hidden.filter((x) => x === 'cbs'), ['cbs']); // twice is once
+  assert.equal((await renameOffice(f.store, 'cbs', 'CBS', f.env)).ok, true); assert.equal(all().companies[1].hidden, true); // a rename keeps it hidden
+  assert.equal((await hideOffice(f.store, 'cbs', false, f.env)).ok, true); assert.equal(all().companies[1].hidden, false);
+  assert.equal((await removeOffice(f.store, 'co-acme', f.env)).ok, true); assert.deepEqual(f.store.get().offices.hidden, ['browns/fe']); // a removed office leaves no flag behind
+});
+test('the company the bots live in cannot be hidden, and what is not an office or not yes or no is refused', async () => {
+  const f = await fresh(); const no = await hideOffice(f.store, 'browns', true, f.env); assert.equal(no.ok, false); assert.match(no.why, /the bots live in Browns Office: it stays on the campus\. Its repo offices can be hidden one by one/);
+  assert.equal((await hideOffice(f.store, 'browns', false, f.env)).ok, true); // showing it is never refused
+  for (const id of ['nope', 'browns/nope', 'unplaced/x', '', null]) assert.equal((await hideOffice(f.store, id, true, f.env)).ok, false, String(id));
+  for (const bad of [undefined, null, 'true', 1, {}]) assert.deepEqual(await hideOffice(f.store, 'cbs', bad, f.env), { ok: false, why: 'hidden is true or false' });
+  assert.deepEqual(f.store.get().offices?.hidden ?? [], []);
 });

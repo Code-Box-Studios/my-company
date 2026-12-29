@@ -320,3 +320,15 @@ test('JB changes and removes the instructions of a ticket the bots have, and the
   await f.store.update((st) => { st.tickets.abc123xyz = { id: 'abc123xyz', code: 'OE-1', title: 'A ticket', repo: 'oxygenrx-frontend', stage: 'queued', instructions: { text: 'Keep it small.', at: 5 } }; st.tickets.t9 = { id: 't9', code: 'OE-9', title: 'B', repo: 'oxygenrx-frontend', stage: 'queued' }; });
   const st = (await f.get('/api/state')).json(); assert.deepEqual(st.tickets.abc123xyz.instructions, { text: 'Keep it small.', at: 5 }); assert.equal(st.tickets.t9.instructions, null); assert.ok(st.features.includes('instructions')); // the page offers the box only to a company that knows it
 });
+
+test('JB hides an office through the office, the state marks it, and the bots\' own company is refused', async () => {
+  const f = await office(); const seen = []; f.dispatcher.on?.(() => {});
+  const r = await f.post('/api/office/hidden?id=cbs', { hidden: true }); assert.equal(r.status, 200); assert.deepEqual(r.json().office, { id: 'cbs', hidden: true });
+  let st = (await f.get('/api/state')).json(); assert.equal(st.offices.companies.find((c) => c.id === 'cbs').hidden, true); assert.equal(st.offices.companies.find((c) => c.id === 'browns').hidden, false); assert.ok(st.features.includes('hide-office'));
+  assert.equal((await f.post('/api/office/hidden?id=browns/oxygenrx-frontend', { hidden: true })).status, 200); st = (await f.get('/api/state')).json(); assert.equal(st.offices.companies[0].repos.find((x) => x.id === 'browns/oxygenrx-frontend').hidden, true);
+  assert.equal((await f.post('/api/queue?id=abc123xyz')).status, 200, 'a ticket of a hidden repo office is still given to the bots'); // hiding changes only what is drawn
+  const no = await f.post('/api/office/hidden?id=browns', { hidden: true }); assert.equal(no.status, 400); assert.match(no.json().why, /the bots live in Browns Office/);
+  for (const [url, body] of [['/api/office/hidden?id=cbs', {}], ['/api/office/hidden?id=cbs', { hidden: 'yes' }], ['/api/office/hidden?id=nope', { hidden: true }], ['/api/office/hidden?id=../x', { hidden: true }], ['/api/office/hidden', { hidden: true }]]) assert.equal((await f.post(url, body)).status, 400, url + JSON.stringify(body));
+  assert.equal((await f.post('/api/office/hidden?id=cbs', { hidden: false })).status, 200); assert.equal((await f.get('/api/state')).json().offices.companies.find((c) => c.id === 'cbs').hidden, false);
+  assert.equal((await f.get('/api/office/hidden?id=cbs')).status, 405);
+});

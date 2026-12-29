@@ -19,7 +19,7 @@ import { createLimitsPanel } from './limits-panel.js';
 import { createOffices } from './offices-dialog.js';
 import { avatar } from './avatar.js';
 import { createPick, chevron } from './pick.js';
-import { placeChoices, placeLabel } from './sidebar.js';
+import { shownOffices, hiddenCount, placeChoices, placeLabel } from './sidebar.js';
 
 const $ = (id) => document.getElementById(id);
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -151,7 +151,8 @@ const ICON = {
 function census(st) {
   const co = {}; const repo = {}; const add = (o, k) => { if (k) o[k] = (o[k] ?? 0) + 1; };
   for (const b of st?.staff ?? []) { if (b.status !== 'working') continue; const at = standOf(b, b.ticketId ? st.tickets?.[b.ticketId] : null, st.offices); add(co, at.company); add(repo, at.repo); }
-  for (const h of st?.hand ?? []) if (h.working) { add(co, h.office); add(repo, h.repo); }
+  const shown = new Set((st?.offices?.companies ?? []).map((c) => c.id)); // a session in an office JB hid is not counted
+  for (const h of st?.hand ?? []) if (h.working && shown.has(h.office)) { add(co, h.office); add(repo, h.repo); }
   return { co, repo };
 }
 
@@ -162,7 +163,7 @@ const EDIT_OFFICES = 'edit';
 const placeBtn = $('place-btn');
 createPick({
   trigger: placeBtn, label: 'Offices',
-  options: () => [...placeChoices(app.state?.offices, census(app.state)), { value: EDIT_OFFICES, label: 'Add, rename or remove an office…', action: true }],
+  options: () => [...placeChoices(app.state?.offices, census(app.state)), { value: EDIT_OFFICES, label: `Add, rename, hide or remove an office…${hiddenCount(app.state?.allOffices) ? ` (${hiddenCount(app.state.allOffices)} hidden)` : ''}`, action: true }],
   value: () => (pov.of ? '' : placeLabel(app.view, app.state?.offices).value),
   onPick: (v) => (v === EDIT_OFFICES ? offices.open() : setView(JSON.parse(v))),
 });
@@ -325,6 +326,8 @@ async function refresh() {
 const refreshSoon = () => { clearTimeout(soon); soon = setTimeout(refresh, 150); };
 
 function apply(st) {
+  // What JB hid is out of sight everywhere but in the Offices dialog, which lists every office.
+  st.allOffices = st.offices; st.offices = shownOffices(st.offices);
   app.state = st;
   // an office that is gone gives its view back
   const cos = st.offices?.companies ?? [];

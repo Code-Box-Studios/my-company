@@ -23,14 +23,25 @@ export function sidebarFor(view, offices, tickets, hand) {
   return { kind: 'tickets', title: 'My tickets', groups };
 }
 
-// The list the Offices dialog draws. Every placed office can be renamed; only what JB added can be removed.
+// The offices JB has not hidden: what the campus, the picker and the ticket list show. A hidden company takes its
+// repo offices out of sight with it.
+export function shownOffices(offices) {
+  if (!offices) return offices;
+  return { ...offices, companies: (offices.companies ?? []).filter((c) => !c.hidden).map((c) => ({ ...c, repos: (c.repos ?? []).filter((r) => !r.hidden) })) };
+}
+// How many offices are out of sight: each hidden company, and each hidden repo office of a company that shows.
+export const hiddenCount = (offices) => (offices?.companies ?? []).reduce((n, c) => n + (c.hidden ? 1 : (c.repos ?? []).filter((r) => r.hidden).length), 0);
+
+// The list the Offices dialog draws, of every office, hidden or not. Every placed office can be renamed; only what
+// JB added can be removed; every office but the one the bots live in can be hidden.
+// hidden: JB hid this one. unseen: it is out of sight, by itself or with its company.
 export function officeRows(offices) {
   const rows = [];
   for (const c of offices?.companies ?? []) {
-    rows.push({ id: c.id, name: c.name ?? c.id, kind: 'company', depth: 0, canRename: true, canRemove: !c.builtin, note: '', repos: (c.repos ?? []).length });
-    for (const r of c.repos ?? []) rows.push({ id: r.id, name: r.name ?? r.id, kind: 'repo', depth: 1, canRename: true, canRemove: !r.fromConfig, note: r.fromConfig ? 'from the config file' : '', repos: 0 });
+    rows.push({ id: c.id, name: c.name ?? c.id, kind: 'company', depth: 0, canRename: true, canRemove: !c.builtin, canHide: !c.home, hidden: Boolean(c.hidden), unseen: Boolean(c.hidden), note: '', repos: (c.repos ?? []).length });
+    for (const r of c.repos ?? []) rows.push({ id: r.id, name: r.name ?? r.id, kind: 'repo', depth: 1, canRename: true, canRemove: !r.fromConfig, canHide: true, hidden: Boolean(r.hidden), unseen: Boolean(r.hidden || c.hidden), note: r.fromConfig ? 'from the config file' : '', repos: 0 });
   }
-  for (const r of offices?.unplaced ?? []) rows.push({ id: r.id, name: r.name ?? r.id, kind: 'repo', depth: 0, canRename: false, canRemove: false, note: 'the config file names an office that does not exist', repos: 0 });
+  for (const r of offices?.unplaced ?? []) rows.push({ id: r.id, name: r.name ?? r.id, kind: 'repo', depth: 0, canRename: false, canRemove: false, canHide: false, hidden: false, unseen: false, note: 'the config file names an office that does not exist', repos: 0 });
   return rows;
 }
 
