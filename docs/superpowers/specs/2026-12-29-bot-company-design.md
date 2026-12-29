@@ -399,7 +399,7 @@ One file: repos (path, ClickUp list ids, office, Codex review on or off), the wo
 
 ### Failure handling
 
-- A turn that fails or runs out of time is tried once more by resuming its session. A second failure goes to the CEO door.
+- A turn that fails or runs out of time is tried once more by resuming its session, and is told when the clock ended the try before. A second failure goes to the CEO door.
 - Only one Dispatcher runs: it takes a lock on the state folder before anything else. The Dispatcher restarting: runs it left behind are found by the attempt id in their environment, never by a process id alone, and stopped; state is rebuilt from the state file, and each ticket's stage is proved again from git, `gh` and ClickUp before anything acts. Interrupted turns resume from their sessions.
 - A ClickUp read failing: the office keeps the last list and shows its age.
 - Every outward action is written to the event log before and after it runs.
@@ -475,6 +475,9 @@ JB has not confirmed any of these:
 - A new ticket is announced, not started. JB still chooses.
 - An approval for qa is acted on for hand-made tickets too, when the branch is unambiguous. A `qa failed` on a hand-made ticket is announced, not started.
 - Each branch engineer keeps one conversation per repo.
+- Lean flow (2026-12-29, from JB's "solidy our flow so that agents dont waste tokens"; plan `docs/superpowers/plans/2026-12-29-lean-flow.md`): the Senior and the Junior keep one conversation for a ticket. The TA/QA goes on in its conversation only for the same step and the same plan or commit. It then hears what has changed since, and does only what is missing. For new work it starts a new conversation with its last verdict. This narrows "a ticket is a file" above for the TA/QA.
+- Lean flow, JB's words: what JB answered at the door and wrote in the chat of a ticket reaches every conversation of that ticket once. What he said on a card about one plan or one commit is an instruction for that one, and history for a later one. A button that only let the company go on (try again, carry on) is not passed on, unless he wrote something with it.
+- Lean flow, tests: a bot runs the whole suite at most once in a turn and repeats only files that failed. `npm run usage` lists what each turn used; nothing in the company decides by it.
 - A model or effort change applies from the bot's next turn, not the running one. Until JB sets one, a bot uses the default of his own Claude or Codex.
 - `deployed on qa` is set by the QA branch engineer.
 - New ticket worktrees go in the company's own folder. An adopted branch is worked on where it is already checked out, only when that worktree is clean and unused.

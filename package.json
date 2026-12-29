@@ -9,6 +9,7 @@
     "test": "node --test --test-timeout=120000 \"test/*.test.mjs\"",
     "start": "node src/main.mjs",
     "proofs": "node proofs/run-all.mjs",
-    "demo": "node src/main.mjs --demo"
+    "demo": "node src/main.mjs --demo",
+    "usage": "node scripts/usage.mjs"
   }
 }
