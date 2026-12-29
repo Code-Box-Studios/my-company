@@ -17,7 +17,28 @@ const no = (why, more = {}) => ({ ok: false, why, ...more });
 const last = (text, n = 6) => String(text ?? '').trim().split('\n').slice(-n).join('\n').trim();
 // The part of git's words that says something to JB: what the server said, else what git said.
 const words = (err) => { const said = String(err).split('\n').filter((l) => l.startsWith('remote:')).map((l) => l.slice(7).trim()).filter(Boolean); return said.length ? said.join(' ').slice(0, 600) : last(err).slice(0, 600); };
+const FILE = ['100644', '100755']; // the modes of a regular file
+export const SOLVABLE = ['Auto-merging', 'CONFLICT (contents)']; // what git says of a merge that a bot may finish
+
+// The solution of a merge's conflicts: which entries it was made for, and what stands there in the end. It is bound to
+// JB's approval by its identity, so it names files by their content and never by where they lie on this PC.
+// entry = { mode, blob } | null, not there. solution = { files: { [path]: { from: [base, development, ticket], to } },
+// extra: { [path]: { from: the entry in the automatic merge, to } } }
+const entry = (e) => (e ? [e.mode, e.blob] : null); const alike = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+export function solutionId(s) {
+  if (!s) return null; const part = (all, of) => Object.keys(all ?? {}).sort().map((name) => [name, ...of(all[name])]);
+  return crypto.createHash('sha256').update(JSON.stringify([part(s.files, (f) => [f.from.map(entry), entry(f.to)]), part(s.extra, (f) => [entry(f.from), entry(f.to)])])).digest('hex');
+}
 const goodName = (n) => typeof n === 'string' && n.length < 200 && /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(n) && !/\.\.|\/\/|\/\.|\.lock(\/|$)|[/.]$/.test(n);
+
+// The answer of `git merge-tree -z --messages`: the tree, then each conflicted path with its entries, then an empty
+// field, then git's records, each with the paths it is about, its kind and its sentence. → null when it is not one
+function readMerge(out) {
+  const f = out.split('\0'); const tree = f[0]; if (!SHA.test(tree)) return null; const stages = new Map(); const types = []; let i = 1;
+  for (; i < f.length && f[i] !== ''; i += 1) { const m = /^(\d{6}) ([0-9a-f]{40}) ([123])\t([\s\S]+)$/.exec(f[i]); if (!m) return null; if (!stages.has(m[4])) stages.set(m[4], [null, null, null]); stages.get(m[4])[m[3] - 1] = { mode: m[1], blob: m[2] }; }
+  for (i += 1; i < f.length - 1;) { const n = Number(f[i]); if (!/^\d+$/.test(f[i]) || i + n + 2 >= f.length) return null; types.push({ type: f[i + n + 1], paths: f.slice(i + 1, i + n + 1) }); i += n + 3; }
+  return { tree, conflicts: [...stages.keys()], stages: Object.fromEntries(stages), types };
+}
 
 // May this write happen at all? Only a ticket's own branch, and `development`, and only what JB approved.
 // → null | why not
@@ -28,6 +49,7 @@ export function mayWrite({ ticket, name, sha, expected, parents, approved, now }
   if (branch !== approved.branch) return 'the branch is not the one you approved';
   if (!goodName(branch) || REFUSED.test(branch)) return `the company never writes to a branch called ${branch}`;
   if (!ticket.code || !holdsCode(branch, ticket.code)) return `the branch ${branch} does not carry the code ${ticket.code}`;
+  if (solutionId(approved.solution) !== (approved.sid ?? null)) return 'the solution of the conflicts is not the one you approved';
   if (!SHA.test(approved.work ?? '') || !SHA.test(sha ?? '') || (expected !== null && !SHA.test(expected ?? ''))) return 'a commit is not named in full';
   if (name === branch) return sha === approved.work ? null : 'the commit is not the one you approved';
   if (name !== TARGET) return `the company never writes to a branch called ${name}`;
@@ -38,8 +60,9 @@ export function mayWrite({ ticket, name, sha, expected, parents, approved, now }
 // before(args): for the tests, called before each git command; what it returns, if anything, is the command's result.
 export function createMerge({ stateDir, limitMs = 120_000, before = null, env: given = process.env }) {
   const clean = { ...Object.fromEntries(KEEP.filter((k) => given[k] != null).map((k) => [k, given[k]])), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_ATTR_NOSYSTEM: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -oBatchMode=yes', LC_ALL: 'C' };
-  const run = (dir, args, { env = clean, max = 64 * 1024 * 1024 } = {}) => new Promise((resolve) => {
-    const kid = spawn('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.attributesFile=/dev/null', ...args], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  const run = (dir, args, { env = clean, max = 64 * 1024 * 1024, input = null } = {}) => new Promise((resolve) => {
+    const kid = spawn('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.attributesFile=/dev/null', ...args], { cwd: dir, env, stdio: [input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'], detached: true });
+    if (input != null) { kid.stdin.on('error', () => { /* git ended first, and its exit status says why */ }); kid.stdin.end(input); }
     const out = []; const err = []; let size = 0; let cut = null;
     const stop = (why) => { cut ??= why; try { process.kill(-kid.pid, 'SIGKILL'); } catch { /* it ended by itself */ } };
     const clock = setTimeout(() => stop(`no answer in ${Math.round(limitMs / 1000)} seconds`), limitMs);
@@ -115,23 +138,50 @@ export function createMerge({ stateDir, limitMs = 120_000, before = null, env: g
 
   // The attributes come from `development` alone, so the branch does not choose how it is merged.
   async function preview(at, { development, tip }) {
-    const r = await git(at, [`--attr-source=${development}`, 'merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', development, tip]);
-    const [tree, ...names] = r.out.split('\0'); if ((r.code !== 0 && r.code !== 1) || !SHA.test(tree)) return no(`the merge could not be tried: ${last(r.err)}`);
-    return { ok: true, clean: r.code === 0, tree, conflicts: r.code === 0 ? [] : names.filter(Boolean) };
+    const r = await git(at, [`--attr-source=${development}`, 'merge-tree', '--write-tree', '-z', '--messages', development, tip]);
+    const said = r.code === 0 || r.code === 1 ? readMerge(r.out) : null; if (!said) return no(`the merge could not be tried: ${last(r.err)}`);
+    return { ok: true, clean: r.code === 0, ...said };
   }
 
-  async function makeMerge(at, { development, tip, branch }) {
-    const p = await preview(at, { development, tip }); if (!p.ok) return p; if (!p.clean) return no('it does not merge without conflicts', { conflicts: p.conflicts });
+  // What stands at these paths of a tree. A name is a name and no pattern.
+  async function entriesOf(at, tree, names) {
+    const r = names.length ? await git(at, ['--literal-pathspecs', 'ls-tree', '-z', tree, '--', ...names]) : { ok: true, out: '' }; if (!r.ok) return null;
+    const there = new Map(r.out.split('\0').filter(Boolean).map((l) => { const m = /^(\d{6}) \w+ ([0-9a-f]{40})\t([\s\S]*)$/.exec(l); return [m[3], [m[1], m[2]]]; })); return names.map((n) => there.get(n) ?? null);
+  }
+
+  // The files of the merge: the automatic ones, and in the place of its conflicts the solution, when there is one.
+  // → { ok, tree } | { ok: false, why, conflicts } without a solution | { ok: false, stale: true, why }, the solution
+  // was made for something else than what is merged now
+  async function applied(at, { development, tip, solution = null }) {
+    const p = await preview(at, { development, tip }); if (!p.ok) return p; if (!solution) return p.clean ? { ok: true, tree: p.tree } : no('it does not merge without conflicts', { conflicts: p.conflicts });
+    const stale = (why) => no(why, { stale: true }); const files = Object.entries(solution.files ?? {}); const extra = Object.entries(solution.extra ?? {}); const all = [...files, ...extra]; const names = all.map(([n]) => n);
+    if (p.types.some((x) => !SOLVABLE.includes(x.type)) || !alike(files.map(([n]) => n).sort(), [...p.conflicts].sort())) return stale('other files conflict now');
+    for (const [n, f] of files) if (!alike(f.from.map(entry), p.stages[n].map(entry))) return stale(`${n} has changed since it was solved`);
+    const auto = await entriesOf(at, p.tree, extra.map(([n]) => n)); if (!auto) return no('the merged files could not be read'); for (const [i, [n, f]] of extra.entries()) if (!alike(entry(f.from), auto[i])) return stale(`${n} has changed since the conflicts were solved`);
+    if (all.some(([, f]) => f.to !== null && !(FILE.includes(f.to?.mode) && SHA.test(f.to.blob ?? '')))) return no('the solution holds something that is not a file');
+    for (const [n, f] of all) if (f.to && (await line(at, ['cat-file', '-t', f.to.blob])) !== 'blob') return stale(`the solved ${n} is not on this PC any more`);
+    // Laid over the automatic merge in an index of its own, and read back: these paths, and no other one.
+    const index = path.join(at.dir, `index.${crypto.randomUUID()}`); const env = { ...clean, GIT_INDEX_FILE: index };
+    try {
+      for (const [args, input] of [[['read-tree', p.tree]], [['update-index', '-z', '--index-info'], all.map(([n, f]) => `${f.to?.mode ?? '0'} ${f.to?.blob ?? '0'.repeat(40)}\t${n}\0`).join('')]]) { const r = await git(at, args, { env, input }); if (!r.ok) return no(`the solution could not be laid over the merge: ${last(r.err)}`); }
+      const w = await git(at, ['write-tree'], { env }); const tree = w.out.trim(); if (!w.ok) return no(`the merged files could not be written down: ${last(w.err)}`);
+      const moved = await git(at, ['diff-tree', '-r', '-z', '--no-renames', '--name-only', p.tree, tree]); const now = await entriesOf(at, tree, names);
+      return moved.ok && now && moved.out.split('\0').filter(Boolean).every((n) => names.includes(n)) && alike(now, all.map(([, f]) => entry(f.to))) ? { ok: true, tree } : no('the solution does not fit into the merged files');
+    } finally { for (const f of [index, `${index}.lock`]) fs.rmSync(f, { force: true }); }
+  }
+
+  async function makeMerge(at, { development, tip, branch, solution = null }) {
+    const p = await applied(at, { development, tip, solution }); if (!p.ok) return p;
     const by = Object.fromEntries(['AUTHOR', 'COMMITTER'].flatMap((k) => [[`GIT_${k}_NAME`, at.who.name], [`GIT_${k}_EMAIL`, at.who.email]]));
     const r = await git(at, ['commit-tree', p.tree, '-p', development, '-p', tip, '-m', `Merge branch '${branch}' into ${TARGET}`], { env: { ...clean, ...by } });
     return r.ok ? { ok: true, sha: r.out.trim() } : no(`the merge commit could not be made: ${last(r.err)}`);
   }
 
-  // Is the commit exactly the merge of these two, with nothing added? → null | why not
-  async function impure(at, { sha, expected, work }) {
+  // Is the commit exactly the merge of these two, with the approved solution of its conflicts and nothing added? → null | why not
+  async function impure(at, { sha, expected, work, solution = null }) {
     const said = await line(at, ['rev-list', '--parents', '-1', sha]); if (said !== `${sha} ${expected} ${work}`) return `the merge is not made of ${TARGET} and the commit you approved`;
-    const p = await preview(at, { development: expected, tip: work }); const tree = await line(at, ['rev-parse', `${sha}^{tree}`]);
-    return p.ok && p.clean && p.tree === tree ? null : 'the merge holds something else than the two that were merged';
+    const p = await applied(at, { development: expected, tip: work, solution }); const tree = await line(at, ['rev-parse', `${sha}^{tree}`]);
+    return p.ok && p.tree === tree ? null : solution ? 'the merge holds something else than the two that were merged and the solution you approved' : 'the merge holds something else than the two that were merged';
   }
 
   // What became of a write? Only the address can say. unknown: nothing may be concluded, ask again.
@@ -151,7 +201,7 @@ export function createMerge({ stateDir, limitMs = 120_000, before = null, env: g
     const { name, sha, expected, approved, ticket } = plan; const stop = (why) => ({ outcome: 'not written', why, tip: null, refused: true, moved: false });
     const wrong = elsewhere(await origin(at.repo), at.url); if (wrong) return stop(wrong);
     const parents = (await line(at, ['rev-list', '--parents', '-1', sha]))?.split(' ').slice(1) ?? [];
-    const why = mayWrite({ ticket, name, sha, expected, parents, approved, now: { repo: at.repo, url: at.url, branch: ticket?.branch } }) ?? (name === TARGET ? await impure(at, { sha, expected, work: approved.work }) : null); if (why) return stop(why);
+    const why = mayWrite({ ticket, name, sha, expected, parents, approved, now: { repo: at.repo, url: at.url, branch: ticket?.branch } }) ?? (name === TARGET ? await impure(at, { sha, expected, work: approved.work, solution: approved.solution }) : null); if (why) return stop(why);
     if (expected && !(await git(at, ['merge-base', '--is-ancestor', expected, sha])).ok) return { ...stop('it would write over commits at the address'), moved: true };
     // The lease makes the server compare the old tip in the moment of the change; the line above makes the new one hold it.
     // The merge goes out only while the ticket's branch at the address is the commit it is made of. For a branch that
@@ -164,5 +214,5 @@ export function createMerge({ stateDir, limitMs = 120_000, before = null, env: g
     return { outcome: 'not written', tip: end.tip, moved, refused: !moved && /^!\t.*\[(remote )?rejected\]/m.test(push.out), why: moved ? 'the branch moved in the meantime' : push.ok ? 'the push was taken, but the branch did not change' : words(push.err) };
   }
 
-  return { place, reach, fetchTips, tipOf, preview, makeMerge, impure, settle, write, git };
+  return { place, reach, fetchTips, tipOf, preview, applied, entriesOf, makeMerge, impure, settle, write, git };
 }

@@ -6,15 +6,16 @@ import fs from 'node:fs';
 import * as realGit from './git.mjs';
 import { actOf, landCard } from './asks.mjs';
 import { find, raiseIn } from './door.mjs';
-import { TARGET } from './merge.mjs';
+import { TARGET, solutionId } from './merge.mjs';
 import { MERGED } from './status.mjs';
 
 const WAITS = [1, 2, 5, 15].map((m) => m * 60_000); // after GitHub or ClickUp did not answer
 const MOVES = 3; // how often development may move under the merge before JB is told
 const OPEN_FOR = ['dev review', 'ready for qa']; // the statuses in which a ticket may be merged
 const norm = (s) => String(s ?? '').trim().toLowerCase();
-const same = (a, b) => ['repo', 'url', 'branch', 'work'].every((k) => a?.[k] != null && a[k] === b?.[k]) && JSON.stringify(a.commits) === JSON.stringify(b.commits);
-const approvedOf = (of) => (of ? { repo: of.repo, url: of.url, branch: of.branch, work: of.work, commits: of.commits, against: of.against, trunk: of.trunk } : null);
+const same = (a, b) => ['repo', 'url', 'branch', 'work'].every((k) => a?.[k] != null && a[k] === b?.[k]) && JSON.stringify(a.commits) === JSON.stringify(b.commits)
+  && [a, b].every((x) => solutionId(x.solution) === (x.sid ?? null)) && (a.sid ?? null) === (b.sid ?? null);
+const approvedOf = (of) => (of ? { repo: of.repo, url: of.url, branch: of.branch, work: of.work, commits: of.commits, against: of.against, trunk: of.trunk, solution: of.solution ?? null, sid: of.sid ?? null } : null);
 
 const sameAt = (a, b) => Boolean(a && b) && a.repo === b.repo && a.url === b.url; const atOf = (at) => ({ repo: at.repo, url: at.url });
 export const landOf = (cfg, t) => cfg.repos.find((r) => r.name === t?.repo)?.land ?? null;
@@ -225,7 +226,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
       const stop = await send(t, at, { ...plan, name: ap.branch, sha: ap.work, expected: f.remote }); if (stop) return stop;
       if (stopped) return 'wait';
     }
-    const m = await merge.makeMerge(at, { development: f.development, tip: ap.work, branch: ap.branch }); if (!m.ok) return m.conflicts ? anew(t) : later(t, m.why);
+    const m = await merge.makeMerge(at, { development: f.development, tip: ap.work, branch: ap.branch, solution: ap.solution }); if (!m.ok) return m.conflicts || m.stale ? anew(t) : later(t, m.why);
     const stop = await send(t, at, { ...plan, name: TARGET, sha: m.sha, expected: f.development }); if (stop) return stop;
     return 'again'; // the next round reads development again, finds the commit in it, and ends the ticket
   }

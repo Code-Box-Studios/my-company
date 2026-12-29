@@ -3,6 +3,7 @@
 // whose commits these are; `against`, the tip of development when JB was asked, says what development gets.
 import path from 'node:path';
 import { holdsKey } from './runner/events.mjs';
+import { SOLVABLE } from './merge.mjs';
 
 const DEPS = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package-lock.json', 'yarn.lock']; const MANIFESTS = ['package.json', 'pnpm-workspace.yaml'];
 const called = (list, name) => list.includes(path.posix.basename(name)) && !/(^|\/)node_modules\//.test(name);
@@ -84,8 +85,12 @@ export function createWork(merge) {
     }
     for (const [name, sha] of hidden) out.push(`Commit ${sha} holds ${name}, a file that belongs on this PC only.`);
     for (const [name, sha] of keys) if (!hidden.has(name)) out.push(`Commit ${sha} puts something that looks like a secret key into ${name}.`);
-    const { tree, clean } = await merged(at, { against, tip }); if (!clean) return out;
-    const deps = (await names(at, ['diff'], [against, tree])).filter((n) => called(DEPS, n));
+    const { tree, clean } = await merged(at, { against, tip }); return clean ? [...out, ...await packages(at, { against, tree, published })] : out;
+  }
+
+  // What the merged files do to the dependencies, in JB's words.
+  async function packages(at, { against, tree, published }) {
+    const out = []; const deps = (await names(at, ['diff'], [against, tree])).filter((n) => called(DEPS, n));
     if (deps.length) out.push(`It changes dependencies (${deps.join(', ')}). Whether ${published.length ? published.join(', ') : 'a new version'} is published cannot be checked here.`);
     // Every manifest of the merged files, also one of a package in the repository's own workspace.
     for (const file of published.length ? (await lines(at, ['ls-tree', '-r', '-z', '--name-only', tree])).split('\0').filter((n) => called(MANIFESTS, n)) : []) {
@@ -95,5 +100,31 @@ export function createWork(merge) {
     return out;
   }
 
-  return { ownLine, extraOf, commitsOf, gainOf, diffOf, problems };
+  // Why the bot does not get this conflict, as a sentence for JB. null: it does. Only files that both sides changed or
+  // both added, with text in them, that are no matter of keys or of what is installed.
+  // preview: what merge.preview() said of it. depFiles: what the install of this repository reads.
+  async function unsolvable(at, { preview, development, depFiles = [] }) {
+    for (const [name, [, ...sides]] of Object.entries(preview.stages)) {
+      if (sides.some((e) => e?.mode === '120000')) return `${name} is a link.`; if (sides.some((e) => e?.mode === '160000')) return `${name} is a repository of its own.`;
+      if (sides.every(Boolean) && sides[0].mode !== sides[1].mode) return `${name} may be run as a program on one side only.`;
+      if (isPrivate(name)) return `${name} is a file that belongs on this PC only.`; if (called([...DEPS, ...MANIFESTS], name)) return `${name} says which dependencies there are, and both sides changed it.`;
+    }
+    const odd = preview.types.find((x) => !SOLVABLE.includes(x.type)); if (odd) return odd.type === 'CONFLICT (binary)' ? `${odd.paths[0]} is not a text file.` : `${odd.paths[0] ?? 'A file'} was renamed, moved or deleted, or is another kind of file on one side.`;
+    const gone = Object.entries(preview.stages).find(([, [, a, b]]) => !a || !b); if (gone) return `${gone[0]} was renamed, moved or deleted on one side.`; if (!preview.conflicts.length) return 'Git does not say which file it is about.';
+    const deps = depFiles.length ? await names(at, ['--literal-pathspecs', 'diff'], [development, preview.tree, '--', ...depFiles]) : []; return deps.length ? `The ticket changes ${deps.join(', ')}, which decides what packages are installed.` : null;
+  }
+
+  // What is wrong with the files that would be sent, solution included. The commits were looked at by problems(); this
+  // looks at what nobody committed yet.
+  async function candidate(at, { development, tree, solution, published = [] }) {
+    const text = async (e) => (e ? lines(at, ['cat-file', 'blob', e.blob]) : ''); const out = [];
+    for (const [name, f] of [...Object.entries(solution.files), ...Object.entries(solution.extra ?? {})]) {
+      if (!f.to) continue; if (isPrivate(name)) { out.push(`The solution holds ${name}, a file that belongs on this PC only.`); continue; }
+      const before = new Set(); for (const e of Array.isArray(f.from) ? f.from.slice(1) : [f.from]) for (const l of (await text(e)).split('\n')) before.add(l);
+      if ((await text(f.to)).split('\n').some((l) => holdsKey(l) && !before.has(l))) out.push(`The solution puts something that looks like a secret key into ${name}.`);
+    }
+    return [...out, ...await packages(at, { against: development, tree, published })];
+  }
+
+  return { unsolvable, candidate, ownLine, extraOf, commitsOf, gainOf, diffOf, problems };
 }
