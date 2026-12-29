@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sidebarFor, officeRows, placeChoices, placeLabel, shownOffices, hiddenCount } from '../office/js/sidebar.js';
+import { sidebarFor, officeRows, placeChoices, placeLabel, shownOffices, hiddenCount, hiddenWords } from '../office/js/sidebar.js';
 import { limitRows, limitsAfter } from '../office/js/limits.js';
 import { codeHtml } from '../office/js/code.js';
 import { ceoScreen, displayName, shortName, dutyOf } from '../office/js/ceo-screen.js';
@@ -102,4 +102,11 @@ test('an office JB hid is out of the campus, the picker and the ticket list, and
 test('the offices dialog lists every office, says which are out of sight, and offers Hide for all but the bots\' own company', () => {
   const rows = officeRows(SOME_HIDDEN);
   assert.deepEqual(rows.map((r) => [r.id, r.canHide, r.hidden, r.unseen]), [['browns', false, false, false], ['browns/fe', true, false, false], ['browns/sched', true, true, true], ['cbs', true, true, true], ['cbs/site', true, false, true], ['cbs/shop', true, true, true], ['co-acme', true, false, false], ['unplaced/x', false, false, false]]);
+});
+
+test('what the dialog says after hiding is true of the ticket list: a company takes its tickets out, a repo office leaves them with its company', () => {
+  const rows = officeRows(SOME_HIDDEN); const repo = rows.find((r) => r.kind === 'repo' && r.depth === 1); const company = rows.find((r) => r.kind === 'company');
+  assert.equal(repo.company, 'Browns Office'); assert.match(hiddenWords(repo), /Its tickets stay in the list of Browns Office\./); assert.doesNotMatch(hiddenWords(repo), /out of the list/);
+  assert.match(hiddenWords(company), /its tickets are out of the list/); assert.match(hiddenWords(null), /out of the office picker/);
+  for (const r of [repo, company]) assert.match(hiddenWords(r), /Nothing was removed, and "Show" brings it back\.$/);
 });

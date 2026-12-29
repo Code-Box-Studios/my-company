@@ -26,7 +26,7 @@ const hex = (c) => /^#[0-9a-f]{3,8}$/i.test(c || '');
 const clickup = (t, id) => (/^https:\/\/app\.clickup\.com\//.test(t?.url ?? '') ? t.url : `https://app.clickup.com/t/${encodeURIComponent(id)}`);
 
 export function createTicketDetail({ el, app }) {
-  let id = null; let data = null; let reading = false; let failed = ''; let hint = null; let older = false; let pics = []; let asked = null; let note = ''; let from = null; let doing = null; let did = '';
+  let id = null; let data = null; let reading = false; let failed = ''; let hint = null; let older = false; let pics = []; let asked = null; let note = ''; let from = null; let doing = null; let did = ''; let opened = 0; // counts every opening and closing: an answer that comes back to a later viewer changes nothing in it
   // noRoom: why the PC had no room to read the ticket from ClickUp. Such a read is tried again by itself.
   let noRoom = ''; let retry = null; const RETRY_MS = 15000;
   const stopRetry = () => { clearTimeout(retry); retry = null; };
@@ -44,7 +44,7 @@ export function createTicketDetail({ el, app }) {
 
   const rowOf = () => app.tickets?.rows?.find((r) => r.id === id) ?? null;
 
-  function close() { if (!id) return; stopRetry(); noRoom = ''; composing = false; later = false; id = null; data = null; el.hidden = true; app.ticketChanged(null); from?.focus?.({ preventScroll: true }); from = null; }
+  function close() { if (!id) return; opened += 1; stopRetry(); noRoom = ''; composing = false; later = false; id = null; data = null; el.hidden = true; app.ticketChanged(null); from?.focus?.({ preventScroll: true }); from = null; }
 
   async function read() {
     if (reading) return;
@@ -63,7 +63,7 @@ export function createTicketDetail({ el, app }) {
   }
 
   async function open(next, more = null) {
-    if (next !== id) { older = false; asked = null; note = ''; did = ''; doing = null; pics = []; composing = false; later = false; from = from ?? document.activeElement; }
+    if (next !== id) { opened += 1; older = false; asked = null; note = ''; did = ''; doing = null; pics = []; composing = false; later = false; from = from ?? document.activeElement; }
     stopRetry(); noRoom = '';
     id = next; hint = more; data = null; failed = ''; reading = false; el.hidden = false; app.ticketChanged(id); render();
     const want = id; const [saved, shots] = await Promise.all([get(`/api/ticket?${q({ id })}`), get(`/api/ticket/pictures?${q({ id })}`)]);
@@ -173,12 +173,12 @@ export function createTicketDetail({ el, app }) {
   // An answer belongs to the ticket it was asked for. If JB has gone on to another ticket meanwhile, nothing of it
   // is shown in the one he reads now.
   async function queue(repo) {
-    if (doing) return; const of = id; const b = box(); note = ''; did = ''; doing = 'queue'; render();
+    if (doing) return; const of = id; const view = opened; const b = box(); const sent = drafts.get(of); note = ''; did = ''; doing = 'queue'; render();
     const r = await post(`/api/queue?${q({ id: of, repo })}`, b ? { instructions: b.value } : undefined);
-    if (r.ok) drafts.delete(of); // the company has the words now
-    if (id !== of) { if (r.ok) app.refresh(); return; }
+    if (r.ok && drafts.get(of) === sent) drafts.delete(of); // the company has the words now; what JB wrote after he sent them stays his draft
+    if (id !== of || opened !== view) { if (r.ok) app.refresh(); return; }
     if (r.ok) {
-      asked = null; await app.refresh(); if (id !== of) return;
+      asked = null; await app.refresh(); if (id !== of || opened !== view) return;
       did = `Done: the bots have ${r.data?.code ?? 'this ticket'} now. Follow it to watch it go from bot to bot.`; // where it stands is the line under this one, which stays live
     } else if (r.choices?.length) asked = { why: r.why, choices: r.choices }; else { asked = null; note = `Not queued: ${r.why}`; }
     doing = null; render(); el.querySelector('.td-foot button:not([disabled])')?.focus({ preventScroll: true });
@@ -187,12 +187,12 @@ export function createTicketDetail({ el, app }) {
   // JB changes his instructions for a ticket the bots have. An empty box removes them.
   async function saveInstructions() {
     if (doing) return; const of = id; const b = box(); if (!b || b.mode !== 'save' || !b.changed) return;
-    const text = b.value.trim(); note = ''; did = ''; doing = 'save'; render();
+    const view = opened; const sent = drafts.get(of); const text = b.value.trim(); note = ''; did = ''; doing = 'save'; render();
     const r = await post(`/api/ticket/instructions?${q({ id: of })}`, { text });
-    if (r.ok) drafts.delete(of);
-    if (id !== of) { if (r.ok) app.refresh(); return; }
+    if (r.ok && drafts.get(of) === sent) drafts.delete(of); // only the words that were sent: a draft written since stays
+    if (id !== of || opened !== view) { if (r.ok) app.refresh(); return; }
     if (r.ok) {
-      await app.refresh(); if (id !== of) return;
+      await app.refresh(); if (id !== of || opened !== view) return;
       did = !text ? 'Instructions removed. The next turn starts without them.' : r.data?.running ? 'Saved. The bot that works on it now goes on with what it was told; the next turn gets these.' : 'Saved. The next bot that works on it reads them.';
     } else note = `Not saved: ${r.why}`;
     doing = null; render(); (el.querySelector('[data-instr]') ?? el.querySelector('.td-foot button:not([disabled])'))?.focus({ preventScroll: true });

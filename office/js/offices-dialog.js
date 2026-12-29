@@ -1,7 +1,7 @@
 // The Offices dialog: the companies and their repo offices, renamed in place, hidden and shown again, removed with
 // one more press, and a form to add one. It lists every office, also the hidden ones. A name is shown with textContent only; what the server refuses is said in a live region.
 import { post, del, q } from './api.js';
-import { officeRows } from './sidebar.js';
+import { officeRows, hiddenWords } from './sidebar.js';
 import { pickField } from './pick.js';
 
 export function createOffices({ dialog, opener, app }) {
@@ -81,9 +81,9 @@ export function createOffices({ dialog, opener, app }) {
     if (act === 'remove') { asking = id; editing = null; errs.delete(id); return render(); }
     if (act === 'cancel') return giveUp();
     if (act === 'hide' || act === 'show') {
-      const hidden = act === 'hide'; b.disabled = true; const r = await post(`/api/office/hidden?${q({ id })}`, { hidden });
+      const hidden = act === 'hide'; const row = officeRows(app.state?.allOffices ?? app.state?.offices).find((x) => x.id === id); b.disabled = true; const r = await post(`/api/office/hidden?${q({ id })}`, { hidden });
       if (!r.ok) { errs.set(id, `Not ${hidden ? 'hidden' : 'shown'}: ${r.why}`); drawn = null; return render(); }
-      errs.delete(id); await changed(); render(); said.textContent = hidden ? 'Hidden. It is off the campus and out of the lists; nothing was removed, and "Show" brings it back.' : 'It is back on the campus.';
+      errs.delete(id); await changed(); render(); said.textContent = hidden ? hiddenWords(row) : 'It is back on the campus.';
       return (rowsEl.querySelector(`.orow[data-id="${CSS.escape(id)}"] [data-act="${hidden ? 'show' : 'hide'}"]`) ?? form.elements.name).focus();
     }
     if (act === 'remove-yes') {

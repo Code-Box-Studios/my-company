@@ -39,11 +39,18 @@ export function officeRows(offices) {
   const rows = [];
   for (const c of offices?.companies ?? []) {
     rows.push({ id: c.id, name: c.name ?? c.id, kind: 'company', depth: 0, canRename: true, canRemove: !c.builtin, canHide: !c.home, hidden: Boolean(c.hidden), unseen: Boolean(c.hidden), note: '', repos: (c.repos ?? []).length });
-    for (const r of c.repos ?? []) rows.push({ id: r.id, name: r.name ?? r.id, kind: 'repo', depth: 1, canRename: true, canRemove: !r.fromConfig, canHide: true, hidden: Boolean(r.hidden), unseen: Boolean(r.hidden || c.hidden), note: r.fromConfig ? 'from the config file' : '', repos: 0 });
+    for (const r of c.repos ?? []) rows.push({ id: r.id, name: r.name ?? r.id, kind: 'repo', depth: 1, company: c.name ?? c.id, canRename: true, canRemove: !r.fromConfig, canHide: true, hidden: Boolean(r.hidden), unseen: Boolean(r.hidden || c.hidden), note: r.fromConfig ? 'from the config file' : '', repos: 0 });
   }
   for (const r of offices?.unplaced ?? []) rows.push({ id: r.id, name: r.name ?? r.id, kind: 'repo', depth: 0, canRename: false, canRemove: false, canHide: false, hidden: false, unseen: false, note: 'the config file names an office that does not exist', repos: 0 });
   return rows;
 }
+
+// What the dialog says when an office was hidden. A hidden company takes its tickets out of the list. A hidden repo
+// office does not: the tickets are its company's, and a ticket of JB's never leaves his list because a room is out of
+// sight.
+export const hiddenWords = (row) => (row?.kind === 'repo'
+  ? `Hidden. It is off the campus and out of the office picker. Its tickets stay in the list of ${row.company || 'its company'}. Nothing was removed, and "Show" brings it back.`
+  : 'Hidden. It is off the campus and out of the office picker, and its tickets are out of the list. Nothing was removed, and "Show" brings it back.');
 
 // The offices JB can go to, for the picker in the views bar: each company, and under it its repo offices. `busy`
 // counts who works where ({ co: { id: n }, repo: { id: n } }). The value of a row is its view, as JSON.

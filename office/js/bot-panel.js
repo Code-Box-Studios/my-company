@@ -151,12 +151,15 @@ export function createBotPanel({ el, app }) {
   }
   function hide() { clearInterval(timer); clearTimeout(soon); timer = null; if (id) app.onBotData?.(id, null); id = null; data = null; delete el.dataset.bot; el.classList.remove('bot'); modelF?.destroy(); effortF?.destroy(); modelF = null; effortF = null; }
 
+  let sending = false; // a chat message is on its way
   el.addEventListener('input', (e) => { if (e.target.closest('[data-set]') && e.target.name) dirty.add(e.target.name); });
   el.addEventListener('submit', async (e) => {
     if (!id) return; e.preventDefault(); say(''); const of = id; // an answer for a bot JB has left is not shown on the next one
     if (e.target.matches('[data-say]')) {
+      if (sending) return; // one message for one Enter, however long the key is held and however slow the answer
       const box = e.target.querySelector('textarea'); const text = box.value.trim(); if (!text) return say('Write something first.');
-      const r = await post('/api/chat', { bot: of, text }); if (id !== of) return app.refresh();
+      sending = true; let r; try { r = await post('/api/chat', { bot: of, text }); } finally { sending = false; }
+      if (id !== of) return app.refresh();
       if (r.ok) { box.value = ''; say(r.data?.why ? `Sent. It waits: ${r.data.why}.` : HOW[r.data?.how] ?? 'Sent.'); app.refresh(); await load(); $('.bp-body').scrollTop = $('.bp-body').scrollHeight; } else say(`Not sent: ${r.why}`);
     } else if (e.target.matches('[data-set]')) {
       const b = data?.bot ?? {}; const f = e.target.elements; const body = {};
@@ -171,7 +174,7 @@ export function createBotPanel({ el, app }) {
   });
   // Enter sends the message, Shift+Enter makes a new line. An Enter that only picks a word while writing with an
   // input method (Japanese, Chinese, Korean) sends nothing.
-  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing && e.keyCode !== 229 && e.target.matches('[data-say] textarea')) { e.preventDefault(); e.target.form.requestSubmit(); } });
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing && e.keyCode !== 229 && e.target.matches('[data-say] textarea')) { e.preventDefault(); if (!e.repeat) e.target.form.requestSubmit(); } });
   el.addEventListener('click', async (e) => {
     if (!id) return; const of = id;
     if (e.target.closest('[data-close]')) return app.select(null);
