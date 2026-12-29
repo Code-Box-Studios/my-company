@@ -127,6 +127,14 @@ for (const when of ['before', 'after']) test(`"Drop it" and a hold that lands ju
   };
   await answer(w, { choice: 'Drop it' }); w.store.update = real; await held; await w.drain(); assert.equal(w.t().stage, 'dropped'); assert.equal(w.t().waiting, null); assert.deepEqual(open(w.store.get()), []);
 });
+test('a stop in the middle of a hold leaves a dropped ticket with nothing open, and a live one on hold with its card', async () => {
+  const w = await world({ script: stuck() }); await w.go(); await answer(w, { choice: 'Drop it' });
+  await w.store.update((st) => { st.tickets.t1.waiting = { hold: 'taken-away', door: 'door-late' }; st.door.push({ id: 'door-late', ticket: 't1', bot: null, kind: 'taken-away', question: 'OE-1: reassigned', choices: ['Carry on with it', 'Drop it'], blocking: true, raisedAt: 1, answer: null }); });
+  await w.restart(plays({})); assert.equal(w.t().waiting, null); assert.deepEqual(open(w.store.get()), []);
+  const v = await world({ script: stuck() }); await v.go(); const before = v.store.get().door.length; const real = v.store.update; let n = 0;
+  v.store.update = async (fn) => { n += 1; if (n === 2) throw new Error('the power went'); return real(fn); }; await assert.rejects(v.d.hold('t1', { kind: 'taken-away', question: 'reassigned', choices: ['Carry on with it', 'Drop it'] })); v.store.update = real;
+  assert.equal(v.store.get().door.length, before); assert.equal(v.t().waiting.hold, 'taken-away'); await v.restart(plays({ 'review-plan': ['hang'] })); const held = open(v.store.get()).find((d) => d.kind === 'taken-away'); assert.ok(held); assert.deepEqual(v.t().waiting, { hold: 'taken-away', door: held.id }); assert.ok(held.choices.includes('Drop it'));
+});
 test('a saved card with two options of one name gets distinct ones at a restart, and stays about the same work', async () => {
   const same = `${ACCEPT_WORK} (as the bot means it)`; const card = { after: (o) => fs.writeFileSync(path.join(dirOf(o), 'double-check.json'), JSON.stringify({ result: 'blocked', summary: 's', question: 'Which?', options: [{ label: same, means: 'one' }, { label: ACCEPT_WORK, means: 'two' }], recommended: ACCEPT_WORK, because: 'b' })) };
   const w = await world({ script: plays({ 'double-check': [card] }) }); await w.go(); const of = open(w.store.get())[0].ask.of;

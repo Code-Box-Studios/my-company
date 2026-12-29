@@ -6,14 +6,15 @@ import { saidOf } from './asks.mjs';
 // item = { ticket, bot, kind, key?, question, choices?, ask?, blocking }. ask: the card JB reads (src/asks.mjs). Raising again for the same ticket, kind and key
 // while the first is unanswered keeps the one item (with the newest words) and gives its id back.
 export async function raise(store, item, now = Date.now()) {
-  let id;
-  await store.update((s) => {
-    s.door ??= [];
-    const same = s.door.find((d) => !d.answer && d.ticket === (item.ticket ?? null) && d.kind === item.kind && (d.key ?? null) === (item.key ?? null));
-    if (same) { id = same.id; same.question = item.question; same.choices = item.choices ?? null; if (item.ask) same.ask = item.ask; else delete same.ask; same.blocking = Boolean(item.blocking) || same.blocking; return; }
-    id = `door-${crypto.randomUUID()}`;
-    s.door.push({ id, ticket: item.ticket ?? null, bot: item.bot ?? null, kind: item.kind, ...(item.key ? { key: item.key } : {}), question: String(item.question ?? ''), choices: item.choices ?? null, ...(item.ask ? { ask: item.ask } : {}), blocking: Boolean(item.blocking), raisedAt: now, answer: null });
-  });
+  let id; await store.update((s) => { id = raiseIn(s, item, now); }); return id;
+}
+// The same, inside an update of the state that changes something else with it.
+export function raiseIn(s, item, now) {
+  s.door ??= [];
+  const same = s.door.find((d) => !d.answer && d.ticket === (item.ticket ?? null) && d.kind === item.kind && (d.key ?? null) === (item.key ?? null));
+  if (same) { same.question = item.question; same.choices = item.choices ?? null; if (item.ask) same.ask = item.ask; else delete same.ask; same.blocking = Boolean(item.blocking) || same.blocking; return same.id; }
+  const id = `door-${crypto.randomUUID()}`;
+  s.door.push({ id, ticket: item.ticket ?? null, bot: item.bot ?? null, kind: item.kind, ...(item.key ? { key: item.key } : {}), question: String(item.question ?? ''), choices: item.choices ?? null, ...(item.ask ? { ask: item.ask } : {}), blocking: Boolean(item.blocking), raisedAt: now, answer: null });
   return id;
 }
 

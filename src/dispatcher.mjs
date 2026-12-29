@@ -17,7 +17,7 @@ import { readFacts, ticketDir, FILES, clear, sha, readCapped } from './handoff.m
 import { askFor, actOf, saidOf, upgraded, whyFailed, ACCEPT_WORK, CARD, KEEP_PLAN, TAKE_PICTURES } from './asks.mjs';
 import { team, teamFor, settings, bot as staffBot, nameOf, writable } from './staff.mjs';
 import { setStatus, owned } from './status.mjs';
-import { raise, find } from './door.mjs';
+import { raise, raiseIn, find } from './door.mjs';
 import { collect } from './memory.mjs';
 import { sandboxed as realSandboxed } from './sandbox.mjs';
 import { stopAttempt as realStopAttempt } from './runner/turn.mjs';
@@ -728,13 +728,16 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   // What a ticket waits for once an item is settled: nothing, or still a hold or a take-over that is not that item's.
   const past = (x, item) => (x.waiting?.hold && !(x.waiting.hold === item.kind && x.waiting.door === item.id) ? x.waiting : x.waiting?.jb ? { jb: true } : null);
 
+  // Inside a state update: nothing of a dropped ticket waits for JB any more.
+  const settled = (st, id) => { for (const d of st.door ?? []) if (d.ticket === id && d.blocking && !d.answer) d.answer = { text: null, choice: null, at: now(), gone: 'the ticket was dropped' }; };
+
   async function answered(t, item) {
     const choice = item.answer.choice; const words = item.answer.text; const said = saidOf(item.answer) || '';
     if (DROP.has(choice) && item.kind !== 'question') { // a bot's own option may be called anything
       await patch(t.id, (x, st) => {
         Object.assign(x, { stage: 'dropped', team: null, kept: null, step: null, waiting: null, pending: null, why: 'JB dropped it' }); // its bots are free of it
         for (const m of st.chat ?? []) if (m.ticket === t.id && m.state === 'waiting') m.state = 'failed'; // no bot will read them now
-        for (const d of st.door ?? []) if (d.ticket === t.id && d.blocking && !d.answer) d.answer = { text: null, choice: null, at: now(), gone: 'the ticket was dropped' }; // nothing waits on them now
+        settled(st, t.id);
       });
       emit({ type: 'ticket', id: t.id });
       return 'wait';
@@ -994,14 +997,14 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     if (!tk(ticketId)?.code) return { ok: false, why: 'the company does not have that ticket' };
     const attempts = await admission.holdTicket(ticketId, kind ?? 'held'); // from here on nothing of the ticket is admitted
     for (const a of attempts) await stopOne(a);
-    const id = await raise(store, { ticket: ticketId, bot: null, kind: kind ?? 'held', question: String(question ?? ''), choices, blocking: true }, now());
+    let id = null; // the card and the wait are written together, and neither for a ticket JB dropped meanwhile
     await patch(ticketId, (x, st) => {
-      x.pending = null;
-      if (x.stage !== 'dropped') { x.waiting = { hold: kind ?? 'held', door: id }; return; }
-      x.waiting = null; const d = st.door.find((y) => y.id === id); if (d && !d.answer) d.answer = { text: null, choice: null, at: now(), gone: 'the ticket was dropped' }; // JB dropped it meanwhile
+      x.pending = null; if (x.stage === 'dropped') { x.waiting = null; return; }
+      id = raiseIn(st, { ticket: ticketId, bot: null, kind: kind ?? 'held', question: String(question ?? ''), choices, blocking: true }, now()); x.waiting = { hold: kind ?? 'held', door: id };
     });
     record('hold', { ticket: ticketId, kind, stopped: attempts.length });
-    emit({ type: 'door', id, ticket: ticketId }); emit({ type: 'ticket', id: ticketId });
+    if (id) emit({ type: 'door', id, ticket: ticketId });
+    emit({ type: 'ticket', id: ticketId });
     // What the stopped processes left is taken in now, so no record of them outlives the hold.
     await jobs.get(ticketId); await kick(ticketId);
     return { ok: true, door: id, stopped: attempts.length };
@@ -1080,6 +1083,14 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     // Git runs in a ticket's folder only when the folder is known, and a new process knows none. JB can answer an item
     // before any turn has run there, so every folder that is still a worktree of its repository is made known now.
     for (const t of Object.values(store.get().tickets)) { const repo = repoOf(t); if (repo && t.worktree && fs.existsSync(t.worktree)) try { git.trust(t.worktree, repo.path); } catch (e) { log(e); } }
+    // A stop in the middle of a hold: a dropped ticket waits for nothing, and one on hold has a card that lets it go.
+    await store.update((st) => {
+      for (const [id, t] of Object.entries(st.tickets)) {
+        if (t.stage === 'dropped') { t.waiting = null; settled(st, id); continue; }
+        if (!t.waiting?.hold || (st.door ?? []).find((d) => d.id === t.waiting.door)?.kind === t.waiting.hold) continue;
+        t.waiting = { hold: t.waiting.hold, door: raiseIn(st, { ticket: id, bot: null, kind: t.waiting.hold, question: `${t.code ?? id}: Its bots were stopped just before the company restarted. Go on with it?`, choices: ['Carry on with it', 'Drop it'], blocking: true }, now()) };
+      }
+    });
     // What waits at the door with no card, or with one of an older form, gets its card now, with its own words kept.
     for (const d of store.get().door ?? []) {
       const t = d.ticket ? store.get().tickets[d.ticket] : null; if (d.ask?.v === CARD || !d.blocking || !t?.worktree || !fs.existsSync(t.worktree)) continue;
