@@ -25,7 +25,7 @@ export function readTurn(text) {
   if (out.engine !== 'claude') return out;
   // A turn that was cut off has no result. What was sent is on every message; what came out in all is nowhere.
   const parts = result ? [result] : [...sent.values()]; if (!parts.length) return out;
-  const all = (key) => parts.reduce((a, u) => plus(a, u[key] ?? 0), 0);
+  const all = (key) => parts.reduce((a, u) => plus(a, u[key]), 0);
   out.cached = all('cache_read_input_tokens'); out.input = plus(all('input_tokens'), out.cached, all('cache_creation_input_tokens')); out.output = result ? count(result.output_tokens) : null;
   return out;
 }
@@ -37,13 +37,18 @@ export function rowsOf(events, { logOf, codeOf }) {
     const t = readTurn(logOf(e)); const end = ends.get(e.attempt); const ms = end ? Date.parse(end.at) - Date.parse(e.at) : NaN;
     const row = { ticket: codeOf(e.ticket) ?? '?', step: e.step, bot: e.bot, how: e.resume ? 'resumed' : 'new', commands: t.commands, minutes: Number.isFinite(ms) ? Math.round(ms / 6000) / 10 : null, input: t.input, cached: t.cached, output: t.output, note: '' };
     const last = t.engine === 'codex' && t.thread ? before.get(t.thread) : null;
-    if (t.input == null) { row.note = 'unknown'; if (last) last.missed += 1; return row; }
+    if (t.input == null) {
+      row.note = 'unknown'; if (last) last.missed += 1;
+      // With no log nobody knows which conversation it was: any of this bot's on this ticket.
+      else if (!t.thread) for (const x of before.values()) if (x.of === `${e.ticket} ${e.bot}`) x.lost += 1;
+      return row;
+    }
     if (t.engine !== 'codex') return row;
-    before.set(t.thread, { input: t.input, cached: t.cached, output: t.output, missed: 0 });
+    before.set(t.thread, { input: t.input, cached: t.cached, output: t.output, missed: 0, lost: 0, of: `${e.ticket} ${e.bot}` });
     if (!e.resume) return row;
     if (!last || t.input < last.input) { row.note = 'total of the conversation'; return row; }
     const less = (key) => (t[key] == null || last[key] == null ? null : Math.max(0, t[key] - last[key]));
-    return Object.assign(row, { input: less('input'), cached: less('cached'), output: less('output'), note: last.missed ? `≈ over ${last.missed + 1} turns` : '≈' });
+    return Object.assign(row, { input: less('input'), cached: less('cached'), output: less('output'), note: last.lost ? `≈ over up to ${last.missed + last.lost + 1} turns` : last.missed ? `≈ over ${last.missed + 1} turns` : '≈' });
   });
 }
 

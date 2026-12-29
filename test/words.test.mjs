@@ -5,14 +5,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { wordsFor, answerFor } from '../src/words.mjs';
 import { brief } from '../src/briefs.mjs';
-import { SKIP_PICTURES, KEEP_PLAN, TAKE_PICTURES } from '../src/asks.mjs';
+import { SKIP_PICTURES, KEEP_PLAN, TAKE_PICTURES, ACCEPT_WORK } from '../src/asks.mjs';
 import { open, answer as put } from '../src/door.mjs';
 import { say } from '../src/chat.mjs';
 import { world, plays, dirOf, cleanupWorlds, HOLD } from './helpers/world.mjs';
 import { git } from './helpers/repo.mjs';
 
 after(cleanupWorlds);
-const card = (id, more = {}) => ({ id, ticket: 't1', bot: 'taqa-1', kind: 'question', question: `OE-1: ${id}?`, answer: { text: `words of ${id}`, choice: null, at: 10 }, ...more });
+const card = (id, more = {}) => ({ id, ticket: 't1', bot: 'senior-1', kind: 'question', question: `OE-1: ${id}?`, answer: { text: `words of ${id}`, choice: null, at: 10 }, ...more });
 const msg = (id, more = {}) => ({ id, to: 'senior-1', role: 'senior', ticket: 't1', text: `text of ${id}`, at: 20, state: 'acked', attempt: 'att-old', ...more });
 const NOW = { attempt: 'att-1', planSha: 'plan-b', head: 'head-b' };
 const ids = (list) => list.map((w) => w.id);
@@ -21,7 +21,7 @@ test('the answers at the door and the messages of the chat, oldest first, of thi
   const state = { door: [card('d2', { answer: { text: 'later', choice: null, at: 30 } }), card('d1'), card('open', { answer: null }), card('left', { answer: { text: null, choice: null, at: 5, gone: 'it changed' } }), card('other', { ticket: 't2' }), card('seen', { answer: { text: null, choice: null, seen: true, at: 6 } })],
     chat: [msg('m1'), msg('mine', { attempt: 'att-1', state: 'sent' }), msg('waits', { state: 'waiting', attempt: null }), msg('lost', { state: 'failed' }), msg('m2', { ticket: 't2' })] };
   const list = wordsFor(state, 't1', NOW); assert.deepEqual(ids(list), ['d1', 'm1', 'd2']);
-  assert.deepEqual(list[0], { id: 'd1', at: 10, from: 'door', to: 'taqa-1', question: 'OE-1: d1?', choice: null, carried: false, text: 'words of d1', now: true });
+  assert.deepEqual(list[0], { id: 'd1', at: 10, from: 'door', to: 'senior-1', question: 'OE-1: d1?', choice: null, carried: false, text: 'words of d1', now: true });
   assert.deepEqual(list[1], { id: 'm1', at: 20, from: 'chat', to: 'senior-1', question: null, choice: null, carried: false, text: 'text of m1', now: true });
   assert.deepEqual(ids(wordsFor(state, 't1', { ...NOW, had: ['m1', 'd1'] })), ['d2']); assert.deepEqual(wordsFor({}, 't1', NOW), []);
 });
@@ -36,6 +36,11 @@ test('what he said on a card about one plan or commit is for that one, and a car
   assert.equal(at('deadlock', null).now, false); assert.equal(at('pictures', { work: null }).now, false); assert.equal(at('question', null).now, true); assert.equal(at('failed', null).now, true);
   const kept = at('deadlock', { plan: 'plan-a' }, { choice: KEEP_PLAN, text: null, at: 1 }); assert.equal(kept.choice, KEEP_PLAN); assert.equal(kept.carried, true); assert.equal(kept.text, null);
   const picked = at('question', null, { choice: 'Use 30 days', text: null, at: 1 }); assert.equal(picked.choice, 'Use 30 days'); assert.equal(picked.carried, false, 'an option of a bot is his answer, and nothing the company does');
+});
+test('a question of a check from before cards said which commit they are about is history, also as the present answer', () => {
+  const one = (more) => ({ door: [card('d1', { answer: { text: 'only the desktop', choice: null, at: 1 }, ...more })] }); const offer = { ask: { options: [{ label: ACCEPT_WORK, means: 'x' }] } }; const t = { id: 't1', code: 'OE-1', answer: { question: 'OE-1: d1?', text: 'only the desktop' } };
+  for (const more of [{ ...offer, bot: 'taqa-1' }, { bot: 'taqa-2' }, { ...offer, bot: null }, { bot: 'taqa-1', ask: { v: 2, options: [] } }]) { assert.equal(wordsFor(one(more), 't1', NOW)[0].now, false, JSON.stringify(more)); assert.deepEqual(answerFor(one(more), t, NOW), { id: null, answer: null }); assert.equal(answerFor(one(more), { ...t, answer: { ...t.answer, item: 'd1', of: null } }, NOW).id, null); }
+  for (const more of [{ bot: 'senior-1' }, { bot: 'taqa-1', ask: { v: 3, options: [] } }]) { assert.equal(wordsFor(one(more), 't1', NOW)[0].now, true); assert.equal(answerFor(one(more), t, NOW).id, 'd1'); }
 });
 test('a button that only let the company go on is not in the list, unless he wrote something with it', () => {
   const one = (kind, choice, text = null) => wordsFor({ door: [card('d1', { kind, answer: { choice, text, at: 1 } })] }, 't1', NOW);

@@ -14,6 +14,9 @@ test('a Claude turn: what was sent new, read from the cache and written to it, a
   assert.deepEqual(readTurn(claude), { engine: 'claude', thread: 's1', commands: 2, input: 3210, cached: 3000, output: 900 });
   assert.deepEqual(readTurn(claude.split('\n').slice(0, -1).join('\n')), { engine: 'claude', thread: 's1', commands: 2, input: 3210, cached: 3000, output: null }, 'cut off: each message says what was sent, and nothing says what came out in all');
 });
+test('what Claude did not report is unknown, and not zero', () => {
+  const r = readTurn(lines({ type: 'system', subtype: 'init', session_id: 's' }, { type: 'result', usage: {} })); assert.deepEqual([r.input, r.cached, r.output], [null, null, null]); const part = readTurn(lines({ type: 'system', subtype: 'init', session_id: 's' }, { type: 'result', usage: { input_tokens: 5, output_tokens: 2 } })); assert.deepEqual([part.input, part.cached, part.output], [null, null, 2]);
+});
 test('a Codex turn gives the total of its conversation, and a broken or a missing usage gives nothing', () => {
   assert.deepEqual(readTurn(lines(thread('t1'), command, 'not json', command, done(100, 80, 5))), { engine: 'codex', thread: 't1', commands: 2, input: 100, cached: 80, output: 5 });
   assert.deepEqual(readTurn(lines(thread('t1'), command)), { engine: 'codex', thread: 't1', commands: 1, input: null, cached: null, output: null });
@@ -27,6 +30,11 @@ test('a Codex turn that went on in a conversation gives the difference, and says
   const r = rows([turn(1, false), turn(2, true), turn(3, true), turn(4, true), turn(5, true), turn(6, true)], { a1: lines(thread('t'), done(100, 80, 10)), a2: lines(thread('t'), command, done(260, 200, 25)), a3: lines(thread('t')), a4: lines(thread('t'), done(500, 420, 40)), a5: lines(thread('t'), done(50, 40, 4)), a6: lines(thread('other'), done(70, 60, 6)) });
   assert.deepEqual(r.map((x) => [x.input, x.cached, x.output, x.note]), [[100, 80, 10, ''], [160, 120, 15, '≈'], [null, null, null, 'unknown'], [240, 220, 15, '≈ over 2 turns'], [50, 40, 4, 'total of the conversation'], [70, 60, 6, 'total of the conversation']]);
   assert.deepEqual([r[1].ticket, r[1].step, r[1].bot, r[1].how, r[1].commands, r[1].minutes], ['OE-1', 'double-check', 'taqa-1', 'resumed', 1, 1.5]); assert.equal(r[0].how, 'new');
+});
+test('a lost log between two readings makes the difference uncertain, for that bot on that ticket only', () => {
+  const list = [turn(1, false), turn(2, true), turn(3, true)]; const logs = { a1: lines(thread('t'), done(100, 80, 10)), a3: lines(thread('t'), done(300, 200, 20)) };
+  assert.deepEqual(rows(list, logs).map((x) => [x.input, x.note]), [[100, ''], [null, 'unknown'], [200, '≈ over up to 2 turns']]);
+  assert.equal(rows([turn(1, false), turn(2, true, 'taqa-2'), turn(3, true)], logs)[2].note, '≈');
 });
 test('a Claude turn is its own number, also when it went on in a conversation; a turn without a log or an end is unknown', () => {
   const list = [turn(1, true, 'senior-1', 'plan'), [turn(2, true, 'senior-1', 'plan')[0]]]; const r = rows(list, { a1: claude }); assert.deepEqual([r[0].input, r[0].note], [3210, '']); assert.deepEqual([r[1].input, r[1].minutes, r[1].note], [null, null, 'unknown']);

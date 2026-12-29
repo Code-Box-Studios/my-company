@@ -78,6 +78,12 @@ test('a chat goes on in the newest conversation and does not make it one about s
 test('a conversation from before this was written down is not gone on with by a check, and is by a chat', async () => {
   const w = await world({ script: plays({ 'double-check': ['hang'] }) }); await w.go(); await w.store.update((st) => { st.tickets.t1.sessions.taqa = { id: 'old', live: true }; }); await w.restart(plays({ 'double-check': ['hang'] })); await w.drain(); assert.deepEqual([last(w).resume, last(w).sessionId], [false, null]);
 });
+test('what a check compares and what its brief says are read together, also when JB writes instructions in that moment', async () => {
+  const w = await world({ script: plays({ implement: [page], 'double-check': [noShots, noShots, 'hang'] }) }); await w.go(); const real = w.admission.start; let once = true;
+  w.admission.start = async (req, spawn) => { if (once && req.turn?.step === 'double-check') { once = false; await w.d.instruct('t1', 'ONLY-THE-PHONE'); } return real(req, spawn); };
+  await press(w, { choice: TAKE_PICTURES }); const two = steps(w, 'double-check')[1].prompt; assert.ok(two.includes('ONLY-THE-PHONE')); assert.ok(!SAME.test(two)); assert.match(two, /JB's instructions for the ticket changed/);
+  await w.d.instruct('t1', ''); await press(w, { choice: TAKE_PICTURES }); assert.match(last(w).prompt, /JB's instructions for the ticket changed/, 'its results were made with the ones in between'); assert.ok(!SAME.test(last(w).prompt));
+});
 test('the print of a snapshot leaves out when it was read and the status of the ticket, and nothing else', async () => {
   const w = await world({ script: plays({ plan: ['hang'] }) }); await w.go(); const wt = w.t().worktree; const dir = path.join(wt, '.superpowers/company/OE-1/clickup'); const was = print(wt, 'OE-1'); assert.match(was, /^[0-9a-f]{64}$/);
   const edit = (name, from, to) => { const f = path.join(dir, name); const s = fs.readFileSync(f, 'utf8'); assert.match(s, from); fs.writeFileSync(f, s.replace(from, to)); };

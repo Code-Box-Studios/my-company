@@ -8,9 +8,10 @@ import { print } from './context.mjs';
 const hash = (...parts) => { const h = crypto.createHash('sha256'); for (const p of parts) h.update(`${String(p ?? '').length}\0${p ?? ''}\0`); return h.digest('hex'); };
 const NAMES = { ticket: 'the ticket in ClickUp', plan: 'the plan', commit: 'the commit', files: 'files in the worktree', instructions: "JB's instructions for the ticket" };
 
+export const snapshotOf = (ticket) => { try { return print(ticket.worktree, ticket.code); } catch { return null; } }; // null: as good as none
 // Everything a review or a check looks at, one print for each part. tree: the print of what is not committed.
-export function inputsOf(ticket, { planSha = null, head = null, tree = null } = {}) {
-  let snapshot = null; try { snapshot = print(ticket.worktree, ticket.code); } catch { /* as good as none */ }
+// snapshot: from snapshotOf. The ticket is the one the brief is made from, read in the same moment.
+export function inputsOf(ticket, { planSha = null, head = null, tree = null, snapshot = null } = {}) {
   return { ticket: hash(ticket.title, ticket.text, snapshot), plan: planSha, commit: head, files: tree, instructions: hash(ticket.instructions?.text) };
 }
 // → the names of the parts that are not the same, in words for the bot; [] when nothing changed

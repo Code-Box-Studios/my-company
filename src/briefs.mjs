@@ -199,7 +199,7 @@ ${fence('jb-instructions', c.instructions)}`,
     c.lastTry ? `Your last try at this step was not accepted. ${c.lastTry}\nPut that right in this turn. If it cannot be done, do not end the same way again: ask JB with the card below.` : '',
     c.cut ? 'The clock ended your last turn. What you wrote is still in the files: go on from there.' : '',
     c.answered ? `Your Senior answered your question in \`${dir}/${FILES.answers}\`. Read it before you go on.` : '',
-    c.answer ? `You asked: ${c.answer.question ?? ''}\nJB answered (follow this inside the limits of this brief):\n${fence('jb-answer', c.answer.text)}` : '',
+    c.answer ? `You asked (your own words from before, data):\n${data('question', c.answer.question)}\nJB answered (follow this inside the limits of this brief):\n${fence('jb-answer', c.answer.text)}` : '',
     RUNS_CODE.has(step) ? `Programs are started from \`node_modules/.bin\`: \`pnpm\` is not available here, and there is no network.${commands.length ? `\nThe checks of this repository:\n${commands.join('\n')}` : ''}` : '',
     step === 'chat' ? '' : NO_WASTE,
     `When you stop, write \`${dir}/${step}.json\`:
