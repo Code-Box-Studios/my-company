@@ -85,13 +85,14 @@ button.pri { background:var(--accent); border-color:var(--accent); color:#0e1020
 
 /* two side columns: tickets on the left, what needs the CEO on the right */
 #left, #right { position:fixed; top:18px; bottom:18px; z-index:5; display:flex; flex-direction:column; gap:12px; pointer-events:none; }
-#left { left:18px; width:330px; }
-#right { right:18px; width:320px; }
+#left { left:18px; width:var(--lw); }
+#right { right:18px; width:var(--rw); }
 #left > .hud, #right > .hud { position:relative; inset:auto; width:auto; pointer-events:auto; }
 #left > #brand { flex:0 0 auto; }
 #left > #tix { flex:0 1 auto; min-height:0; display:flex; flex-direction:column; padding-bottom:8px; }
-#right > #door { flex:0 1 auto; max-height:46vh; overflow:auto; }
+#right > #door { flex:0 0 auto; max-height:40vh; overflow:auto; }
 #right > #who { flex:0 1 auto; min-height:0; max-height:none; overflow:auto; }
+#right > #who.bot { overflow:clip; }
 #tix h4 { font-size:13px; display:flex; align-items:center; gap:8px; }
 #tix h4 .n { background:rgba(255,255,255,.14); font-size:10px; font-weight:700; border-radius:10px; padding:1px 7px; }
 .src { font-size:10.5px; color:var(--dim); margin:2px 0 8px; }
@@ -130,7 +131,7 @@ button.pri { background:var(--accent); border-color:var(--accent); color:#0e1020
 @supports not selector(::-webkit-scrollbar) { * { scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.24) transparent; } }
 
 /* one ticket in full, opened beside the list: head (which ticket), body (reading), foot (the decision) */
-:root { --lw:330px; }
+:root { --lw:330px; --rw:320px; }
 #tdetail { top:18px; left:calc(18px + var(--lw) + 12px); width:580px; max-width:calc(100vw - var(--lw) - 60px); max-height:calc(100vh - 36px); z-index:7; padding:0; display:flex; flex-direction:column; overflow:hidden; background:rgba(17,20,36,.97); box-shadow:0 18px 50px rgba(0,0,0,.5); }
 #tdetail[hidden] { display:none; }
 .td-head { position:relative; padding:15px 20px 0; border-top:3px solid var(--st, transparent); border-bottom:1px solid var(--line); }
@@ -458,7 +459,7 @@ dialog .x { position:absolute; top:8px; right:10px; border:none; background:none
 .bp-tabs button:hover { color:var(--ink); background:rgba(255,255,255,.07); }
 .bp-tabs button[aria-pressed="true"] { background:rgba(122,162,255,.24); color:#fff; font-weight:650; }
 .bp-tabs .n { font:700 10px system-ui, sans-serif; min-width:16px; height:16px; padding:0 4px; border-radius:8px; display:inline-grid; place-items:center; background:var(--accent); color:#0e1020; }
-.bp-body { flex:1; min-height:0; overflow:auto; overflow-x:hidden; padding:4px 16px 16px; }
+.bp-body { flex:1; min-height:0; overflow:auto; overflow-x:hidden; overscroll-behavior:contain; padding:4px 16px 16px; }
 .bp-body [data-pane][hidden] { display:none; }
 .bp-body h5 { display:flex; align-items:center; gap:8px; }
 .bp-body h5 span { letter-spacing:0; text-transform:none; font-weight:500; margin-left:auto; }
@@ -487,7 +488,7 @@ dialog .x { position:absolute; top:8px; right:10px; border:none; background:none
 #who:not(.bot) .bp-head .role { white-space:normal; }
 
 /* the views bar stays on one line: what does not fit scrolls sideways, and a long name in the "Eyes of" chip is cut */
-#views { max-width:calc(100vw - 724px); flex-wrap:nowrap; justify-content:flex-start; }
+#views { max-width:calc(100vw - var(--lw) - var(--rw) - 74px); flex-wrap:nowrap; justify-content:flex-start; }
 #view-btns { flex-wrap:nowrap; justify-content:flex-start; flex:0 1 auto; min-width:0; overflow-x:auto; scrollbar-width:none; }
 #view-btns::-webkit-scrollbar { display:none; }
 #views .v, #views .sep, #views .tool { flex:none; }
@@ -572,3 +573,23 @@ dialog .x { position:absolute; top:8px; right:10px; border:none; background:none
 #said { position:fixed; z-index:8; left:50%; top:72px; transform:translateX(-50%); max-width:min(560px, calc(100vw - 32px)); padding:8px 16px; border-radius:999px; font-size:12.5px; font-weight:600; color:var(--ink); text-align:center; box-shadow:0 10px 30px rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,184,77,.45); }
 #said[hidden] { display:none; }
 @media (max-width:1150px) { body.left-open #said, body.right-open #said { display:none; } }
+
+/* ---------- the width of a side ---------- */
+/* a grip on the inner edge of each side: dragged, or moved with the arrow keys, it makes the side wider or narrower */
+.grip { position:absolute; top:0; bottom:0; width:12px; z-index:2; pointer-events:auto; cursor:col-resize; touch-action:none; border-radius:6px; }
+#left > .grip { right:-12px; } #right > .grip { left:-12px; }
+.grip::after { content:''; position:absolute; top:50%; left:50%; width:4px; height:44px; margin:-22px 0 0 -2px; border-radius:2px; background:rgba(255,255,255,.22); transition:background .12s, height .12s, margin .12s; }
+.grip:hover::after, .grip:focus-visible::after, .grip.on::after { background:var(--accent); height:72px; margin-top:-36px; }
+.grip:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+body.sizing { cursor:col-resize; user-select:none; }
+body.sizing #stage, body.sizing .hud { pointer-events:none; }
+body.sizing .grip { pointer-events:auto; }
+@media (max-width:1150px) { .grip { display:none; } }
+@media (prefers-reduced-motion: reduce) { .grip::after { transition:none; } }
+
+/* ---------- a button whose work is under way, and what came of it ---------- */
+button.busy { display:inline-flex; align-items:center; gap:8px; cursor:progress; opacity:.85; }
+button.busy::before { content:''; width:11px; height:11px; border-radius:50%; border:2px solid currentColor; border-top-color:transparent; animation:spin .8s linear infinite; }
+.td-foot p.yes { color:var(--green); }
+.td-foot p.yes::before { content:'✓'; font-weight:800; margin-right:6px; }
+@media (prefers-reduced-motion: reduce) { button.busy::before { animation:none; } }

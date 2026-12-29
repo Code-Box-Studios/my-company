@@ -56,6 +56,40 @@ narrowQuery.addEventListener('change', drawersReach); drawersReach();
 $('open-left').addEventListener('click', () => drawer('left', !document.body.classList.contains('left-open')));
 $('open-right').addEventListener('click', () => drawer('right', !document.body.classList.contains('right-open')));
 
+// ---------- the width of the two sides ----------
+
+// Each side has a grip on its inner edge. Dragged, or moved with the arrow keys, it sets the side's width; a double
+// click gives the usual width back. The widths are kept in this browser.
+const SIDES = { left: { v: '--lw', usual: 330, key: 'office.width.left' }, right: { v: '--rw', usual: 320, key: 'office.width.right' } };
+const SIDE_MIN = 260; const VIEW_MIN = 420; // the least a side is, and the least that stays between the two
+const widthOf = (side) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(SIDES[side].v)) || SIDES[side].usual;
+function setWidth(side, px, keep = true) {
+  const other = side === 'left' ? 'right' : 'left'; const most = Math.max(SIDE_MIN, Math.min(760, window.innerWidth - widthOf(other) - VIEW_MIN));
+  const w = Math.round(Math.min(most, Math.max(SIDE_MIN, Number(px) || SIDES[side].usual)));
+  document.documentElement.style.setProperty(SIDES[side].v, `${w}px`);
+  const grip = document.querySelector(`.grip[data-side="${side}"]`); if (grip) { grip.setAttribute('aria-valuenow', String(w)); grip.setAttribute('aria-valuemin', String(SIDE_MIN)); grip.setAttribute('aria-valuemax', String(most)); grip.setAttribute('aria-valuetext', `${w} pixels wide`); }
+  if (keep) { try { localStorage.setItem(SIDES[side].key, String(w)); } catch { /* the width lasts for this visit only */ } }
+  return w;
+}
+for (const side of Object.keys(SIDES)) {
+  let saved = null; try { saved = Number(localStorage.getItem(SIDES[side].key)) || null; } catch { saved = null; }
+  setWidth(side, saved ?? SIDES[side].usual, false);
+  const grip = document.querySelector(`.grip[data-side="${side}"]`); if (!grip) continue;
+  const at = (e) => (side === 'left' ? e.clientX - 18 : window.innerWidth - e.clientX - 18); // the width that puts the edge under the pointer
+  grip.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; e.preventDefault(); grip.setPointerCapture(e.pointerId); grip.classList.add('on'); document.body.classList.add('sizing'); });
+  grip.addEventListener('pointermove', (e) => { if (grip.hasPointerCapture(e.pointerId)) setWidth(side, at(e)); });
+  const drop = (e) => { if (grip.hasPointerCapture?.(e.pointerId)) grip.releasePointerCapture(e.pointerId); grip.classList.remove('on'); document.body.classList.remove('sizing'); };
+  grip.addEventListener('pointerup', drop); grip.addEventListener('pointercancel', drop); grip.addEventListener('lostpointercapture', drop);
+  grip.addEventListener('dblclick', () => setWidth(side, SIDES[side].usual));
+  grip.addEventListener('keydown', (e) => {
+    const wider = side === 'left' ? 'ArrowRight' : 'ArrowLeft'; const narrower = side === 'left' ? 'ArrowLeft' : 'ArrowRight'; const step = e.shiftKey ? 64 : 16;
+    if (e.key === wider) setWidth(side, widthOf(side) + step); else if (e.key === narrower) setWidth(side, widthOf(side) - step); else if (e.key === 'Home') setWidth(side, SIDE_MIN); else if (e.key === 'End') setWidth(side, 760); else if (e.key === 'Enter') setWidth(side, SIDES[side].usual); else return;
+    e.preventDefault();
+  });
+}
+// A window made smaller keeps room for the view between the two sides.
+window.addEventListener('resize', () => { for (const side of Object.keys(SIDES)) setWidth(side, widthOf(side), false); });
+
 // ---------- the left side ----------
 
 function renderTab() { for (const b of document.querySelectorAll('#tix .tabs button')) b.setAttribute('aria-pressed', String(b.dataset.tab === tab)); TABS[tab].render(); }

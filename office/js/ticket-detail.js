@@ -25,7 +25,8 @@ const hex = (c) => /^#[0-9a-f]{3,8}$/i.test(c || '');
 const clickup = (t, id) => (/^https:\/\/app\.clickup\.com\//.test(t?.url ?? '') ? t.url : `https://app.clickup.com/t/${encodeURIComponent(id)}`);
 
 export function createTicketDetail({ el, app }) {
-  let id = null; let data = null; let reading = false; let failed = ''; let hint = null; let older = false; let pics = []; let asked = null; let note = ''; let from = null;
+  let id = null; let data = null; let reading = false; let failed = ''; let hint = null; let older = false; let pics = []; let asked = null; let note = ''; let from = null; let doing = null; let did = '';
+  // doing: what JB pressed in the foot and the company has not answered yet ('queue' | 'unqueue'). did: what came of it.
 
   const rowOf = () => app.tickets?.rows?.find((r) => r.id === id) ?? null;
 
@@ -40,7 +41,7 @@ export function createTicketDetail({ el, app }) {
   }
 
   async function open(next, more = null) {
-    if (next !== id) { older = false; asked = null; note = ''; pics = []; from = from ?? document.activeElement; }
+    if (next !== id) { older = false; asked = null; note = ''; did = ''; doing = null; pics = []; from = from ?? document.activeElement; }
     id = next; hint = more; data = null; failed = ''; reading = false; el.hidden = false; app.ticketChanged(id); render();
     const want = id; const [saved, shots] = await Promise.all([get(`/api/ticket?${q({ id })}`), get(`/api/ticket/pictures?${q({ id })}`)]);
     if (id !== want) return;
@@ -52,13 +53,16 @@ export function createTicketDetail({ el, app }) {
 
   function foot(t) {
     const st = app.state; const mine = st?.tickets?.[id]; const says = companyWords(mine); const url = clickup(data?.ticket, id); let btn = ''; const lines = [];
+    const open = `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open in ClickUp</a>`;
+    // The company is asked and has not answered: the button says so and cannot be pressed twice.
+    if (doing) return `<div class="td-foot"><div class="btns"><button class="pri busy" disabled aria-busy="true">${doing === 'queue' ? 'Giving it to the bots…' : 'Taking it back…'}</button>${open}</div><p role="status">${doing === 'queue' ? 'The company checks the ticket in ClickUp and puts it in the queue. This can take some seconds.' : 'The company takes it out of the queue.'}</p></div>`;
     if (mine && mine.stage === 'queued') {
       const pos = (st.queue ?? []).indexOf(id);
       btn = '<button data-unqueue>Take it back from the queue</button>';
       lines.push(`In the queue${pos >= 0 ? `, place ${pos + 1} of ${st.queue.length}` : ''}.${mine.why ? ` It waits: ${esc(mine.why)}.` : ''}`);
     } else if (mine && mine.stage !== 'dropped' && mine.stage !== 'built') {
       const bot = mine.turn?.bot ?? st.staff.find((b) => b.ticketId === id)?.id ?? null; const who = bot ? st.staff.find((b) => b.id === bot) : null;
-      btn = bot ? `<button class="pri" data-bot="${esc(bot)}">Show its bot</button>` : '';
+      btn = `<button class="pri" data-follow="${esc(id)}" title="See it through the eyes of the bot that works on it. Your view goes with it to the next bot.">Follow it</button>${bot ? `<button data-bot="${esc(bot)}">Show its bot</button>` : ''}`;
       lines.push(`The company has ${esc(mine.code)}: ${esc(says?.[0] ?? mine.stage)}${who && mine.turn ? `, ${esc(displayName(who))} is on it` : ''}.${mine.why ? ` ${esc(mine.why)}.` : ''}`);
     } else {
       if (!rowOf()) lines.push('Only a ticket of your own list can be given to a bot.');
@@ -69,7 +73,7 @@ export function createTicketDetail({ el, app }) {
       if (rowOf() && st) lines.push(st.room?.ok ? 'The PC has room for one more bot team right now.' : `<span class="amber">No room on the PC right now (${esc((st.room?.why ?? []).join(', '))}). A queued ticket waits.</span>`);
     }
     const choose = asked ? `<div class="choose">${asked.choices.map((c) => `<button data-repo="${esc(c)}">${esc(c)}</button>`).join('')}<button data-repo-cancel>Cancel</button></div>` : '';
-    return `<div class="td-foot"><div class="btns">${btn}<a class="btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open in ClickUp</a></div>${choose}${lines.map((l) => `<p${l.includes('class="amber"') ? ' class="no"' : ''}>${l}</p>`).join('')}${note ? `<p class="no" role="alert">${esc(note)}</p>` : ''}</div>`;
+    return `<div class="td-foot"><div class="btns">${btn}${open}</div>${choose}${did ? `<p class="yes" role="status">${esc(did)}</p>` : ''}${lines.map((l) => `<p${l.includes('class="amber"') ? ' class="no"' : ''}>${l}</p>`).join('')}${note ? `<p class="no" role="alert">${esc(note)}</p>` : ''}</div>`;
   }
 
   function render() {
@@ -134,10 +138,14 @@ export function createTicketDetail({ el, app }) {
   // An answer belongs to the ticket it was asked for. If JB has gone on to another ticket meanwhile, nothing of it
   // is shown in the one he reads now.
   async function queue(repo) {
-    const of = id; note = ''; const r = await post(`/api/queue?${q({ id: of, repo })}`);
+    if (doing) return; const of = id; note = ''; did = ''; doing = 'queue'; render();
+    const r = await post(`/api/queue?${q({ id: of, repo })}`);
     if (id !== of) { if (r.ok) app.refresh(); return; }
-    if (r.ok) { asked = null; await app.refresh(); } else if (r.choices?.length) asked = { why: r.why, choices: r.choices }; else { asked = null; note = `Not queued: ${r.why}`; }
-    render();
+    if (r.ok) {
+      asked = null; await app.refresh(); if (id !== of) return;
+      did = `Done: the bots have ${r.data?.code ?? 'this ticket'} now. Follow it to watch it go from bot to bot.`; // where it stands is the line under this one, which stays live
+    } else if (r.choices?.length) asked = { why: r.why, choices: r.choices }; else { asked = null; note = `Not queued: ${r.why}`; }
+    doing = null; render(); el.querySelector('.td-foot button:not([disabled])')?.focus({ preventScroll: true });
   }
 
   el.addEventListener('click', async (e) => {
@@ -151,12 +159,14 @@ export function createTicketDetail({ el, app }) {
     if (next) { e.preventDefault(); return open(next.dataset.open, next.dataset.name ? { name: next.dataset.name, status: next.dataset.status ?? '' } : null); }
     const bot = e.target.closest('[data-bot]');
     if (bot) { close(); return app.select(bot.dataset.bot); }
+    const fol = e.target.closest('[data-follow]');
+    if (fol) return app.followTicket(fol.dataset.follow); // it closes this ticket and takes the view
     if (e.target.closest('[data-fresh]')) return read();
     if (e.target.closest('[data-queue]')) return queue(null);
     const repo = e.target.closest('[data-repo]');
     if (repo) return queue(repo.dataset.repo);
     if (e.target.closest('[data-repo-cancel]')) { asked = null; return render(); }
-    if (e.target.closest('[data-unqueue]')) { const of = id; note = ''; const r = await del(`/api/queue?${q({ id: of })}`); if (id !== of) return app.refresh(); if (!r.ok) note = `Still queued: ${r.why}`; await app.refresh(); if (id === of) render(); }
+    if (e.target.closest('[data-unqueue]')) { if (doing) return; const of = id; note = ''; did = ''; doing = 'unqueue'; render(); const r = await del(`/api/queue?${q({ id: of })}`); if (id !== of) return app.refresh(); if (!r.ok) note = `Still queued: ${r.why}`; else did = 'Taken back from the queue.'; await app.refresh(); if (id === of) { doing = null; render(); el.querySelector('.td-foot button:not([disabled])')?.focus({ preventScroll: true }); } }
   });
   el.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.sub')) { e.preventDefault(); e.target.click(); } });
 
