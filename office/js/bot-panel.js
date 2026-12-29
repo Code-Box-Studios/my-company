@@ -31,7 +31,7 @@ const SKELETON = `
     </section>
     <section data-pane="chat" hidden>
       <div class="chat" data-chat></div>
-      <form data-say><label class="sr" for="bot-msg">A message to this bot</label><textarea id="bot-msg" maxlength="4000" placeholder="Write to this bot"></textarea>
+      <form data-say><label class="sr" for="bot-msg">A message to this bot</label><textarea id="bot-msg" maxlength="4000" enterkeyhint="send" placeholder="Write to this bot. Enter sends, Shift+Enter makes a new line."></textarea>
         <div class="btns"><button class="pri" type="submit">Send</button><span class="gap"></span><button type="button" data-interrupt title="Stop its turn now, so it reads your messages at once. What it was doing starts again after.">Interrupt</button><button type="button" data-takeover title="Take its ticket yourself and continue its session in your own terminal.">Take over</button><button type="button" data-giveback hidden>Give it back</button></div></form>
       <div data-cmd hidden></div>
     </section>
@@ -115,7 +115,7 @@ export function createBotPanel({ el, app }) {
 
     // A bot that cannot be written to yet: the box says from when, and nothing can be sent.
     const shut = b.chat === false; const box = $('#bot-msg'); const send = $('[data-say] button[type="submit"]');
-    box.disabled = shut; send.disabled = shut; box.placeholder = shut ? `It can be written to from phase ${b.phase} of the company.` : 'Write to this bot';
+    box.disabled = shut; send.disabled = shut; box.placeholder = shut ? `It can be written to from phase ${b.phase} of the company.` : 'Write to this bot. Enter sends, Shift+Enter makes a new line.';
     $('[data-interrupt]').disabled = b.status !== 'working';
     const held = Boolean(t?.waiting?.jb); $('[data-takeover]').hidden = held; $('[data-takeover]').disabled = !t; $('[data-giveback]').hidden = !held;
     $('[data-cmd]').hidden = !command || !held;
@@ -169,7 +169,9 @@ export function createBotPanel({ el, app }) {
       if (r.ok) { dirty = new Set(); say('Saved.'); await app.refresh(); load(); } else say(`Not saved: ${r.why}`);
     }
   });
-  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target.matches('[data-say] textarea')) { e.preventDefault(); e.target.form.requestSubmit(); } });
+  // Enter sends the message, Shift+Enter makes a new line. An Enter that only picks a word while writing with an
+  // input method (Japanese, Chinese, Korean) sends nothing.
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing && e.keyCode !== 229 && e.target.matches('[data-say] textarea')) { e.preventDefault(); e.target.form.requestSubmit(); } });
   el.addEventListener('click', async (e) => {
     if (!id) return; const of = id;
     if (e.target.closest('[data-close]')) return app.select(null);

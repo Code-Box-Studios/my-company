@@ -4,6 +4,7 @@ import { esc } from './md.js';
 import { ceoScreen, displayName } from './ceo-screen.js';
 import { botScreen } from './bot-screen.js';
 import { limitRows } from './limits.js';
+import { usageRows } from './usage.js';
 import { povState } from './pov.js';
 import { followTarget, followWords } from './follow.js';
 import { campus, standOf } from './campus.js';
@@ -100,11 +101,21 @@ function renderBrand() {
   if (!st) { el.innerHTML = `<div class="t">CEO JB · the office</div><div class="s">${connected ? 'Opening the office…' : 'The office server does not answer. Start it again and open its link.'}</div>`; return; }
   const working = st.staff.filter((b) => b.status === 'working').length; const needs = (st.door ?? []).filter((d) => d.blocking).length; const inWork = Object.values(st.tickets ?? {}).filter((t) => !['built', 'dropped'].includes(t.stage)).length;
   const setup = (st.setup ?? []).map((s) => `<div>${esc(s.what)}${s.fix ? `<code>${esc(s.fix)}</code>` : ''}</div>`).join('');
+  // How busy the PC is, and how much of the two subscriptions is used. A subscription with no reading opens the
+  // panel that says what to do.
+  const use = usageRows(st.pc, app.limits, Date.now());
+  const meter = (u, i) => `${i && use[i - 1].group !== u.group ? '<i class="sep"></i>' : ''}<div class="u ${u.tone}"${u.title ? ` title="${esc(u.title)}"` : ''}><span class="k">${esc(u.label)}</span>${u.open
+    ? `<span class="none"><button type="button" class="lnk" data-limits>${esc(u.note)}</button></span>`
+    : u.pct == null && u.group === 'pc' ? `<span class="none">${esc(u.note)}</span>`
+    : `<span class="bar" role="img" aria-label="${esc(u.label)}: ${u.pct == null ? esc(u.note || 'no figure') : `${u.pct} percent used`}"><i style="width:${Math.round(u.fill * 100)}%"></i></span><span class="p">${u.pct == null ? '' : `${u.pct}%`}</span><span class="n" title="${esc(u.note)}">${esc(u.note)}</span>`}</div>`;
+  const focused = el.contains(document.activeElement) && document.activeElement.matches('[data-limits]');
   el.innerHTML = `<div class="t">CEO JB · the office</div>
     <div class="s">${!connected ? 'The line to the office server dropped. It connects again by itself.' : !st.ready ? 'The company is starting…' : st.paused ? 'Paused: running turns finish, no new one starts.' : 'Your company, live.'}</div>
     <div class="stats"><span><i style="background:var(--green)"></i>${working} working</span><span><i style="background:var(--accent)"></i>${inWork} ticket${inWork === 1 ? '' : 's'}</span><span><i style="background:${needs ? 'var(--red)' : 'var(--dim)'}"></i>${needs} need${needs === 1 ? 's' : ''} you</span></div>
+    <div class="use" aria-label="Usage of the PC and of the two subscriptions">${use.map(meter).join('')}</div>
     <div class="pc">${st.room?.ok ? 'The PC has room for another bot team.' : `<span style="color:var(--amber)">The PC is full: ${esc((st.room?.why ?? []).join(', '))}. New work waits.</span>`}</div>
     ${setup ? `<div class="setup"><b>Not ready yet</b>${setup}</div>` : ''}`;
+  if (focused) el.querySelector('[data-limits]')?.focus({ preventScroll: true });
   const n = (st.door ?? []).length; $('open-right').textContent = n ? `Needs you (${n})` : 'Needs you';
   const p = $('pause'); const pk = String(Boolean(st.paused)); if (p.dataset.key !== pk) { p.dataset.key = pk; p.classList.toggle('on', st.paused); p.innerHTML = st.paused ? `${ICON.play}<span>Paused: resume</span>` : `${ICON.pause}<span>Pause</span>`; p.title = st.paused ? 'No new turn starts. Press to let the bots go on.' : 'Running turns finish, no new one starts.'; }
 }
@@ -286,7 +297,8 @@ app.setTickets = (t) => { app.tickets = t; if (tab === 'tickets') tickets.render
 app.setLimits = (l, fresh) => { app.limits = l; if (fresh) limitsAt = Date.now(); drawLimits(); };
 app.refresh = () => refresh(); app.loadTickets = () => loadTickets();
 
-function drawLimits() { const rows = limitRows(app.limits, Date.now()); floor?.setLimits(rows); if (app.selected === 'ceo' || app.selected === 'limits') limitsPanel.render(); }
+function drawLimits() { const rows = limitRows(app.limits, Date.now()); floor?.setLimits(rows); if (app.selected === 'ceo' || app.selected === 'limits') limitsPanel.render(); if (app.state) renderBrand(); }
+$('brand').addEventListener('click', (e) => { if (e.target.closest('[data-limits]')) select('limits'); });
 
 // ---------- reading the server ----------
 

@@ -18,10 +18,34 @@ export function parsePc({ meminfo, pressure, loadavg, cores }) {
   };
 }
 
+// The first line of /proc/stat: the processor time of all threads since the PC started, in ticks.
+// → { total, idle } | null. Waiting for a disk counts as idle; time for guests is inside user time already.
+export function parseCpu(stat) {
+  const m = String(stat ?? '').match(/^cpu\s+(.+)$/m);
+  if (!m) return null;
+  const n = m[1].trim().split(/\s+/).slice(0, 8).map(Number);
+  if (n.length < 4 || n.some((x) => !Number.isFinite(x) || x < 0)) return null;
+  return { total: n.reduce((a, b) => a + b, 0), idle: n[3] + (n[4] ?? 0) };
+}
+
+// The share of processor time that was in use between two such readings, 0 to 100. → null when it cannot be said.
+export function cpuBusy(was, is) {
+  if (!was || !is) return null;
+  const total = is.total - was.total; const idle = is.idle - was.idle;
+  if (!(total > 0) || !(idle >= 0)) return null;
+  return Math.round(Math.min(100, Math.max(0, (1 - idle / total) * 100)));
+}
+
+// The processor share is measured between two calls at least a second apart: the first call has none to give.
+let cpuWas = null; let cpuPct = null;
 export async function readPc() {
   const read = (file) => fs.readFile(file, 'utf8').catch(() => null);
-  const [meminfo, pressure, loadavg] = await Promise.all([read('/proc/meminfo'), read('/proc/pressure/memory'), read('/proc/loadavg')]);
-  return parsePc({ meminfo, pressure, loadavg, cores: os.availableParallelism() });
+  const [meminfo, pressure, loadavg, stat] = await Promise.all([read('/proc/meminfo'), read('/proc/pressure/memory'), read('/proc/loadavg'), read('/proc/stat')]);
+  const cpu = parseCpu(stat); const at = Date.now();
+  if (!cpu) { cpuWas = null; cpuPct = null; }
+  else if (!cpuWas) cpuWas = { at, ...cpu };
+  else if (at - cpuWas.at >= 1000) { cpuPct = cpuBusy(cpuWas, cpu); cpuWas = { at, ...cpu }; }
+  return { ...parsePc({ meminfo, pressure, loadavg, cores: os.availableParallelism() }), ...(cpuPct == null ? {} : { cpuPct }) };
 }
 
 // A reading that cannot be understood (NaN) has no room: every comparison below is written so that NaN fails.

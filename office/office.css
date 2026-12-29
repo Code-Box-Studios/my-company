@@ -598,3 +598,20 @@ button.busy::before { content:''; width:11px; height:11px; border-radius:50%; bo
 .limits .how { font-size:12px; line-height:1.5; color:var(--dim); margin:6px 0 0; }
 .limits .cmd:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .limits .lim > .btns { margin-top:8px; }
+
+/* ---------- the head card's meters: the PC, then the two subscriptions ---------- */
+#brand .use { display:grid; grid-template-columns:max-content minmax(32px, 1fr) max-content minmax(0, max-content); align-items:center; column-gap:8px; row-gap:6px; margin-top:12px; font-size:11px; color:var(--dim); }
+#brand .use .u { display:contents; }
+#brand .use .k { color:var(--ink); white-space:nowrap; }
+#brand .use .bar { height:6px; border-radius:3px; background:rgba(255,255,255,.12); overflow:hidden; }
+#brand .use .bar i { display:block; height:100%; border-radius:3px; background:var(--accent); }
+#brand .use .u.hot .bar i { background:var(--amber); }
+#brand .use .u.full .bar i { background:var(--red); }
+#brand .use .p { color:var(--ink); font-variant-numeric:tabular-nums; text-align:right; min-width:30px; }
+#brand .use .u.hot .p { color:var(--amber); } #brand .use .u.full .p { color:var(--red); }
+#brand .use .n { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } /* a narrow side cuts the note, never the figure */
+#brand .use .none { grid-column:2 / -1; }
+#brand .use .sep { grid-column:1 / -1; height:1px; background:var(--line); margin:2px 0; }
+#brand .use .lnk { font:inherit; padding:0; border:0; background:none; color:var(--amber); cursor:pointer; text-decoration:underline; text-underline-offset:2px; }
+#brand .use .lnk:hover { color:var(--ink); }
+#brand .use .lnk:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:3px; }
