@@ -38,3 +38,33 @@ test('a notification fires once per item', async () => {
 test('a desktop with no notifier does not break the door', async () => { const s = await fresh(); const id = await raise(s, q()); assert.equal(notify(find(s.get(), id), () => { throw new Error('ENOENT'); }), true); });
 test('an unknown id is refused', async () => { const s = await fresh(); await assert.rejects(answer(s, 'nope', { text: 'x' }), /no item/); });
 test('the door survives a restart', async () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'company-door-')); dirs.push(d); const id = await raise(await openState(d), q()); assert.equal(open((await openState(d)).get())[0].id, id); });
+
+// ---------- a second question shows the answer it follows ----------
+
+const asks = async (s, o, at) => raise(s, q(o), at);
+test('a first question follows nothing, and a second one carries the answer JB gave the first', async () => {
+  const s = await fresh(); const a = await asks(s, {}, 100); assert.equal('after' in open(s.get())[0], false);
+  await answer(s, a, { text: 'Use the blue one.' }, 200); const b = await asks(s, { question: 'Round or square?' }, 300);
+  const [item] = open(s.get()); assert.equal(item.id, b); assert.deepEqual(item.after, { text: 'Use the blue one.', at: 200 }); assert.equal(item.question, 'Round or square?');
+  assert.equal('after' in find(s.get(), b), false); // it is said when the door is listed; the stored item is as it was
+});
+test('of two earlier answers the later one is shown, and an answer given after the question was raised is not', async () => {
+  const s = await fresh(); await answer(s, await asks(s, {}, 100), { text: 'first' }, 200); await answer(s, await asks(s, { question: 'B?' }, 300), { text: 'second' }, 400);
+  const c = await asks(s, { question: 'C?' }, 500); assert.deepEqual(open(s.get()).find((d) => d.id === c).after, { text: 'second', at: 400 });
+  const early = await asks(s, { question: 'D?', key: 'k2' }, 350); assert.deepEqual(open(s.get()).find((d) => d.id === early).after, { text: 'first', at: 200 }); // raised at 350: the answer of 400 came later
+});
+test('only a question answered with words counts: not a failure or a note of the same bot, not another bot, not another ticket, not a button', async () => {
+  const s = await fresh();
+  await answer(s, await raise(s, q({ kind: 'failed', question: 'The turn failed' }), 100), { text: 'Try it with less' }, 110);
+  await answer(s, await raise(s, q({ kind: 'note', blocking: false, question: 'FYI' }), 120), { text: 'seen' }, 130);
+  await answer(s, await asks(s, { bot: 'senior-2' }, 140), { text: 'for another bot' }, 150);
+  await answer(s, await asks(s, { ticket: 't2' }, 160), { text: 'for another ticket' }, 170);
+  await answer(s, await asks(s, { choices: ['Blue', 'Green'] }, 180), { choice: 'Blue' }, 190);
+  const mine = await asks(s, { question: 'And now?' }, 300); assert.equal('after' in open(s.get()).find((d) => d.id === mine), false);
+  const noBot = await raise(s, q({ bot: null, key: 'x', question: 'From the Dispatcher' }), 310); assert.equal('after' in open(s.get()).find((d) => d.id === noBot), false);
+});
+test('an answer of 6000 characters comes whole, and the order of the door is as before', async () => {
+  const s = await fresh(); const long = 'word '.repeat(1200).trim(); assert.equal(long.length, 5999); const whole = `${long}!`;
+  await answer(s, await asks(s, {}, 100), { text: whole }, 200); const b = await asks(s, { question: 'B?' }, 300); const n = await raise(s, q({ kind: 'note', blocking: false, question: 'FYI', ticket: 't9' }), 50);
+  const list = open(s.get()); assert.deepEqual(list.map((d) => d.id), [b, n]); assert.equal(list[0].after.text, whole); assert.equal(list[0].after.text.length, 6000);
+});

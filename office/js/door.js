@@ -4,6 +4,7 @@ import { kindOf, titleOf } from './ceo-screen.js';
 
 const KIND = { approve: 'Decide', ask: 'Question', note: 'Note' };
 const ORDER = ['approve', 'ask', 'note'];
+const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
 
 export function createDoor({ el, app }) {
   const made = new Map(); // id → { node, sig }
@@ -14,7 +15,7 @@ export function createDoor({ el, app }) {
     const st = app.state; const node = document.createElement('div'); node.className = 'item'; node.dataset.id = d.id;
     const bot = d.bot ? st.staff.find((b) => b.id === d.bot) : null; const t = d.ticket ? st.tickets?.[d.ticket] : null;
     const from = document.createElement('div'); from.className = 'from';
-    const chip = document.createElement('span'); chip.className = `kind ${kind}`; chip.textContent = KIND[kind];
+    const chip = document.createElement('span'); chip.className = `kind ${kind}`; chip.textContent = KIND[kind]; chip.dataset.word = KIND[kind];
     from.append(chip, [bot?.nickname || titleOf(d.bot) || 'Dispatcher', t?.code].filter(Boolean).join(' · '));
     if (bot) { const see = document.createElement('button'); see.type = 'button'; see.dataset.bot = bot.id; see.textContent = 'Show'; see.style.cssText = 'margin-left:8px;padding:0 8px;font-size:10.5px'; see.setAttribute('aria-label', `Show ${bot.nickname || bot.title}`); from.append(see); }
     const text = document.createElement('div'); text.className = 'q'; text.textContent = d.question;
@@ -33,6 +34,27 @@ export function createDoor({ el, app }) {
     return node;
   }
 
+  // The answer a second question follows, above the question, and the tag "Asks again". Both are written in place
+  // every time the door is drawn and are no part of what makes a row be built again: an answer JB is typing, and
+  // his caret, stay.
+  function drawAfter(node, d) {
+    const a = d.after && typeof d.after.text === 'string' && d.after.text ? d.after : null; let box = node.querySelector('.after');
+    const chip = node.querySelector('.kind'); const word = a ? 'Asks again' : chip?.dataset.word; if (chip && word && chip.textContent !== word) chip.textContent = word;
+    if (!a) { box?.remove(); return; }
+    if (!box) {
+      box = document.createElement('div'); box.className = 'after';
+      const when = document.createElement('div'); when.className = 'when';
+      const said = document.createElement('div'); said.className = 'said'; said.id = `door-after-${d.id}`;
+      const more = document.createElement('button'); more.type = 'button'; more.className = 'more'; more.dataset.more = '1'; more.setAttribute('aria-expanded', 'false'); more.setAttribute('aria-controls', said.id); more.textContent = 'Show all'; more.hidden = true;
+      box.append(when, said, more); node.querySelector('.q').before(box);
+    }
+    const when = box.querySelector('.when'); const said = box.querySelector('.said'); const more = box.querySelector('.more');
+    const head = `You answered at ${clock(a.at)}`; if (when.textContent !== head) when.textContent = head;
+    if (said.textContent !== a.text) said.textContent = a.text;
+    // "Show all" is there only when two lines do not hold the answer.
+    if (!box.classList.contains('open')) { const cut = said.scrollHeight > said.clientHeight + 1; if (more.hidden === cut) more.hidden = !cut; }
+  }
+
   function render() {
     const st = app.state; if (!st) return;
     const open = (st.door ?? []).filter((d) => d && !d.answer).map((d) => ({ d, kind: kindOf(d) })).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || (a.d.raisedAt ?? 0) - (b.d.raisedAt ?? 0));
@@ -48,12 +70,14 @@ export function createDoor({ el, app }) {
       let m = made.get(d.id);
       if (!m || m.sig !== sig) { const node = build(d, kind); const typed = m?.node.querySelector('textarea')?.value; if (typed) { const box = node.querySelector('textarea'); if (box) box.value = typed; } if (m) m.node.replaceWith(node); m = { node, sig }; made.set(d.id, m); }
       if (prev ? prev.nextSibling !== m.node : items.firstChild !== m.node) items.insertBefore(m.node, prev ? prev.nextSibling : items.firstChild);
-      prev = m.node;
+      prev = m.node; drawAfter(m.node, d);
     }
   }
 
   el.addEventListener('click', async (e) => {
     const see = e.target.closest('[data-bot]'); if (see) return app.select(see.dataset.bot);
+    const more = e.target.closest('[data-more]');
+    if (more) { const box = more.closest('.after'); const on = !box.classList.contains('open'); box.classList.toggle('open', on); more.setAttribute('aria-expanded', String(on)); more.textContent = on ? 'Show less' : 'Show all'; return; }
     const node = e.target.closest('.item'); const b = e.target.closest('button'); if (!node || !b) return;
     const err = node.querySelector('.err'); const body = { id: node.dataset.id };
     if (b.dataset.choice != null) body.choice = b.dataset.choice;

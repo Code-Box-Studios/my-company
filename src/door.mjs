@@ -32,9 +32,21 @@ export async function answer(store, id, { text, choice } = {}, now = Date.now())
 }
 
 // Unanswered items: the blocking ones first, then the oldest first.
+// A bot's question that comes after words JB already gave the same bot on the same ticket carries them:
+// after = { text, at }, the most recent such answer, whole. With it the page can show a second question as what it
+// is, and not as the first one asked again. Only a question answered with words counts: a button, a note that
+// was seen, or a failure JB answered say nothing the next question follows from.
 export function open(state) {
-  return (state?.door ?? []).map((d, i) => [d, i]).filter(([d]) => !d.answer)
-    .sort(([a, i], [b, j]) => Number(b.blocking) - Number(a.blocking) || a.raisedAt - b.raisedAt || i - j).map(([d]) => d);
+  const all = state?.door ?? [];
+  const after = (d) => {
+    if (d.kind !== 'question' || !d.bot || d.ticket == null) return null;
+    let last = null;
+    for (const x of all) if (x !== d && x.kind === 'question' && x.ticket === d.ticket && x.bot === d.bot && x.answer?.text && x.answer.at <= d.raisedAt && (!last || x.answer.at > last.answer.at)) last = x;
+    return last ? { text: last.answer.text, at: last.answer.at } : null;
+  };
+  return all.map((d, i) => [d, i]).filter(([d]) => !d.answer)
+    .sort(([a, i], [b, j]) => Number(b.blocking) - Number(a.blocking) || a.raisedAt - b.raisedAt || i - j)
+    .map(([d]) => { const a = after(d); return a ? { ...d, after: a } : d; });
 }
 
 export const find = (state, id) => (state?.door ?? []).find((d) => d.id === id) ?? null;
