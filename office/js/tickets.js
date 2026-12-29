@@ -16,6 +16,10 @@ const TONE = { 'in progress': '#7aa2ff', 'qa failed': '#ff5d5d', 'to do': '#a3a9
 const rank = (s) => { const i = ORDER.indexOf(s); return i < 0 ? ORDER.length : i; };
 const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
 // How long until the list is read again by itself: "next read in 12:34". next: a time, or null when unknown.
+// What Refresh said when it failed is true until the list is read: a read that came after it, by the button or by
+// itself, takes the line away.
+export const keptSaid = (said, saidAt, at) => (said && Number(at) > Number(saidAt ?? 0) ? '' : said ?? '');
+
 export function untilNext(next, now) {
   if (typeof next !== 'number' || !Number.isFinite(next)) return '';
   const s = Math.ceil((next - now) / 1000);
@@ -61,7 +65,7 @@ function savedSet(name) { try { const v = JSON.parse(localStorage.getItem(name) 
 function saveSet(name, set) { try { localStorage.setItem(name, JSON.stringify([...set].slice(-500))); } catch { /* it lasts for this visit only */ } }
 
 export function createTickets({ head, list, app }) {
-  let seen = seenSet(); let busy = false; let said = ''; let key = ''; const shut = savedSet(SHUT); const open = savedSet(OPEN);
+  let seen = seenSet(); let busy = false; let said = ''; let saidAt = 0; let key = ''; const shut = savedSet(SHUT); const open = savedSet(OPEN);
 
   function row(t, kids, kid) {
     const code = codeOf(t.name); const mine = app.state?.tickets?.[t.id]; const says = companyWords(mine);
@@ -98,6 +102,7 @@ export function createTickets({ head, list, app }) {
     } else {
       const n = side.groups.reduce((sum, g) => sum + g.tickets.length, 0);
       const age = tk?.at ? Math.floor((Date.now() - tk.at) / 60000) : null;
+      said = keptSaid(said, saidAt, tk?.at);
       const src = busy ? 'Reading the list from ClickUp…' : said ? said : tk?.error ? `The last read failed: ${tk.error}` : tk?.at ? `ClickUp · read ${clock(tk.at)}${age >= 2 ? ` · ${age >= 120 ? `${Math.floor(age / 60)} h` : `${age} min`} ago` : ''}` : 'The list has not been read yet.';
       h = `<h4>${esc(side.title)}<span class="n">${n}</span><button data-refresh${busy ? ' disabled' : ''} title="Read the list from ClickUp now">Refresh</button></h4><div class="src${said || tk?.error || age > 90 ? ' stale' : ''}" role="status">${esc(src)}</div>`
         // The countdown is filled in every second by drawNext(), outside the line above: that one is announced.
@@ -119,7 +124,7 @@ export function createTickets({ head, list, app }) {
   async function refresh() {
     if (busy) return; busy = true; said = ''; render();
     const r = await post('/api/tickets/refresh');
-    busy = false; if (r.ok) app.setTickets(r.data); else said = `The list was not read: ${r.why}`;
+    busy = false; if (r.ok) app.setTickets(r.data); else { said = `The list was not read: ${r.why}`; saidAt = app.tickets?.at ?? 0; }
     render();
   }
 
