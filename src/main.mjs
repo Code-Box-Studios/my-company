@@ -132,12 +132,16 @@ export async function realParts(given) {
 
   // A ClickUp run is a turn of its own kind: one short headless run, whose whole stream is what the caller reads.
   const emptyDir = path.join(cfg.stateDir, 'clickup-run');
-  const startRun = ({ kind, tools, prompt, env, attempt, model, effort }) => {
+  // `guarded`: the run is held to the list of calls in the folder its environment names. `secret`: its answer holds
+  // a signed link, so the run has no log file at all; its lines are kept in memory for the caller, and when it
+  // fails the caller learns only that it failed.
+  const startRun = ({ kind, tools, prompt, env, attempt, model, effort, guarded = false, secret = false }) => {
     fs.mkdirSync(emptyDir, { recursive: true, mode: 0o700 });
     const logFile = path.join(cfg.stateDir, 'logs', 'clickup', `${attempt}.jsonl`);
-    const ctx = { ...(kind === 'clickup-read' ? { readTools: tools } : { clickup: {} }), tools: cfg.tools };
-    const turn = startTurn({ kind, ctx, cwd: emptyDir, prompt, attempt, model, effort, usd: 1, minutes: 5, logFile, env }, { stateDir: cfg.stateDir, bin });
+    const ctx = { ...(kind === 'clickup-read' ? { readTools: tools, calls: guarded } : { clickup: {} }), tools: cfg.tools };
+    const turn = startTurn({ kind, ctx, cwd: emptyDir, prompt, attempt, model, effort, usd: 1, minutes: 5, ...(secret ? { keepOut: 2_000_000 } : { logFile }), env }, { stateDir: cfg.stateDir, bin });
     const done = turn.done.then((res) => {
+      if (secret) { if (!res.ok) throw new Error('the run failed'); return { out: res.out ?? '', code: 0 }; }
       let out = ''; try { out = fs.readFileSync(logFile, 'utf8'); } catch { /* nothing was said */ }
       // The stream holds the text of tickets. It is kept only when the run failed, to see why.
       if (res.ok) fs.rmSync(logFile, { force: true });

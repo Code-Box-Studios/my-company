@@ -55,14 +55,16 @@ export async function stopAttempt(attempt, procRoot = '/proc', { graceMs = 5000 
   return signalled.size;
 }
 
-// opts = { bot, kind, ctx, cwd?, prompt, attempt, sessionId?, resume?, model?, effort?, minutes?, usd?, logFile?, lock? }
+// opts = { bot, kind, ctx, cwd?, prompt, attempt, sessionId?, resume?, model?, effort?, minutes?, usd?, logFile?, lock?, keepOut? }
+// keepOut: the raw lines of the run are kept in memory, at most that many characters, and come back as `out`. With
+// no logFile nothing of the run reaches the disk: that is for a run whose answer holds a signed link.
 // opts.env = variables of the company's own (names that start with COMPANY_) for this one run.
 // deps = { bin?, spawn?, env?, stateDir, lockWait?, procRoot?, graceMs? }. `bin` is the CLI to start: a path, or a
 // path with first arguments, or { claude, codex }.
 // → { pid, attempt, on(fn), send(text) → boolean, stop() → Promise<void>,
 //     done: Promise<{ ok, sessionId, costUsd, error, refused: string[], model, notes: string[] }> }
 export function startTurn(opts, deps = {}) {
-  const { kind, ctx = {}, prompt, attempt, minutes, logFile, lock } = opts;
+  const { kind, ctx = {}, prompt, attempt, minutes, logFile, lock } = opts; const keepOut = Number(opts.keepOut) > 0 ? Number(opts.keepOut) : 0; let kept = '';
   const { spawn = nodeSpawn, lockWait = 1800, procRoot = '/proc', graceMs = 5000 } = deps;
   const p = profile(kind, ctx);
   const claude = p.engine === 'claude';
@@ -101,6 +103,7 @@ export function startTurn(opts, deps = {}) {
 
   function take(line) {
     if (log != null) { try { fs.writeSync(log, `${line}\n`); } catch { /* a full disk does not stop a turn */ } }
+    if (keepOut && kept.length < keepOut) kept = `${kept}${line}\n`.slice(0, keepOut);
     if (!started) { started = true; if (minutes) arm(minutes * 60_000); }
     for (const e of parse(line)) {
       if (e.kind === 'session') {
@@ -134,7 +137,7 @@ export function startTurn(opts, deps = {}) {
     else if (!end) error = `the CLI ended with no result (exit ${code})${stderr.trim() ? `: ${stderr.trim().split('\n').at(-1).slice(0, 200)}` : ''}`;
     else if (!end.ok) error = end.error ?? 'the turn failed';
     else if (code !== 0) error = `exit ${code}`;
-    resolve({ ok: error == null, sessionId, costUsd: end?.costUsd ?? null, error, refused: [...refused.values()], model, notes });
+    resolve({ ok: error == null, sessionId, costUsd: end?.costUsd ?? null, error, refused: [...refused.values()], model, notes, ...(keepOut ? { out: kept } : {}) });
   };
   child.on('error', (e) => finish(null, e));
   child.on('close', (code, signal) => finish(code ?? (signal ? `signal ${signal}` : 1)));

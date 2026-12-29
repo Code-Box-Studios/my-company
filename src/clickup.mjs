@@ -74,13 +74,26 @@ export function ticketOf(d, comments) {
 // startRun({ kind, tools, prompt, env, attempt, model, effort }) → { done: Promise<{ out }> }: the process exists
 // when it returns. lists() gives the ClickUp list ids of the configured repos.
 export function createClickup({ admission, settingsOf, startRun, store, lists = () => [] }) {
-  async function run(kind, tools, prompt, { forTicket = null, env = {} } = {}) {
+  async function run(kind, tools, prompt, { forTicket = null, env = {}, guarded = false, secret = false } = {}) {
     const s = settingsOf?.() ?? {};
-    const r = await admission.start({ kind: 'clickup', ticket: forTicket }, (attempt) => startRun({ kind, tools: tools.map(tool), prompt, env, attempt, model: s.model ?? null, effort: s.effort ?? null }));
+    const r = await admission.start({ kind: 'clickup', ticket: forTicket }, (attempt) => startRun({ kind, tools: tools.map(tool), prompt, env, attempt, model: s.model ?? null, effort: s.effort ?? null, ...(guarded ? { guarded: true } : {}), ...(secret ? { secret: true } : {}) }));
     if (!r.ok) return { ok: false, ...(r.busy ? { busy: true } : {}), why: r.why };
     try { const end = await r.handle.done; return { ok: true, runs: parseRun(end?.out) }; }
     catch (e) { return { ok: false, why: `the ClickUp run broke: ${e?.message ?? e}` }; }
     finally { r.release(); await store.update((st) => { delete st.attempts[r.attempt]; }); }
+  }
+  // A read held to a list: calls = [{ tool: short name, input }]. The guard (src/hooks/read-guard.mjs) lets through
+  // exactly these, by the connector's full tool name, and nothing else. → { ok, runs, refused: reasons }
+  async function guardedRun(names, calls, prompt, { forTicket = null, secret = false } = {}) {
+    const root = path.join(store.dir, 'guards'); fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+    const dir = fs.mkdtempSync(path.join(root, 'r-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'calls.json'), JSON.stringify(calls.map((c) => ({ tool: tool(c.tool), input: c.input }))), { mode: 0o600 });
+      const r = await run('clickup-read', names, prompt, { forTicket, env: { COMPANY_READ_GUARD: dir }, guarded: true, secret });
+      if (!r.ok) return r;
+      let refused = []; try { refused = fs.readFileSync(path.join(dir, 'decisions.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((d) => !d.allow).map((d) => String(d.reason ?? '')); } catch { /* the guard was not asked */ }
+      return { ok: true, runs: r.runs, refused };
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
   const load = (names) => `load ${names.length > 1 ? 'them' : 'it'} with ToolSearch first, query "select:${names.map(tool).join(',')}"`;
   const END = 'Call no other tool. Then answer with the single word: done.';

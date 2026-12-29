@@ -74,3 +74,10 @@ test('the TA/QA runs inside a view that names its paths, and JB\'s own Codex fol
   assert.deepEqual(v.rw, ['/w', '/st/codex-home']); assert.deepEqual(v.ro, ['/m', '/s', '/repo/.git', '/tools']); assert.equal(v.network, true);
   assert.ok(![...v.rw, ...v.ro].some((p) => p.startsWith('/home/jb')));
 });
+
+test('a read run held to a list of calls gets the guard that knows the list, another gets the guard of names', () => {
+  const names = (p) => p.settings.hooks.PreToolUse[0].hooks[0].args.join(' ');
+  const listed = profile('clickup-read', { ...ctx, readTools: ['mcp__claude_ai_ClickUp__clickup_get_task'], calls: true });
+  assert.match(names(listed), /read-guard\.mjs$/); assert.equal(listed.settings.hooks.PreToolUse[0].hooks[0].onFailure, 'block'); assert.ok(listed.fresh.includes('--allowedTools'));
+  assert.match(names(profile('clickup-read', { ...ctx, readTools: ['mcp__claude_ai_ClickUp__clickup_get_task'] })), /tool-allow\.mjs /);
+});

@@ -8,6 +8,7 @@ import { PassThrough } from 'node:stream';
 import { spawn } from 'node:child_process';
 import { startTurn, findAttempt, stopAttempt } from '../src/runner/turn.mjs';
 import { fakeRunner } from '../src/runner/fake.mjs';
+import { spawnSync } from 'node:child_process';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'company-turn-'));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -90,4 +91,18 @@ test('the fake runner plays its script in order', async () => {
 test('a run can be handed variables of the company\'s own, and nothing else, and never over its attempt', () => {
   const r = recorder(); const o = opts(); startTurn({ ...o, env: { COMPANY_EXPECT_TASK: 'abc', COMPANY_ATTEMPT: 'forged', GH_TOKEN: 'k', LD_PRELOAD: '/x.so', COMPANY_GUARD_DIR: 7 } }, deps({ spawn: r, bin: 'claude', env: { HOME: '/home/x' } }));
   const env = r.calls[0].options.env; assert.equal(env.COMPANY_EXPECT_TASK, 'abc'); assert.equal(env.COMPANY_ATTEMPT, o.attempt); assert.equal(env.GH_TOKEN, undefined); assert.equal(env.LD_PRELOAD, undefined); assert.equal(env.COMPANY_GUARD_DIR, undefined);
+});
+
+// A run whose answer holds a signed link: its lines are kept in memory for the caller and never reach the disk.
+test('a turn told to keep its output in memory writes no line of it to disk, however it ends', async () => {
+  const f = path.join(root, 'secret.jsonl'); const said = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'https://x.invalid/f?authz_token=FAKE-TOKEN' }] } });
+  fs.writeFileSync(f, `${lines('claude-turn.jsonl')[0]}\n${said}\n${lines('claude-turn.jsonl').slice(1).join('\n')}\n`);
+  const state = dir('secret-state'); const anywhere = () => spawnSync('grep', ['-rl', 'FAKE-TOKEN', state, path.join(root, 'logs')], { encoding: 'utf8' }).stdout.trim();
+  const secret = () => { const o = opts(); delete o.logFile; return { ...o, keepOut: 100000 }; };
+  const ended = await startTurn(secret(), deps({ stateDir: state, bin: stub(f, 0) })).done; assert.equal(ended.ok, true); assert.match(ended.out, /authz_token=FAKE-TOKEN/);
+  const failed = await startTurn(secret(), deps({ stateDir: state, bin: stub(f, 2) })).done; assert.equal(failed.ok, false); assert.match(failed.out, /FAKE-TOKEN/);
+  const t = startTurn(secret(), deps({ stateDir: state, bin: stub(f, 0, 3000) })); await new Promise((r) => setTimeout(r, 300)); await t.stop('stopped'); const stopped = await t.done; assert.equal(stopped.ok, false);
+  assert.equal(anywhere(), '');
+  const small = await startTurn({ ...secret(), keepOut: 40 }, deps({ stateDir: state, bin: stub(f, 0) })).done; assert.ok(small.out.length <= 40);
+  const plain = await startTurn(opts(), deps({ stateDir: state, bin: stub('claude-turn.jsonl', 0) })).done; assert.equal(plain.out, undefined);
 });

@@ -7,6 +7,7 @@ export const DENY = ['Bash(git push:*)', 'Bash(gh pr merge:*)', 'Bash(gh api:*)'
 export const UPDATE_TOOL = 'mcp__claude_ai_ClickUp__clickup_update_task';
 const GUARD = fileURLToPath(new URL('../hooks/clickup-guard.mjs', import.meta.url));
 const ALLOW = fileURLToPath(new URL('../hooks/tool-allow.mjs', import.meta.url));
+const READ_GUARD = fileURLToPath(new URL('../hooks/read-guard.mjs', import.meta.url));
 const NOT_YET = new Set(['branch', 'pr-checker']);
 
 // The company's own Codex home. Its config.toml is the whole of the company's Codex config and is written new on
@@ -76,9 +77,11 @@ function taqa({ worktree, memoryDir, skillsDir, repoGit, tools, engineHome }) {
 const clickupBase = () => ['--restricted', '--permission-mode', 'dontAsk', '--permission-prompts', 'none', '--no-session-persistence'];
 const guardHook = (file, args = []) => ({ PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: process.execPath, args: [file, ...args], timeout: 10, onFailure: 'block' }] }] });
 
-function clickupRead({ readTools = [], allowHook = ALLOW }) {
+// `calls`: the run is held to a list of exact calls, which the Dispatcher wrote in the folder it names in the run's
+// environment (COMPANY_READ_GUARD). Without it the run is held to its tools' names, as the first reads are.
+function clickupRead({ readTools = [], allowHook = ALLOW, calls = false, readGuard = READ_GUARD }) {
   const names = ['ToolSearch', ...readTools];
-  const settings = { hooks: guardHook(allowHook, names) };
+  const settings = { hooks: calls ? guardHook(readGuard) : guardHook(allowHook, names) };
   const args = [...clickupBase(), '--settings', JSON.stringify(settings), '--allowedTools', ...names];
   return { engine: 'claude', fresh: args, resumed: [...args], settings };
 }
