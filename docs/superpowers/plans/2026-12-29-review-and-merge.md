@@ -229,3 +229,8 @@ After the re-check of `f7c3cf5` (one finding, right):
 
 - "Finish the ticket" reads development at the address first. The ticket ends only when the commit is still in it; while the address does not answer, the press is remembered (`land.state` is `end`).
 - When development was put back after a merge, the record of that merge goes and the ticket is up for review again. One press is one merge: a merge that was undone is never sent a second time without a new press.
+
+After the re-check of `d87e7aa` (two findings, right). Both checks now stand in one place for every way a ticket can end:
+
+- `done()` is the only update that ends a ticket, and it reads the folder in that same update. A commit made while the address was being read is newer work: the merge is on record and the ticket is up for review again.
+- A landing remembers the repository and address it was first read at (`land.at`). When the settings name another one, nothing is fetched there: JB gets a card, and "Try again" goes on with the new address (`land.may`). What was merged at the old address counts no longer then. When the old address is back, the question goes.

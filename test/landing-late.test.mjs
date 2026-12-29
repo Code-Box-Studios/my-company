@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { plays, cleanupWorlds, target } from './helpers/world.mjs';
-import { rig, id, MERGE, FINISH } from './helpers/landing-rig.mjs';
+import { rig, id, MERGE, MINE, FINISH } from './helpers/landing-rig.mjs';
 import { git } from './helpers/repo.mjs';
 import { answer, open } from '../src/door.mjs';
 import { TAKE_PICTURES } from '../src/asks.mjs';
@@ -80,4 +80,27 @@ test('"Finish" while the address does not answer: it is remembered, and done whe
 test('development was put back right after the merge: one press is one merge, and JB is asked again', async () => {
   const w = await rig(); await w.build(); let pushes = 0; let once = true; w.hook.fn = (a) => { if (a[0] === 'push') pushes += 1; if (once && a[0] === 'ls-remote' && w.t().land.written.length === 2) { once = false; git(w.r.remote, 'update-ref', 'refs/heads/development', git(w.r.remote, 'rev-parse', 'development^1')); } return null; };
   await w.press(MERGE); assert.deepEqual([once, pushes, w.merges(), w.t().kept, w.card().kind], [false, 2, 0, 1, 'review']); await w.press(MERGE); assert.deepEqual([w.t().land.state, w.merges()], ['done', 1]);
+});
+// JB moves the repository to another address, which has everything the first one has.
+const move = (w) => { const next = path.join(w.r.root, 'next.git'); git(w.r.root, 'clone', '-q', '--mirror', w.r.remote, next); git(w.r.repo, 'config', 'remote.origin.url', next); w.cfg.repos[0].land = { ...w.cfg.repos[0].land, url: next }; return next; };
+test('another address since the card: nothing there ends the ticket before JB says so', async () => {
+  for (const how of ['finish', 'read', 'again', 'review', 'mine']) {
+    const merged = !['review', 'mine'].includes(how); const { w } = merged ? await gone() : { w: await rig() }; if (!merged) await w.build(); if (how === 'mine') await w.press(MINE); if (!merged) w.byHand(); const first = how === 'mine' ? null : w.card().id; const next = move(w); w.hook.said.length = 0;
+    if (how === 'finish') await w.press(FINISH); else if (how === 'again') await w.press('Try again'); else { await w.listed(); await w.rest(); }
+    const c = w.card(); assert.notEqual(c.id, first, how); assert.deepEqual([c.kind, w.t().kept, w.t().land.state], ['merge-held', 1, 'ask'], how); assert.match(c.ask.why, /another address/, how); assert.ok(!w.hook.said.includes('fetch') && !w.hook.said.includes('push'), how);
+    await w.listed(); await w.rest(); assert.equal(w.card().id, c.id, `${how}: asked once`); await w.press('Try again'); assert.deepEqual([w.t().land.state, w.t().kept, w.t().merged.by], ['done', null, 'hand'], how); assert.equal(git(next, 'rev-parse', 'development'), w.ref('development'));
+  }
+});
+test('"I merge it myself" at the new address is the end of that question', async () => { const w = await rig(); await w.build(); move(w); await w.listed(); await w.rest(); assert.match(w.card().ask.why, /another address/); await w.press(MINE); await w.listed(); await w.rest(); assert.deepEqual([w.cards().length, w.t().land.state], [0, 'mine']); });
+test('the first address is back while the question is open: the question goes, and what was merged there still counts', async () => {
+  const { w } = await gone(); const url = w.r.remote; move(w); await w.listed(); await w.rest(); assert.match(w.card().ask.why, /another address/); git(w.r.repo, 'config', 'remote.origin.url', url); w.cfg.repos[0].land = { ...w.cfg.repos[0].land, url }; await w.listed(); await w.rest(); assert.match(w.card().ask.why, /is not on GitHub any more/); assert.equal(w.t().merged.by, 'company'); await w.press(FINISH); assert.deepEqual([w.t().land.state, w.t().merged.by], ['done', 'company']);
+});
+test('a commit made while development is being read is not left behind', async () => {
+  const late = (w) => { const dir = w.t().worktree; fs.writeFileSync(path.join(dir, 'late.txt'), 'x\n'); git(dir, 'add', 'late.txt'); git(dir, 'commit', '-q', '-m', 'late'); };
+  for (const how of ['finish', 'read', 'mine', 'merge']) {
+    const { w } = how === 'finish' ? await gone() : { w: await rig() }; if (how !== 'finish') await w.build(); if (how === 'mine') await w.press(MINE); if (['read', 'mine'].includes(how)) w.byHand(); const old = w.tip(); let reads = 0;
+    w.hook.fn = (a) => { if (a[0] === 'merge-base' && a[1] === '--is-ancestor' && a[2] === old && a.length === 4 && (how !== 'merge' || w.t().land.written.length === 2)) { reads += 1; if (reads === 1) late(w); } return null; };
+    if (how === 'finish') await w.press(FINISH); else if (how === 'merge') await w.press(MERGE); else { await w.listed(); await w.rest(); }
+    assert.ok(reads > 0, how); assert.deepEqual([w.t().kept, w.t().stage, w.card().kind, w.card().ask.of.work, w.t().merged.tip], [1, 'built', 'review', w.tip(), old], how); assert.notEqual(w.tip(), old);
+  }
 });

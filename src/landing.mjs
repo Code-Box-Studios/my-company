@@ -15,12 +15,13 @@ const norm = (s) => String(s ?? '').trim().toLowerCase();
 const same = (a, b) => ['repo', 'url', 'branch', 'work'].every((k) => a?.[k] != null && a[k] === b?.[k]) && JSON.stringify(a.commits) === JSON.stringify(b.commits);
 const approvedOf = (of) => (of ? { repo: of.repo, url: of.url, branch: of.branch, work: of.work, commits: of.commits, against: of.against, trunk: of.trunk } : null);
 
+const sameAt = (a, b) => Boolean(a && b) && a.repo === b.repo && a.url === b.url; const atOf = (at) => ({ repo: at.repo, url: at.url });
 export const landOf = (cfg, t) => cfg.repos.find((r) => r.name === t?.repo)?.land ?? null;
 
 // ---------- inside an update of the state ----------
 
 function away(st, x, why, at) { const d = (st.door ?? []).find((y) => y.id === x.land?.card); if (d && !d.answer) d.answer = { text: null, choice: null, at, gone: why }; }
-const blank = (l, more) => ({ gen: crypto.randomUUID(), state: 'look', tip: null, approved: null, card: null, why: null, moves: 0, tries: 0, nextAt: null, writing: l?.writing ?? null, written: l?.written ?? [], ...more });
+const blank = (l, more) => ({ gen: crypto.randomUUID(), state: 'look', tip: null, approved: null, card: null, why: null, moves: 0, tries: 0, nextAt: null, writing: l?.writing ?? null, written: l?.written ?? [], at: l?.at ?? null, may: l?.may ?? null, ...more });
 // The ticket is built, with this commit. A card about that very commit that is still open stays: a talk without changes
 // does not cost JB the card, and an answer nobody has read yet is not lost with it. What he wrote with "Send it back"
 // holds for a later commit too. Anything else is looked at anew.
@@ -63,6 +64,15 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
   }
   const held = (t, why, more = {}) => ask(t, landCard('merge-held', { why, of: { gen: t.land.gen, work: t.land.tip, ...more } }));
 
+  // Everything said about a ticket belongs to the repository and address it was first read at (land.at). When the
+  // settings name another one, nothing is read there before JB says so on a card (land.may), and what was on record
+  // about the old address counts no longer. → null when it is the same one | what the ticket does now
+  async function settled(t, at) {
+    const l = t.land; if (sameAt(l.at, at)) return null; const yes = sameAt(l.may, at);
+    if (l.at && !yes) return held(t, 'The settings name another address, or another folder, for this repository than when the company looked at the ticket. "Try again" goes on with the new one.', { moved: atOf(at) });
+    await patch(t.id, l.gen, (x, st, y) => { y.at = atOf(at); y.may = null; if (yes) { y.written = []; x.merged = null; } }); return 'again';
+  }
+
   // The newest merge into development that the address confirmed to the company.
   const sentOf = (l, tip = null) => [...(l?.written ?? [])].reverse().find((e) => e.name === TARGET && (tip == null || e.work === tip)) ?? null;
   // The commit is in development. Is something of the ticket left? → 'here', a newer commit in its folder | 'there',
@@ -73,11 +83,12 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     return f.remote !== tip && !(await inside(at, f.development, f.remote)) ? 'there' : null;
   }
   // The one update that ends a ticket: it is in development, its bots are free, and the record says how it got there.
-  // rest: what more() found. Then the merge is on record and the ticket goes on: JB is asked about the rest.
+  // rest: what more() found. Then the merge is on record and the ticket goes on: JB is asked about the rest. The folder is
+  // read once more in the update itself: a commit made while the address was being read is newer work too.
   async function done(t, tip, rest = null) {
     let merged = null; let known = false;
     await patch(t.id, t.land.gen, (x, st, l) => {
-      if (x.stage !== 'built' || x.team != null) return; known = x.merged?.tip === tip;
+      if (x.stage !== 'built' || x.team != null) return; known = x.merged?.tip === tip; if (x.worktree && fs.existsSync(x.worktree) && git.head(x.worktree) !== tip) rest = 'here';
       const w = sentOf(l, tip); merged = { tip, commit: w?.sha ?? null, by: w ? 'company' : 'hand', at: now() };
       if (known) merged = x.merged; x.merged = merged; if (rest) { if (rest === 'here') { away(st, x, 'there is a newer commit', now()); x.land = blank(l); } return; }
       away(st, x, 'it is in development', now()); x.land = { ...blank(null), state: 'done', tip }; x.kept = null; x.releasedAt = now();
@@ -95,7 +106,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
   // JB finished a ticket of which something is left. Development has to have the commit still, or there is nothing to finish.
   async function finish(t) {
     const repo = repoOf(t); const { tip } = t.land; if (fs.existsSync(t.worktree ?? '') && git.head(t.worktree) !== tip) return anew(t);
-    const p = await merge.place(repo.path, repo.land); if (!p.ok) return held(t, `${p.why}.`);
+    const p = await merge.place(repo.path, repo.land); if (!p.ok) return held(t, `${p.why}.`); const other = await settled(t, p.at); if (other) return other;
     const f = await merge.fetchTips(p.at, t.branch); if (!f.ok) return f.offline ? later(t, `GitHub could not be read: ${f.why}`) : held(t, `${f.why}.`);
     return await inside(p.at, f.development, tip) ? done(t, tip) : undone(t, tip);
   }
@@ -111,7 +122,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     const repo = repoOf(t); if (!t.worktree || !fs.existsSync(t.worktree)) return held(t, 'Its folder is not on this PC any more.');
     const tip = git.head(t.worktree); if (!git.isClean(t.worktree)) return held(t, 'There are changes in its folder that are not committed.');
     if (tip !== t.land.tip) { await patch(t.id, t.land.gen, (x, st, l) => { l.tip = tip; }); return 'again'; }
-    const p = await merge.place(repo.path, repo.land); if (!p.ok) return held(t, `${p.why}.`); const { at } = p;
+    const p = await merge.place(repo.path, repo.land); if (!p.ok) return held(t, `${p.why}.`); const { at } = p; const other = await settled(t, at); if (other) return other;
     const f = await merge.fetchTips(at, t.branch); if (!f.ok) return f.offline ? later(t, `GitHub could not be read: ${f.why}`) : held(t, `${f.why}.`);
     if (await inside(at, f.development, tip)) return done(t, tip, await more(t, at, f, tip)); if (t.merged?.tip === tip || sentOf(t.land, tip)) return undone(t, tip);
     const v = await view(at, t, f, tip); const based = Boolean(t.base) && (await merge.git(at, ['merge-base', '--is-ancestor', t.base, tip])).ok;
@@ -125,6 +136,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     const act = card.answer.gone ? null : actOf(card); const gen = t.land.gen; const of = card.ask?.of;
     if (act === 'merge' && of?.gen === gen && of.work === t.land.tip) { await patch(t.id, gen, (x, st, l) => { l.state = 'go'; l.approved = approvedOf(of); l.why = null; l.nextAt = null; l.tries = 0; }); record('land-approved', { ticket: t.id, work: of.work }); return 'again'; }
     if (act === 'finish' && of?.gen === gen && of.rest && of.work === t.land.tip) { await patch(t.id, gen, (x, st, l) => { Object.assign(l, { state: 'end', card: null, why: null, nextAt: null, tries: 0 }); }); return 'again'; }
+    if (of?.moved && of.gen === gen && card.answer.choice && !card.answer.gone) await patch(t.id, gen, (x, st, l) => { l.may = of.moved; });
     if (act === 'mine') { await patch(t.id, gen, (x, st, l) => { Object.assign(l, { state: 'mine', card: null, approved: null, readAt: readAt() }); }); return 'wait'; }
     if (act === 'back' && card.answer.text) { const r = await dispatcher.rework(t.id, card.answer.text, { by: 'JB' }); if (r.ok) return 'wait'; }
     return anew(t);
@@ -135,7 +147,8 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     const l = t.land; const seen = () => patch(t.id, l.gen, (x, st, y) => { y.readAt = readAt(); }).then(() => 'wait'); const card = l.card ? find(store.get(), l.card) : null; const plain = card?.kind === 'merge-held' || l.state === 'mine'; const repo = repoOf(t);
     if (!plain && git.head(t.worktree) !== l.tip) return anew(t);
     const p = await merge.place(repo.path, repo.land); if (!p.ok) return plain ? seen() : anew(t);
-    if (l.approved && (l.approved.repo !== p.at.repo || l.approved.url !== p.at.url || l.approved.branch !== t.branch)) return seen(); // approved for another place: this one says nothing about it
+    if (card?.ask?.of?.moved && !card.answer) return sameAt(card.ask.of.moved, p.at) ? seen() : anew(t); // he was told about this address
+    const other = await settled(t, p.at); if (other) return other; if (l.approved && l.approved.branch !== t.branch) return seen(); // approved for another branch: this one says nothing about it
     const f = await merge.fetchTips(p.at, t.branch); if (!f.ok) return seen(); const tip = l.state === 'mine' ? git.head(t.worktree) ?? l.tip : l.tip;
     if (tip && await inside(p.at, f.development, tip)) { const rest = l.state === 'mine' ? null : await more(t, p.at, f, tip); return rest && rest === card?.ask?.of?.rest && !card.answer ? seen() : done(t, tip, rest); } // he takes care of it himself, or has been told already
     if (card?.ask?.of?.rest && !card.answer) return undone(t, tip); // the card says that it is in development
@@ -199,7 +212,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     if (store.get().paused) return 'wait'; const repo = repoOf(t); const ap = t.land.approved;
     // The place first: nothing is fetched from, compared with or finished at an address JB did not approve.
     const p = await merge.place(repo.path, repo.land); if (!p.ok) return held(t, `${p.why}.`); const { at } = p;
-    if (at.repo !== ap.repo || at.url !== ap.url || t.branch !== ap.branch) return held(t, 'The repository, its address or the branch is not the one you approved.');
+    if (at.repo !== ap.repo || at.url !== ap.url || t.branch !== ap.branch) return held(t, 'The repository, its address or the branch is not the one you approved.', sameAt(t.land.at, at) ? {} : { moved: atOf(at) });
     const f = await merge.fetchTips(at, ap.branch); if (!f.ok) return f.offline ? later(t, `GitHub could not be read: ${f.why}`) : held(t, `${f.why}.`);
     if (await inside(at, f.development, ap.work)) return done(t, ap.work, await more(t, at, f, ap.work)); if (sentOf(t.land, ap.work)) return undone(t, ap.work); // one press is one merge
     if (git.head(t.worktree) !== ap.work) return anew(t);
