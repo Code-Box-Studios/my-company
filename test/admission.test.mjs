@@ -89,3 +89,16 @@ test('a PC reading that fails refuses, and the next decision still runs', async 
   const r = await a.admit({ kind: 'clickup' }); assert.deepEqual([r.ok, r.busy], [false, true]); assert.match(r.why, /no \/proc/);
   fail = false; assert.equal((await a.admit({ kind: 'clickup' })).ok, true);
 });
+
+test('a busy processor holds back a step and a Setup, and never a chat or a read', async () => {
+  await make({ readPc: async () => ({ availGb: 9, pressure: 0, load1: 18.52, cores: 16 }) });
+  const step = await a.admit({ kind: 'turn', bot: 'senior-1', worktree: '/w1', ticket: 't1', turn: { bot: 'senior-1', role: 'senior', step: 'implement' } }); assert.equal(step.ok, false); assert.match(step.why, /load 18\.52 is above 16 threads/);
+  assert.match((await a.admit({ kind: 'setup', ticket: 't2' })).why, /load 18\.52/);
+  assert.equal((await a.admit({ kind: 'chat', bot: 'senior-2', worktree: '/seat2' })).ok, true); // JB asks a bot at its seat
+  assert.equal((await a.admit({ kind: 'turn', bot: 'senior-3', worktree: '/w3', ticket: 't3', turn: { bot: 'senior-3', role: 'senior', step: 'chat' } })).ok, true); // and a bot on its ticket
+  assert.equal((await a.admit({ kind: 'clickup' })).ok, true); assert.equal((await a.admit({ kind: 'limits' })).ok, true);
+});
+test('memory holds back a chat as it holds back everything', async () => {
+  await make({ readPc: async () => ({ availGb: 1, pressure: 0, load1: 18.52, cores: 16 }) });
+  const r = await a.admit({ kind: 'chat', bot: 'senior-2', worktree: '/seat2' }); assert.equal(r.ok, false); assert.match(r.why, /GB of memory free/); assert.doesNotMatch(r.why, /load/);
+});

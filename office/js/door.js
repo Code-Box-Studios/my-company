@@ -158,9 +158,9 @@ export function createDoor({ el, app }) {
     else if (b.dataset.send) { body.text = node.querySelector('textarea').value.trim(); if (!body.text) { err.textContent = 'Write your answer first.'; return; } }
     else if (b.dataset.seen) body.text = 'seen';
     else return;
-    for (const x of node.querySelectorAll('button')) x.disabled = true; err.textContent = '';
+    for (const x of node.querySelectorAll('.btns button')) x.disabled = true; err.textContent = ''; // the ways to the bot, the ticket and the details stay open
     const r = await post('/api/door/answer', body);
-    if (!r.ok) { for (const x of node.querySelectorAll('button')) x.disabled = false; err.textContent = `Not answered: ${r.why}`; return; }
+    if (!r.ok) { for (const x of node.querySelectorAll('.btns button')) x.disabled = false; err.textContent = `Not answered: ${r.why}`; return; }
     await app.refresh();
   });
 

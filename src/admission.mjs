@@ -5,6 +5,10 @@ import { room } from './capacity.mjs';
 
 const RECENT_MS = 20_000; // a process this young is not yet visible in the memory reading
 const round1 = (n) => Math.round(n * 10) / 10;
+// One process that mostly waits for its answer: JB's chat with a bot, a ClickUp read, a read of the limits. A busy
+// processor does not hold it back, so JB is answered while the bots build. Memory still does.
+const LIGHT = new Set(['chat', 'clickup', 'limits']);
+const light = (req) => LIGHT.has(req.kind) || (req.kind === 'turn' && req.turn?.step === 'chat');
 
 export function createAdmission({ store, readPc, floors, now = Date.now, ready = () => true }) {
   const active = new Map(); // attempt → { req, at }: the processes of this Dispatcher run
@@ -34,7 +38,7 @@ export function createAdmission({ store, readPc, floors, now = Date.now, ready =
     if (waiting?.door && (req.kind === 'turn' || req.kind === 'setup')) return 'the ticket waits for JB at the door';
     if (st.paused && req.kind !== 'clickup' && req.kind !== 'limits') return 'paused'; // reads JB asks for himself go on
     const young = [...active.values()].filter((a) => now() - a.at < RECENT_MS).length;
-    const fits = room({ ...pc, availGb: round1(pc.availGb - young * floors.estGb) }, floors);
+    const fits = room({ ...pc, availGb: round1(pc.availGb - young * floors.estGb) }, floors, { load: !light(req) });
     if (!fits.ok) return fits.why.join(', ');
     const running = [...active.values()].map((a) => a.req);
     if (req.bot && running.some((r) => r.bot === req.bot)) return `${req.bot} already has a process`;

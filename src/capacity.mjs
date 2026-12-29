@@ -49,10 +49,11 @@ export async function readPc() {
 }
 
 // A reading that cannot be understood (NaN) has no room: every comparison below is written so that NaN fails.
-export function room(pc, floors) {
+// load: false leaves the load out, for a process that mostly waits for its answer.
+export function room(pc, floors, { load = true } = {}) {
   const why = [];
   if (!(pc.availGb >= floors.availGb)) why.push(`only ${pc.availGb} GB of memory free`);
   if (!(pc.pressure <= floors.pressure)) why.push(`memory pressure is ${pc.pressure}`);
-  if (!(pc.load1 <= pc.cores)) why.push(`load ${pc.load1} is above ${pc.cores} threads`);
+  if (load && !(pc.load1 <= pc.cores)) why.push(`load ${pc.load1} is above ${pc.cores} threads`);
   return { ok: why.length === 0, why };
 }

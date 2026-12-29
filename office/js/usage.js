@@ -9,12 +9,14 @@ const num = (n) => (typeof n === 'number' && Number.isFinite(n) ? n : null);
 // pc = the PC reading of the state ({ availGb, memPct, load1, cores, cpuPct? }) or null.
 // limits = { claude, codex } as GET /api/limits gives them.
 // → [{ key, group: 'pc' | 'plan', label, pct (null: no figure), fill (0 to 1), tone: '' | 'hot' | 'full', note,
-//      title, open? (true: no reading, and the limits panel says what to do) }]
+//      short (the note in the few words that fit under a gauge), title, open? (true: no reading, and the limits
+//      panel says what to do) }]
 export function usageRows(pc, limits, now) {
   const rows = [];
   const add = (key, group, label, pct, note, title = '', more = {}) => {
     const fill = pct == null ? 0 : Math.min(1, Math.max(0, pct / 100));
-    rows.push({ key, group, label, pct: pct == null ? null : Math.round(pct), fill, tone: fill >= 1 ? 'full' : fill >= 0.8 ? 'hot' : '', note: note ?? '', title, ...more });
+    const said = note ?? '';
+    rows.push({ key, group, label, pct: pct == null ? null : Math.round(pct), fill, tone: fill >= 1 ? 'full' : fill >= 0.8 ? 'hot' : '', note: said, short: /^resets in /.test(said) ? said.replace(/^resets in /, '↻ ').replace(/(\d+) (d|h|min)\b/g, (_, n, unit) => `${n}${unit[0]}`) : said.replace(/^(load \S+) of \d+$/, '$1'), title, ...more });
   };
   if (!pc) add('pc', 'pc', 'PC', null, 'could not be read');
   else {
