@@ -117,6 +117,14 @@ function ensureIgnored(repo, worktree, patterns) {
   }
 }
 
+// Puts what nobody committed into git's stash, where `git stash pop` finds it. When a changed .gitignore goes back, files
+// it kept out of sight can show up, so it is done again until the folder is clean. hide() is asked before each time: his
+// settings file and his packages stay out of the stash, whichever .gitignore named them. → { ok } | { ok: false, why }
+function setAside(worktree, name, hide) {
+  for (let i = 1; i <= 3 && (hide(), !isClean(worktree)); i += 1) { const r = worktreeGit(worktree, ['stash', 'push', '--quiet', '--include-untracked', '-m', i === 1 ? name : `${name} (${i})`]); if (!r.ok) return { ok: false, why: tail(r.err, 3) || 'git stash failed' }; }
+  return isClean(worktree) ? { ok: true } : { ok: false, why: 'there are still changes after three times' };
+}
+
 // The company's own folder in a worktree. Every part of the path must be a real folder.
 function companyDir(worktree) {
   let at = worktree;
@@ -224,13 +232,14 @@ async function dependencies({ repoCfg, repo, worktree, base, cdir, deps }) {
 }
 
 // ticket = { code, title, replace? }. deps = { stateDir, sandboxed, recorded, record, tools?, env?, attempt?, cp?, procRoot? }.
-export async function setupWorktree(repoCfg, { code, title, replace = false }, deps) {
+// aside: JB said that changes nobody committed go into git's stash.
+export async function setupWorktree(repoCfg, { code, title, replace = false, aside = false }, deps) {
   const repo = repoCfg.path; const setup = repoCfg.setup; const from = setup.env.from;
   const fetched = repoGit(repo, ['fetch', '--quiet', 'origin']);
   if (!fetched.ok) return fail(`the fetch failed: ${tail(fetched.err, 5)}`);
 
   const found = findBranch(repo, code);
-  let branch; let worktree; let made = false;
+  let branch; let worktree; let made = false; let dirty = [];
   const folderFor = (b) => path.join(repoCfg.worktreeDir, b.replaceAll('/', '-'));
   if (found === 'ambiguous') return fail(`there are two branches for ${code}`);
   if (!found) {
@@ -246,8 +255,8 @@ export async function setupWorktree(repoCfg, { code, title, replace = false }, d
     branch = found.branch; worktree = found.worktree;
     if (real(worktree) === real(repo)) return fail(`the branch ${branch} is checked out in the main checkout`);
     trust(worktree, repo);
-    if (!isClean(worktree)) return fail(`the worktree ${worktree} has changes that are not committed`);
     if (inUse(worktree, deps.procRoot)) return fail(`the worktree ${worktree} is in use`);
+    if (!isClean(worktree)) { dirty = changedFiles(worktree, 'HEAD'); if (!dirty.length) return fail(`git does not say what has changed in the worktree ${worktree}`); }
   } else {
     branch = found.branch; worktree = folderFor(branch);
     if (lst(worktree)) return fail(`the folder ${worktree} is already there`);
@@ -277,8 +286,13 @@ export async function setupWorktree(repoCfg, { code, title, replace = false }, d
   // A worktree JB made by hand may hold his secrets and his own install. Nothing runs before he has said so.
   const extraKeys = envFile && lst(envFile) ? fs.readFileSync(envFile, 'utf8').split('\n').map(keyOf).filter((k) => k && !matches(k, setup.env.keep)) : [];
   const ownModules = companyMade ? [] : folders.filter((f) => lst(path.join(worktree, f)));
+  const has = [extraKeys.length ? `a ${from} with keys the bots must not see` : null, ownModules.length ? 'its own node_modules' : null].filter(Boolean).join(' and '); const local = ['.superpowers/', 'node_modules', ...(from ? [from] : [])];
+  if (dirty.length) {
+    const ask = { ...where, left: { folder: worktree, files: dirty.slice(0, 50), count: dirty.length, own: companyMade ? '' : has } };
+    if (!aside) return fail(`the worktree ${worktree} has changes that are not committed`, ask);
+    const put = setAside(worktree, `set aside by the company before ${code}`, () => ensureIgnored(repo, worktree, local)); if (!put.ok) return fail(`the changes in ${worktree} could not be set aside: ${put.why}`, ask);
+  }
   if (!companyMade && (extraKeys.length || ownModules.length)) {
-    const has = [extraKeys.length ? `a ${from} with keys the bots must not see` : null, ownModules.length ? 'its own node_modules' : null].filter(Boolean).join(' and ');
     if (!replace) return fail(`this worktree has ${has}`, { ...where, choices: ['Replace them with the company\'s copies', 'Leave this ticket to me'] });
     const keep = path.join(deps.stateDir, 'replaced', repoCfg.name, branch);
     const to = lst(keep) ? `${keep}.${Date.now()}` : keep;
@@ -286,7 +300,7 @@ export async function setupWorktree(repoCfg, { code, title, replace = false }, d
     for (const f of ownModules) move(path.join(worktree, f), path.join(to, f));
   }
 
-  ensureIgnored(repo, worktree, ['.superpowers/', 'node_modules', ...(from ? [from] : [])]);
+  ensureIgnored(repo, worktree, local);
   const cdir = companyDir(worktree);
   if (!cdir) return fail('a link is where .superpowers/company should be', where);
   if (!lst(marker)) fs.writeFileSync(marker, `${JSON.stringify({ madeBy: 'company', branch, at: new Date().toISOString() })}\n`, { flag: 'wx' });
@@ -324,7 +338,7 @@ export function commitAll(worktree, messageFile) {
   // into a .gitignore.
   const add = worktreeGit(worktree, ['add', '-A']);
   if (!add.ok) return { ok: false, output: add.err };
-  const unstage = worktreeGit(worktree, ['reset', '-q', '--', '.superpowers', 'node_modules', ':(glob)**/node_modules/**']);
+  const unstage = worktreeGit(worktree, ['reset', '-q', '--', '.superpowers', 'node_modules', ':(glob)**/node_modules', ':(glob)**/node_modules/**']);
   if (!unstage.ok) return { ok: false, output: unstage.err };
   if (worktreeGit(worktree, ['diff', '--cached', '--quiet']).code === 0) return { ok: false, output: 'nothing to commit' };
   const commit = worktreeGit(worktree, ['commit', '--quiet', '--no-verify', '-F', '-'], { input: `${message}\n` });

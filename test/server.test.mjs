@@ -360,3 +360,18 @@ test('JB moves a ticket to another repository, and it shows only in the office w
   await f.store.update((st) => { st.tickets.shared1xyz = { id: 'shared1xyz', code: 'OE-2', title: 'Shared', repo: 'oxygenrx-scheduling', stage: 'steps', step: 'plan', team: 1, moved: { from: 'oxygenrx-frontend', by: 'senior-1', why: 'It is there.', at: 5, folder: '/secret' } }; }); assert.deepEqual(await shared(), ['browns/oxygenrx-scheduling']);
   const st = (await f.get('/api/state')).json(); assert.ok(st.features.includes('move')); assert.deepEqual(st.tickets.shared1xyz.moved, { from: 'oxygenrx-frontend', by: 'senior-1', why: 'It is there.', at: 5 }); await f.store.update((s) => { s.tickets.shared1xyz.stage = 'dropped'; }); assert.equal((await shared()).length, 2);
 });
+
+// ---------- who stands in JB's office, and who holds what ----------
+
+test('the Senior who holds a finished ticket comes to JB while its card is open', async () => {
+  const f = await office(); const card = await raise(f.store, { ticket: 't1', bot: null, kind: 'conflict', question: 'OE-1: Who merges it?', choices: ['I merge it myself'], blocking: true }, 7); const b = async (id) => (await f.get('/api/state')).json().staff.find((x) => x.id === id);
+  await f.store.update((st) => { st.tickets = { t1: { id: 't1', code: 'OE-1', title: 'A', repo: 'oxygenrx-frontend', stage: 'built', team: null, kept: 1, land: { state: 'ask', card } }, t2: { id: 't2', code: 'OE-2', title: 'B', repo: 'oxygenrx-frontend', stage: 'built', team: null, kept: 2, land: { state: 'look', card: null } } }; });
+  let s = await b('senior-1'); assert.deepEqual([s.status, s.ticket, s.ticketId, s.keeps.map((k) => k.code)], ['door', 'OE-1', 't1', ['OE-1']]); for (const id of ['junior-1', 'taqa-1', 'senior-2', 'dev-branch']) assert.equal((await b(id)).status, 'idle', id);
+  const one = (await f.get('/api/bot?id=senior-1')).json(); assert.deepEqual([one.ticket.code, one.ticket.land.card], ['OE-1', card]);
+  f.working['senior-1'] = { ticket: null, attempt: 'a', step: 'chat' }; assert.deepEqual([(await b('senior-1')).status, (await b('senior-1')).ticketId], ['working', null]); delete f.working['senior-1'];
+  await f.store.update((st) => { st.door.find((d) => d.id === card).answer = { choice: 'I merge it myself', at: 8 }; }); s = await b('senior-1'); assert.deepEqual([s.status, s.ticket], ['idle', null]);
+});
+test('JB lets the bots of a finished ticket go', async () => {
+  const f = await office(); const said = []; f.dispatcher.release = async (id, why) => { said.push([id, why]); return id === 't1' ? { ok: true } : { ok: false, why: 'no team keeps that ticket' }; };
+  assert.equal((await f.post('/api/ticket/release?id=t1')).status, 200); const no = await f.post('/api/ticket/release?id=t2'); assert.equal(no.status, 409); assert.match(no.json().why, /no team keeps/); assert.deepEqual(said, [['t1', 'JB let its bots go'], ['t2', 'JB let its bots go']]);
+});

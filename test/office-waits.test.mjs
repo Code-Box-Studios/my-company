@@ -24,3 +24,8 @@ test('JB is what it waits for', () => {
   const door = [{ id: 'd1', question: 'DM-1: Which?', ask: { need: 'Which?' } }]; assert.deepEqual(waitsFor(dust, T({ waiting: { door: 'd1' } }), S({ door })), { chip: 'Waits for you', text: 'Which?', door: 'd1' });
   assert.equal(waitsFor(dust, T({ waiting: { hold: 'taken-away' } }), S()).text, 'DM-1 needs your answer.'); assert.equal(waitsFor(dust, T({ waiting: { jb: true } }), S()).chip, 'You have it');
 });
+
+test('the Senior who holds a finished ticket says what JB is asked', () => {
+  const t = T({ stage: 'built', step: null, team: null, kept: 1, land: { state: 'ask', card: 'd1' } }); assert.deepEqual(waitsFor({ ...dust, status: 'door' }, t, S({ door: [{ id: 'd1', ask: { need: 'Who merges it?' } }] })), { chip: 'Waits for you', text: 'Who merges it?', door: 'd1' });
+  assert.deepEqual(waitsFor({ ...dust, status: 'door' }, t, S()), { chip: 'Waits for you', text: 'DM-1 waits for your review.', door: 'd1' });
+});

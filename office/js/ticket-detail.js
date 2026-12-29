@@ -3,7 +3,7 @@
 import { get, post, del, q } from './api.js';
 import { esc, md, plain } from './md.js';
 import { roleBadgeHtml } from './badge.js';
-import { codeOf, titleOf, companyWords } from './tickets.js';
+import { codeOf, titleOf, companyWords, teamsTaken } from './tickets.js';
 import { displayName } from './ceo-screen.js';
 import { roomsFor, roomOf } from './sidebar.js';
 import { landWords } from './land.js';
@@ -48,6 +48,9 @@ export function createTicketDetail({ el, app }) {
 
   const roomsHere = () => roomsFor(app.state?.allOffices ?? app.state?.offices, data?.ticket?.listId ?? rowOf()?.listId);
   const goesTo = () => roomOf(roomsHere(), { picked: picks.get(id), repo: app.state?.tickets?.[id]?.repo, view: app.view });
+  // The bots decide where a ticket belongs unless JB picks an office. An older company needs one named.
+  const botsDecide = () => Boolean(app.state?.features?.includes('bots-decide'));
+  const picked = () => (botsDecide() ? roomsHere().find((r) => r.id === picks.get(id)) ?? null : goesTo());
   const rowOf = () => app.tickets?.rows?.find((r) => r.id === id) ?? null;
 
   function close() { if (!id) return; opened += 1; stopRetry(); noRoom = ''; composing = false; later = false; id = null; data = null; el.hidden = true; app.ticketChanged(null); from?.focus?.({ preventScroll: true }); from = null; }
@@ -89,7 +92,7 @@ export function createTicketDetail({ el, app }) {
     let rooms = '';
     const open = `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open in ClickUp</a>`;
     // The company is asked and has not answered: the button says so and cannot be pressed twice.
-    if (doing) return `<div class="td-foot">${boxHtml(b, true)}<div class="btns"><button class="pri busy" disabled aria-busy="true">${doing === 'queue' ? 'Giving it to the bots…' : doing === 'move' ? 'Moving it…' : doing === 'save' ? 'Saving…' : 'Taking it back…'}</button>${open}</div><p role="status">${doing === 'move' ? 'A bot that works on it now stops first. Then the same bots begin in the other office.' : doing === 'queue' ? 'The company checks the ticket in ClickUp and puts it in the queue. This can take some seconds.' : doing === 'save' ? 'The company saves your instructions.' : 'The company takes it out of the queue.'}</p></div>`;
+    if (doing) return `<div class="td-foot">${boxHtml(b, true)}<div class="btns"><button class="pri busy" disabled aria-busy="true">${doing === 'queue' ? 'Giving it to the bots…' : doing === 'move' ? 'Moving it…' : doing === 'letgo' ? 'Freeing its bots…' : doing === 'save' ? 'Saving…' : 'Taking it back…'}</button>${open}</div><p role="status">${doing === 'move' ? 'A bot that works on it now stops first. Then the same bots begin in the other office.' : doing === 'queue' ? 'The company checks the ticket in ClickUp and puts it in the queue. This can take some seconds.' : doing === 'save' ? 'The company saves your instructions.' : doing === 'letgo' ? 'The company lets them go.' : 'The company takes it out of the queue.'}</p></div>`;
     if (mine && mine.stage === 'queued') {
       const pos = (st.queue ?? []).indexOf(id);
       btn = '<button data-unqueue>Take it back from the queue</button>';
@@ -102,19 +105,20 @@ export function createTicketDetail({ el, app }) {
       if (!rowOf()) lines.push('Only a ticket of your own list can be given to a bot.');
       else if (asked) { btn = ''; lines.push(`${esc(asked.why)} Which repository is it for?`); }
       else {
-        btn = '<button class="pri" data-queue>Put a bot on it</button>'; const all = roomsHere(); const to = goesTo();
-        if (all.length > 1) rooms = `<div class="where"><span id="td-where">Office</span><div class="choose" role="group" aria-labelledby="td-where">${all.map((r) => `<button data-room="${esc(r.id)}" aria-pressed="${r === to}">${esc(r.name)}</button>`).join('')}</div></div>`;
+        btn = '<button class="pri" data-queue>Put a bot on it</button>'; const all = roomsHere(); const to = picked();
+        if (all.length > 1) rooms = `<div class="where"><span id="td-where">Office</span><div class="choose" role="group" aria-labelledby="td-where"${botsDecide() ? ' aria-describedby="td-where-hint"' : ''}>${botsDecide() ? `<button data-room="" aria-pressed="${!to}">Bots decide</button>` : ''}${all.map((r) => `<button data-room="${esc(r.id)}" aria-pressed="${r === to}">${esc(r.name)}</button>`).join('')}</div></div>${botsDecide() ? `<p class="hint" id="td-where-hint">${to ? `It stays in ${esc(to.name)}. If the Senior finds that the code is in another office, you are asked first.` : 'The Senior looks for the code first and takes the ticket to the office where the change belongs.'}</p>` : ''}`;
       }
       if (onItsWay) { btn = land.card ? `<button class="pri" data-review="${esc(land.card)}" title="Your desk opens with what it changes and the ways to answer.">Review it</button>` : ''; asked = null; }
       if (land) lines.push(`${esc(mine.code)}: ${esc(land.line)}`);
       else if (mine?.stage === 'built') {
-        // Its bots stay its bots until it is merged to development: they know the ticket.
+        // Its bots stay its bots until it is merged into development and ready for qa: they know the ticket.
         const bots = mine.kept == null ? [] : st.staff.filter((x) => x.team === mine.kept && /^(senior|junior|taqa)-/.test(x.id));
-        lines.push(`The company built ${esc(mine.code)} before.${bots.length ? ` Its bots keep it until it is merged to development, and go on with it if it comes back: ${bots.map((x) => `${esc(displayName(x))}${roleBadgeHtml(x)}`).join(', ')}.` : ''}`);
+        lines.push(`The company built ${esc(mine.code)} before.${bots.length ? ` Its bots keep it until it is merged into development and ready for qa, and go on with it if it comes back: ${bots.map((x) => `${esc(displayName(x))}${roleBadgeHtml(x)}`).join(', ')}.` : ''}`);
       }
       if (mine?.stage === 'dropped') lines.push(`${esc(mine.code)} was dropped before.`);
-      if (rowOf() && st && btn.includes('data-queue')) lines.push(st.room?.ok ? 'The PC has room for one more bot team right now.' : `<span class="amber">No room on the PC right now (${esc((st.room?.why ?? []).join(', '))}). A queued ticket waits.</span>`);
+      if (rowOf() && st && btn.includes('data-queue')) { const full = teamsTaken(st.tickets, id); lines.push(full ? `All three teams have a ticket (${esc(full.join(', '))}). This one waits in the queue until one of them is merged into development and ready for qa.` : st.room?.ok ? 'The PC has room for one more bot team right now.' : `<span class="amber">No room on the PC right now (${esc((st.room?.why ?? []).join(', '))}). A queued ticket waits.</span>`); }
     }
+    if (mine?.stage === 'built' && mine.kept != null && st?.features?.includes('let-go')) btn += `<button data-letgo title="They take another ticket now. This one stays as it is, and what it still needs from you stays in Needs you.">Free its bots</button>`;
     // The bots have it: it can still go to another office that takes tickets of its list.
     const others = mine && !['built', 'dropped'].includes(mine.stage) && st?.features?.includes('move') ? roomsHere().filter((r) => r.config !== mine.repo) : [];
     btn += others.map((r) => `<button data-move="${esc(r.config)}" title="The same bots begin there, with your instructions and what you said. The branch they made here stays on this PC.">Move to ${esc(r.name)}</button>`).join('');
@@ -195,7 +199,7 @@ export function createTicketDetail({ el, app }) {
   // An answer belongs to the ticket it was asked for. If JB has gone on to another ticket meanwhile, nothing of it
   // is shown in the one he reads now.
   async function queue(repo) {
-    if (doing) return; repo ??= roomsHere().length > 1 ? goesTo()?.config ?? null : null; const of = id; const view = opened; const b = box(); const sent = drafts.get(of); note = ''; did = ''; doing = 'queue'; render();
+    if (doing) return; repo ??= roomsHere().length > 1 ? picked()?.config ?? null : null; const of = id; const view = opened; const b = box(); const sent = drafts.get(of); note = ''; did = ''; doing = 'queue'; render();
     const r = await post(`/api/queue?${q({ id: of, repo })}`, b ? { instructions: b.value } : undefined);
     if (r.ok && drafts.get(of) === sent) drafts.delete(of); // the company has the words now; what JB wrote after he sent them stays his draft
     if (id !== of || opened !== view) { if (r.ok) app.refresh(); return; }
@@ -209,6 +213,12 @@ export function createTicketDetail({ el, app }) {
   async function moveTo(repo) {
     if (doing) return; const of = id; const view = opened; note = ''; did = ''; doing = 'move'; render(); const r = await post(`/api/ticket/move?${q({ id: of, repo })}`); await app.refresh(); if (id !== of || opened !== view) return;
     if (r.ok) did = `Moved to ${roomsHere().find((x) => x.config === repo)?.name ?? repo}.`; else note = `Not moved: ${r.why}`;
+    doing = null; render(); el.querySelector('.td-foot button:not([disabled])')?.focus({ preventScroll: true });
+  }
+
+  async function letGo() {
+    if (doing) return; const of = id; const view = opened; note = ''; did = ''; doing = 'letgo'; render(); const r = await post(`/api/ticket/release?${q({ id: of })}`); await app.refresh(); if (id !== of || opened !== view) return;
+    if (r.ok) did = 'Its bots are free. They take the next ticket.'; else note = `Not freed: ${r.why}`;
     doing = null; render(); el.querySelector('.td-foot button:not([disabled])')?.focus({ preventScroll: true });
   }
 
@@ -255,7 +265,7 @@ export function createTicketDetail({ el, app }) {
     if (e.target.closest('[data-queue]')) return queue(null);
     if (e.target.closest('[data-instr-save]')) return saveInstructions();
     const room = e.target.closest('[data-room]'); if (room) { picks.set(id, room.dataset.room); render(); return el.querySelector(`[data-room="${CSS.escape(room.dataset.room)}"]`)?.focus({ preventScroll: true }); }
-    const mv = e.target.closest('[data-move]'); if (mv) return moveTo(mv.dataset.move);
+    const mv = e.target.closest('[data-move]'); if (mv) return moveTo(mv.dataset.move); if (e.target.closest('[data-letgo]')) return letGo();
     const repo = e.target.closest('[data-repo]');
     if (repo) return queue(repo.dataset.repo);
     if (e.target.closest('[data-repo-cancel]')) { asked = null; return render(); }

@@ -25,6 +25,8 @@ export function sidebarFor(view, offices, tickets, hand) {
 
 // The repo offices whose bots take tickets of this ClickUp list, hidden or not.
 export const roomsFor = (offices, listId) => (listId == null ? [] : (offices?.companies ?? []).flatMap((c) => c.repos ?? []).filter((r) => r.staffed && (r.lists ?? []).includes(String(listId))));
+// Which ticket is in which office, as one text: when it changes, the list on the left is read again.
+export const placesOf = (tickets) => Object.values(tickets ?? {}).filter((t) => t.stage !== 'dropped').map((t) => `${t.id}:${t.repo}`).sort().join(' ');
 // The one a ticket goes to when JB does not say: the one he picked, the one that had it, the one he looks at, the first.
 export const roomOf = (rooms, { picked = null, repo = null, view = null } = {}) => rooms.find((r) => r.id === picked) ?? rooms.find((r) => r.config === repo) ?? rooms.find((r) => view?.at === 'repo' && r.id === view.id) ?? rooms[0] ?? null;
 

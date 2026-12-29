@@ -3,7 +3,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { askFor, botAsk, whyFailed, saidOf, SKIP_PICTURES, TAKE_PICTURES, FOLLOW_CHECK, KEEP_PLAN, ACCEPT_WORK, FIX_WORK } from '../src/asks.mjs';
+import { askFor, botAsk, whyFailed, saidOf, SKIP_PICTURES, TAKE_PICTURES, FOLLOW_CHECK, KEEP_PLAN, ACCEPT_WORK, FIX_WORK, ASIDE } from '../src/asks.mjs';
 import { open } from '../src/door.mjs';
 import { world, plays, dirOf, cleanupWorlds } from './helpers/world.mjs';
 
@@ -192,4 +192,37 @@ test('what JB typed about screenshots is never read as his decision to leave the
 });
 test('"Take the screenshots" ends an earlier decision to leave them out', async () => {
   const w = await world({ script: plays({ implement: [page], 'double-check': [noShots(), 'hang'] }) }); await w.go(); await w.store.update((st) => { st.tickets.t1.noPictures = { at: 1 }; }); await answer(w, { choice: TAKE_PICTURES }); assert.equal(w.t().noPictures, null); assert.doesNotMatch(steps(w, 'double-check')[1].prompt, /finishes without pictures/);
+});
+
+// ---------- the setup finds a folder JB worked in ----------
+
+const { git } = await import('./helpers/repo.mjs'); const { answer: press } = await import('../src/door.mjs');
+const { answerWays } = await import('../office/js/ceo-screen.js');
+// A branch of the ticket that JB made by hand, in a folder with a change nobody committed.
+async function handmade(o = {}) {
+  const w = await world({ raw: true, ...o }); const dir = path.join(w.r.root, 'mine'); git(w.r.repo, 'worktree', 'add', '-q', '-b', 'OE-1/by-hand', dir, 'main'); fs.writeFileSync(path.join(dir, 'README.md'), 'changed by hand\n'); if (o.own) { fs.writeFileSync(path.join(w.r.repo, '.git/info/exclude'), 'node_modules\n', { flag: 'a' }); fs.mkdirSync(path.join(dir, 'node_modules')); fs.writeFileSync(path.join(dir, 'node_modules/mine'), 'x'); }
+  await w.d.recover(); await w.go(); w.dir = dir; w.card = () => { const c = open(w.store.get()).filter((d) => d.blocking); assert.equal(c.length, 1, JSON.stringify(c.map((d) => d.question))); return c[0]; }; return w;
+}
+
+test('changes nobody committed: one card names the files, takes his words, and puts them aside', async () => {
+  const w = await handmade({ own: true }); const c = w.card(); const a = c.ask; assert.equal(c.kind, 'setup'); assert.deepEqual([a.files, a.count, a.own, a.recommended, a.box], [['README.md'], 1, true, ASIDE, 'note']); assert.deepEqual(c.choices, [ASIDE, 'Try again', 'Drop it']);
+  assert.match(a.need, /^Its folder has a change that nobody committed\. Set it aside and go on\?$/); assert.ok(a.why.includes(fs.realpathSync(w.dir)) || a.why.includes(w.dir)); assert.match(a.why, /its own node_modules/); assert.match(a.options[0].means, /git stash pop/); assert.equal(w.runner.calls.length, 0);
+  const ways = answerWays(c); assert.deepEqual([ways.filesTitle, ways.filesCount, Boolean(ways.box)], ['Changed files', 1, true]); assert.match(ways.box.placeholder, /note for the bots/);
+  await press(w.store, c.id, { choice: ASIDE, text: 'Keep my wording.' }); await w.drain(); assert.equal(w.t().stage, 'built', JSON.stringify(open(w.store.get()).map((d) => d.question))); assert.equal(git(w.dir, 'stash', 'list').split('\n').length, 1); assert.match(w.runner.calls[0].prompt, /Keep my wording\./); assert.equal(w.t().aside, false);
+});
+
+test('"Try again" on that card sets nothing aside, and a press counts once', async () => {
+  const w = await handmade(); const c = w.card(); assert.equal(c.ask.own, false); assert.ok(!/own node_modules/.test(c.ask.why)); await press(w.store, c.id, { choice: 'Try again' }); await w.drain(); assert.notEqual(w.card().id, c.id); assert.equal(git(w.dir, 'stash', 'list'), ''); assert.equal(fs.readFileSync(path.join(w.dir, 'README.md'), 'utf8'), 'changed by hand\n');
+  const lock = path.join(w.r.repo, '.git/worktrees/mine/index.lock'); fs.writeFileSync(lock, ''); await press(w.store, w.card().id, { choice: ASIDE }); await w.drain(); assert.equal(w.card().ask.count, 1); fs.rmSync(lock); // git could not do it: asked again, and the press before says nothing now
+  await press(w.store, w.card().id, { choice: 'Try again' }); await w.drain(); assert.equal(git(w.dir, 'stash', 'list'), ''); await press(w.store, w.card().id, { choice: ASIDE }); await w.drain(); assert.equal(w.t().stage, 'built');
+});
+
+test('a setup card from before is asked anew after a start, with the files and a box for his words', async () => {
+  const w = await handmade(); const old = w.card().id; await w.store.update((st) => { const d = st.door.find((x) => x.id === old); Object.assign(d, { choices: ['Try again', 'Drop it'], ask: { v: 3, type: 'choose', need: 'Setup failed', why: '', options: [{ label: 'Try again', means: '' }, { label: 'Drop it', means: '' }], recommended: 'Try again', because: '', box: null } }); });
+  await w.restart(plays()); await w.drain(); assert.notEqual(w.card().id, old); assert.equal(w.card().ask.files.length, 1); assert.equal(w.store.get().door.find((x) => x.id === old).answer.gone, 'the setup runs again'); const now = w.card().id; await w.restart(plays()); await w.drain(); assert.equal(w.card().id, now, 'the new one stays');
+});
+
+test('every card of the company with fixed choices takes a note for the bots', () => {
+  for (const kind of ['setup', 'status', 'taken-away', 'held']) assert.equal(askFor({ kind, question: 'q', choices: ['Try again', 'Drop it'] }).ask.box, 'note', kind);
+  const many = askFor({ kind: 'setup', question: 'q', left: { folder: '/w', files: ['a', 'b'], count: 70, own: '' } }); assert.match(many.ask.need, /^Its folder has 70 changes that nobody committed\. Set them aside and go on\?$/); assert.deepEqual([many.ask.files.length, many.ask.count, many.ask.own], [2, 70, false]);
 });

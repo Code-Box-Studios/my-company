@@ -28,6 +28,8 @@ function listen(url, onEvent) {
   req.on('error', () => {});
   return () => req.destroy();
 }
+// A team has one ticket. The tests here queue more than three, so each lets its bots go when it is done with them.
+const letGo = async (id) => { const r = await post(`/api/ticket/release?id=${id}`); assert.ok([200, 409].includes(r.status)); };
 // The list of tickets, read once through the office before anything is queued.
 await until(async () => { await post('/api/tickets/refresh'); return (await tickets()).rows.length === 8; }, 20000);
 
@@ -43,13 +45,13 @@ test('the pictures of a ticket with a visible change are in the office, and so i
 test('a question stops at the CEO door and an answer carries on', async () => {
   await post('/api/queue?id=demo-question'); const item = await until(async () => (await state()).door.find((d) => d.kind === 'question'), 60000);
   await post('/api/door/answer', { id: item.id, text: 'Use the v2 flow.' }); await until(async () => (await state()).tickets['demo-question']?.stage === 'built', 60000);
-  assert.ok(demo.runner.calls.some((c) => c.prompt.includes('Use the v2 flow.')));
+  assert.ok(demo.runner.calls.some((c) => c.prompt.includes('Use the v2 flow.'))); await letGo('demo-question');
 });
 test('a finished ticket waits for JB, who sees what it changes and merges it; one in conflict says so', async () => {
   const card = async (id) => until(async () => (await state()).door.find((d) => !d.answer && d.ticket === id && ['review', 'conflict'].includes(d.kind)), 60000);
   const c = await card('demo-happy'); assert.equal(c.kind, 'review'); const { papers } = await (await get(`/api/door/item?id=${c.id}`)).json(); const files = papers.find((p) => p.files).files; assert.deepEqual(files.map((f) => f.name).sort(), ['src/Greeting.tsx', 'src/time.ts']); assert.equal(papers.find((p) => p.pictures).pictures.length, 6);
   assert.match((await (await get(`/api/ticket/diff?card=${c.id}&file=src/time.ts`)).json()).text, /partOfDay/); assert.equal((await get(`/api/ticket/proof-picture?card=${c.id}&name=phone-light.png`)).status, 200);
-  assert.equal((await post('/api/door/answer', { id: c.id, choice: 'Merge into development' })).status, 200); const t = await until(async () => { const x = (await state()).tickets['demo-happy']; return x.land.state === 'done' ? x : null; }, 60000); assert.deepEqual([t.kept, t.merged.by], [null, 'company']);
+  assert.equal((await post('/api/door/answer', { id: c.id, choice: 'Merge into development' })).status, 200); const t = await until(async () => { const x = (await state()).tickets['demo-happy']; return x.land.state === 'done' ? x : null; }, 60000); assert.deepEqual([t.kept != null, t.merged.by], [true, 'company']); await letGo('demo-happy'); assert.equal((await state()).tickets['demo-happy'].kept, null);
 });
 test('the office runs with herdr gone', async () => { assert.ok(demo.runner.calls.length > 5); assert.ok(demo.runner.calls.every((c) => !Object.keys(c.env).some((k) => k.startsWith('HERDR_')))); });
 test('the demo never touches the real state folder or a real CLI', () => { assert.ok(demo.stateDir.startsWith(os.tmpdir())); assert.equal(demo.realStarts, 0); });
@@ -68,7 +70,7 @@ test('the door holds an approval, a question and a note, each of its own kind', 
   const failed = await until(() => of('demo-fails'), 60000); const asked = await until(() => of('demo-ask'), 60000); const note = (await state()).door.find((d) => !d.answer && !d.blocking);
   assert.deepEqual([failed.kind, failed.blocking, failed.choices], ['failed', true, ['Try again', 'Drop it']]); assert.deepEqual([asked.kind, asked.blocking, asked.choices], ['question', true, null]); assert.equal(asked.ask.type, 'answer'); assert.deepEqual([failed.ask.type, failed.ask.recommended], ['choose', 'Try again']); assert.ok(note, 'the note the demo starts with');
   await post('/api/door/answer', { id: failed.id, choice: 'Drop it' }); await post('/api/door/answer', { id: asked.id, text: 'Yes.' });
-  await until(async () => { const t = (await state()).tickets; return t['demo-fails'].stage === 'dropped' && t['demo-ask'].stage === 'built'; }, 60000);
+  await until(async () => { const t = (await state()).tickets; return t['demo-fails'].stage === 'dropped' && t['demo-ask'].stage === 'built'; }, 60000); await letGo('demo-ask');
 });
 test('an edit that was applied reaches its Junior\'s feed and the event stream, and the one that failed reaches neither', async () => {
   const seen = []; const stop = listen('/api/events', (e) => seen.push(e)); // every event from here on
@@ -77,13 +79,13 @@ test('an edit that was applied reaches its Junior\'s feed and the event stream, 
   assert.deepEqual(feed.edits.map((e) => [e.file, e.change]), [['src/applied.ts', 'edit']]); assert.equal(feed.code, (await state()).tickets['demo-code'].code);
   await until(async () => (await state()).tickets['demo-code'].stage === 'built', 60000); stop();
   const c = await until(async () => (await state()).door.find((d) => !d.answer && d.ticket === 'demo-code' && d.kind === 'conflict'), 60000); assert.deepEqual(c.ask.files, ['src/applied.ts']);
-  assert.ok(seen.some((e) => e.type === 'edit' && e.edit.file === 'src/applied.ts')); assert.ok(!JSON.stringify(seen).includes('failed.ts'));
+  assert.ok(seen.some((e) => e.type === 'edit' && e.edit.file === 'src/applied.ts')); assert.ok(!JSON.stringify(seen).includes('failed.ts')); await letGo('demo-code');
 });
 test('the limits are the demo\'s and are marked so', async () => { const l = await (await get('/api/limits')).json(); assert.equal(l.codex.plan, 'demo'); assert.equal(l.claude.ok, true); });
-test('a ticket on a list two repositories share asks which one, and goes where JB says', async () => {
-  const r = await post('/api/queue?id=demo-shared'); assert.equal(r.status, 409); assert.deepEqual((await r.json()).choices, ['demo-frontend', 'demo-scheduling']);
-  assert.equal((await post('/api/queue?id=demo-shared&repo=demo-scheduling')).status, 200); await until(async () => (await state()).tickets['demo-shared']?.stage === 'built', 60000);
-  const t = (await state()).tickets['demo-shared']; assert.equal(t.repo, 'demo-scheduling'); assert.ok(t.rounds.plan >= 1, 'its plan went back once');
+test('a ticket on a list two repositories share begins where the bots decide, and goes where JB says', async () => {
+  assert.equal((await post('/api/ticket/release?id=demo-nothing')).status, 409); await post('/api/pause', { paused: true }); const r = await post('/api/queue?id=demo-shared'); assert.equal(r.status, 200); assert.deepEqual(await r.json(), { ok: true, code: 'DM-103', repo: 'demo-frontend', placed: 'bots' });
+  assert.equal((await post('/api/ticket/move?id=demo-shared&repo=demo-scheduling')).status, 200); await post('/api/pause', { paused: false }); await until(async () => (await state()).tickets['demo-shared']?.stage === 'built', 60000);
+  const t = (await state()).tickets['demo-shared']; assert.equal(t.repo, 'demo-scheduling'); assert.ok(t.rounds.plan >= 1, 'its plan went back once'); await letGo('demo-shared');
 });
 test('JB writes to a bot with no ticket and gets an answer', async () => {
   const r = await post('/api/chat', { bot: 'junior-3', text: 'Are you there?' }); assert.equal(r.status, 200);

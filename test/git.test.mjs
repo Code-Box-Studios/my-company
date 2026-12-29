@@ -198,3 +198,28 @@ test('a workspace: the packages\' own node_modules are copied with the one at th
   fs.writeFileSync(path.join(r.worktree, 'packages/ui/a.js'), 'b\n'); fs.writeFileSync(path.join(r.worktree, '.gitignore'), '!node_modules\n!**/node_modules/**\n'); fs.mkdirSync(path.join(r.worktree, '.superpowers/company/OE-31'), { recursive: true }); fs.writeFileSync(path.join(r.worktree, '.superpowers/company/OE-31/m.txt'), 'feat: x\n');
   assert.equal(commitAll(r.worktree, path.join(r.worktree, '.superpowers/company/OE-31/m.txt')).ok, true); assert.deepEqual(git(r.worktree, 'show', '--name-only', '--format=').split('\n').sort(), ['.gitignore', 'packages/ui/a.js']);
 });
+
+// ---------- a worktree with changes nobody committed ----------
+
+test('changes nobody committed: the files are named, and JB can have them set aside', async () => {
+  const w = world(); const dir = path.join(w.root, 'mine'); git(w.repo, 'worktree', 'add', '-q', '-b', 'OE-41/own', dir); fs.writeFileSync(path.join(w.repo, '.git', 'info', 'exclude'), 'node_modules\n.env.local\n', { flag: 'a' });
+  fs.mkdirSync(path.join(dir, 'node_modules')); fs.writeFileSync(path.join(dir, 'node_modules', 'mine'), 'x'); fs.writeFileSync(path.join(dir, 'README.md'), 'changed\n'); fs.writeFileSync(path.join(dir, '.ignore'), 'new\n');
+  fs.writeFileSync(path.join(dir, '.gitignore'), 'cache/\n'); fs.mkdirSync(path.join(dir, 'cache')); fs.writeFileSync(path.join(dir, 'cache', 'big'), 'y\n'); const tip = git(dir, 'rev-parse', 'HEAD');
+  const r = await w.setup('OE-41', 'own'); assert.equal(r.ok, false); assert.match(r.why, /not committed/); assert.deepEqual([r.left.files.slice().sort(), r.left.count, r.left.own], [['.gitignore', '.ignore', 'README.md'], 3, 'its own node_modules']); assert.equal(fs.realpathSync(r.left.folder), fs.realpathSync(dir)); assert.equal(fs.readFileSync(path.join(dir, 'README.md'), 'utf8'), 'changed\n'); assert.equal(w.installs().length, 0);
+  // Set aside, but his own node_modules were not part of what he said yes to.
+  const half = await w.setup('OE-41', 'own', { aside: true }); assert.equal(half.ok, false); assert.match(half.why, /own node_modules/); assert.ok(fs.existsSync(path.join(dir, 'node_modules', 'mine')));
+  assert.equal(isClean(dir), true); assert.ok(!fs.existsSync(path.join(dir, '.ignore'))); assert.equal(git(dir, 'rev-parse', 'HEAD'), tip); const stash = git(dir, 'stash', 'list').split('\n'); assert.equal(stash.length, 2); assert.ok(stash.every((l) => l.includes('set aside by the company before OE-41')));
+  const done = await w.setup('OE-41', 'own', { aside: true, replace: true }); assert.equal(done.ok, true, done.why); assert.equal(git(dir, 'stash', 'list').split('\n').length, 2);
+  git(dir, 'stash', 'pop', '-q'); git(dir, 'stash', 'pop', '-q'); assert.equal(fs.readFileSync(path.join(dir, 'README.md'), 'utf8'), 'changed\n'); assert.equal(fs.readFileSync(path.join(dir, 'cache', 'big'), 'utf8'), 'y\n'); assert.equal(fs.readFileSync(path.join(dir, '.ignore'), 'utf8'), 'new\n');
+});
+test('nothing is set aside while a program runs in the folder, and never his settings or packages', async () => {
+  const w = world(bare); const dir = path.join(w.root, 'mine'); git(w.repo, 'worktree', 'add', '-q', '-b', 'OE-42/own', dir); fs.writeFileSync(path.join(dir, 'README.md'), 'changed\n');
+  const p = spawn('sleep', ['30'], { cwd: dir }); try { assert.match((await w.setup('OE-42', 'own', { aside: true })).why, /in use/); } finally { p.kill(); } assert.equal(fs.readFileSync(path.join(dir, 'README.md'), 'utf8'), 'changed\n'); assert.equal(git(dir, 'stash', 'list'), '');
+  // His .gitignore, not committed, was what kept the packages out of sight.
+  await new Promise((r) => setTimeout(r, 50)); fs.writeFileSync(path.join(dir, '.gitignore'), 'node_modules\n'); fs.mkdirSync(path.join(dir, 'node_modules')); fs.writeFileSync(path.join(dir, 'node_modules', 'mine'), 'x');
+  await w.setup('OE-42', 'own', { aside: true }); assert.equal(fs.readFileSync(path.join(dir, 'node_modules', 'mine'), 'utf8'), 'x'); assert.ok(!git(dir, 'stash', 'show', '--include-untracked', '--name-only', 'stash@{0}').includes('node_modules'));
+});
+test('a node_modules that is a link is never part of a commit', async () => {
+  const w = world(bare); const r = await w.setup('OE-43', 'ln'); assert.equal(r.ok, true, r.why); fs.mkdirSync(path.join(r.worktree, 'packages/ui'), { recursive: true }); fs.symlinkSync('/etc', path.join(r.worktree, 'packages/ui/node_modules')); fs.writeFileSync(path.join(r.worktree, 'packages/ui/a.js'), 'a\n'); fs.writeFileSync(path.join(r.worktree, '.gitignore'), '!node_modules\n!**/node_modules\n');
+  const m = path.join(r.worktree, '.superpowers/company/OE-43/m.txt'); fs.mkdirSync(path.dirname(m), { recursive: true }); fs.writeFileSync(m, 'feat: x\n'); assert.equal(commitAll(r.worktree, m).ok, true); assert.deepEqual(git(r.worktree, 'show', '--name-only', '--format=').split('\n').sort(), ['.gitignore', 'packages/ui/a.js']);
+});

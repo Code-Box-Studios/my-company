@@ -21,7 +21,7 @@ export const alive = (pid) => { try { process.kill(pid, 0); return true; } catch
 // A child of this test that was killed stays in the process table until Node has taken note of it.
 export const ended = (child) => Promise.race([new Promise((r) => { if (child.exitCode != null || child.signalCode) r(true); else child.once('exit', () => r(true)); }), sleep(3000).then(() => false)]);
 export const code = (o) => `OE-${String(o.ticket).slice(1)}`;
-export const target = (id) => ({ id, code: `OE-${id.slice(1)}`, title: 'The title', repo: 'oxygenrx-frontend', text: 'Do the thing.' });
+export const target = (id) => ({ id, code: `OE-${id.slice(1)}`, title: 'The title', repo: 'oxygenrx-frontend', list: 'L1', text: 'Do the thing.' });
 export const dirOf = (o) => path.join(o.cwd, '.superpowers', 'company', code(o));
 export const HOLD = { kind: 'taken-away', question: 'Reassigned in ClickUp', choices: ['Carry on with it', 'Drop it'] };
 

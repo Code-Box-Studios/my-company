@@ -83,3 +83,61 @@ test('the work is on the branch already: the plan says so, and the review comes 
   // Said of a branch that holds nothing, it is only a word: the Junior writes the code.
   const v = await two({ script: plays({ plan: [built] }) }); await v.d.queue(target('t1')); await v.drain(); assert.ok(v.turns().includes('implement')); assert.ok(!v.runner.calls[0].prompt.includes('not on main'));
 });
+
+// ---------- two that want the same ticket at the same moment ----------
+
+const MOVING = 'it goes to another repository';
+const THREE = 'oxygenrx-api';
+// Runs `fn` after the move has the ticket and before it is done.
+const during = (w, fn) => { const real = w.admission.holdTicket; w.admission.holdTicket = async (id, why, check) => { const r = await real(id, why, check); if (why === MOVING && r) { w.admission.holdTicket = real; await fn(); } return r; }; };
+const waiting = async (o = {}) => { const w = await two({ script: plays({ plan: [{ result: 'blocked', question: 'q' }] }), ...o }); await w.d.queue(target('t1')); await w.drain(); return w; };
+const free = (w, id = 't1') => assert.ok(!w.t(id)?.moveTo && w.t(id)?.waiting?.hold !== MOVING, JSON.stringify(w.t(id)?.waiting));
+
+test('a hold that comes during a move counts: the ticket stays, and what JB drops is not built elsewhere', async () => {
+  const w = await waiting(); const n = w.runner.calls.length; let held = null; during(w, async () => { held = await w.d.hold('t1', { kind: 'taken-away', question: 'x', choices: ['Carry on with it', 'Drop it'] }); });
+  const r = await w.d.move('t1', TWO); assert.equal(held.ok, true); assert.equal(r.ok, false); assert.match(r.why, /on hold/); free(w); assert.deepEqual([w.t().repo, w.t().waiting.hold, w.t().waiting.door], ['oxygenrx-frontend', 'taken-away', held.door]);
+  await answer(w.store, held.door, { choice: 'Drop it' }); await w.drain(); assert.equal(w.t().stage, 'dropped'); assert.equal(w.runner.calls.length, n); assert.equal(w.t().repo, 'oxygenrx-frontend');
+});
+
+test('a take-over and a second move during a move are refused, and the first one arrives', async () => {
+  const w = await waiting({ list: 1 }); w.cfg.repos.push({ ...w.cfg.repos.find((r) => r.name === TWO), name: THREE }); let over = null; let second = null;
+  during(w, async () => { over = await w.d.takeOver('t1'); second = await w.d.move('t1', THREE); }); assert.deepEqual(await w.d.move('t1', TWO), { ok: true, repo: TWO });
+  assert.equal(over.ok, false); assert.match(over.why, /on its way to oxygenrx-scheduling/); assert.equal(second.ok, false); assert.match(second.why, /on its way to oxygenrx-scheduling/); free(w); await w.drain(); assert.deepEqual([w.t().repo, w.t().stage], [TWO, 'built']);
+  const v = await waiting(); v.cfg.repos.push({ ...v.cfg.repos.find((r) => r.name === TWO), name: THREE }); const both = await Promise.all([v.d.move('t1', TWO), v.d.move('t1', THREE)]); assert.deepEqual(both.map((r) => r.ok), [true, false]); free(v); await v.drain(); assert.deepEqual([v.t().repo, v.t().stage], [TWO, 'built']);
+});
+
+test('a ticket that is taken back from the queue, or dropped at its card, during a move is not moved', async () => {
+  const w = await two(); await w.d.pause(true); await w.d.queue(target('t1')); let out = null; during(w, async () => { out = await w.d.unqueue('t1'); });
+  const r = await w.d.move('t1', TWO); assert.equal(out.ok, true); assert.equal(r.ok, false); assert.equal(w.t(), undefined); assert.deepEqual(w.store.get().queue, []);
+  const v = await two({ script: plays({ plan: ['nothing', 'nothing'] }) }); await v.d.queue(target('t1')); await v.drain(); const n = v.runner.calls.length; during(v, () => answer(v.store, waits(v)[0].id, { choice: 'Drop it' }));
+  const s = await v.d.move('t1', TWO); assert.equal(s.ok, false); assert.match(s.why, /dropped/); await v.drain(); assert.deepEqual([v.t().stage, v.t().repo, v.runner.calls.length], ['dropped', 'oxygenrx-frontend', n]);
+});
+
+test('a ticket goes only where its own ClickUp list is taken', async () => {
+  const more = (w) => { w.cfg.repos[0].clickupLists = ['L1', 'L2']; w.cfg.repos.find((r) => r.name === TWO).clickupLists = ['L2']; };
+  const w = await two({ script: plays({ plan: [there(TWO, { question: 'Where?' })] }) }); more(w); await w.d.queue(target('t1')); await w.drain(); assert.equal(w.t().repo, 'oxygenrx-frontend'); assert.ok(!w.runner.calls[0].prompt.includes(TWO)); assert.match((await w.d.move('t1', TWO)).why, /do not take/);
+  // The list JB reads now counts more than the one the ticket was on when he gave it to them.
+  await w.store.update((st) => { st.listener = { rows: [{ id: 't1', listId: 'L2' }] }; }); assert.equal((await w.d.move('t1', TWO)).ok, true); assert.equal(w.t().repo, TWO);
+  // It leaves that list while it is on its way: it stays where it is, and nothing is held.
+  const v = await waiting(); during(v, () => { v.cfg.repos.find((r) => r.name === TWO).clickupLists = ['L9']; }); const r = await v.d.move('t1', TWO); assert.equal(r.ok, false); assert.match(r.why, /do not take/); free(v); assert.ok(v.t().waiting.door); assert.equal(waits(v).length, 1);
+});
+
+test('a move of a queued ticket that a stop cut off is finished before the teams are given out', async () => {
+  const w = await two(); await w.d.pause(true); await w.d.queue(target('t1')); await w.d.queue(target('t2'));
+  await w.store.update((st) => { st.tickets.t1.moveTo = { repo: TWO, by: 'JB', why: null }; st.tickets.t1.waiting = { hold: MOVING }; });
+  await w.restart(plays()); await w.d.tick(); assert.deepEqual([w.t().repo, w.t().stage, w.t().waiting, w.store.get().queue], [TWO, 'queued', null, ['t1', 't2']]); await w.d.pause(false); await w.drain(); assert.equal(w.t().stage, 'built');
+});
+
+// ---------- who says where a ticket belongs ----------
+
+test('JB chose the office himself: the Senior asks him before the ticket leaves it, and goes by his answer', async () => {
+  const w = await two({ script: plays({ plan: [there(TWO, { question: 'The box is in the scheduling package. Move it there?' }), there(TWO)] }) }); await w.d.queue({ ...target('t1'), placed: 'JB' }); await w.drain();
+  assert.equal(w.t().repo, 'oxygenrx-frontend'); assert.match(waits(w)[0].question, /Move it there/); assert.match(w.runner.calls[0].prompt, /JB chose this repository himself/); assert.ok(!w.runner.calls[0].prompt.includes('"repository"'));
+  await answer(w.store, waits(w)[0].id, { choice: null, text: 'Yes, move it.' }); await w.drain(); assert.match(w.runner.calls[1].prompt, /"repository"/); assert.deepEqual([w.t().repo, w.t().stage, waits(w).length], [TWO, 'built', 0]);
+});
+
+test('the bots decide: it begins where they had it, else where its branch is, else in the first repository', async () => {
+  const w = await two(); const all = w.cfg.repos.filter((r) => ['oxygenrx-frontend', TWO].includes(r.name)); assert.equal(w.d.homeOf('t1', 'OE-1', all).name, 'oxygenrx-frontend');
+  git(w.b.repo, 'branch', 'OE-1/earlier'); assert.equal(w.d.homeOf('t1', 'OE-1', all).name, TWO); assert.equal(w.d.homeOf('t1', 'OE-10', all).name, 'oxygenrx-frontend'); git(w.b.repo, 'branch', 'OE-1/second'); assert.equal(w.d.homeOf('t1', 'OE-1', all).name, TWO, 'two branches are work too');
+  await w.d.pause(true); await w.d.queue({ ...target('t1'), placed: 'bots' }); assert.equal(w.d.homeOf('t1', 'OE-1', all).name, 'oxygenrx-frontend'); assert.equal(w.t().placed, 'bots');
+});

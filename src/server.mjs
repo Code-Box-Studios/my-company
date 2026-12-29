@@ -93,13 +93,17 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     if (engine === 'codex') { let at = 0; try { at = fs.statSync(codexList.file).mtimeMs; } catch { at = 0; } if (at !== codexList.at) { codexList.at = at; try { codexList.data = at ? JSON.parse(fs.readFileSync(codexList.file, 'utf8')) : null; } catch { codexList.data = null; } } }
     return modelsOf(engine, cfg, engine === 'codex' ? codexList.data : null, state?.ranAs ?? {});
   }
+  // A finished ticket whose card about the merge is open at JB's desk.
+  const asksJb = (state, t) => t.stage === 'built' && t.land?.state === 'ask' && (state.door ?? []).some((d) => d.id === t.land.card && !d.answer);
   function staffOf(state) {
     const held = (b) => (b.team == null ? null : Object.values(state.tickets ?? {}).find((t) => t.team === b.team) ?? null);
-    // The finished tickets a bot's team keeps until they are merged to development: it works on none of them now.
+    // The finished tickets a bot's team keeps until they are merged into development and ready for qa: it works on none of
+    // them now. When one of them waits for JB's answer, the Senior who holds it comes to his office with it.
     const keeps = (b) => (b.team == null ? [] : Object.values(state.tickets ?? {}).filter((t) => t.kept === b.team && t.team == null && t.stage === 'built' && t.code).map((t) => ({ id: t.id, code: t.code })));
+    const brings = (b) => (b.role !== 'senior' || b.team == null ? null : Object.values(state.tickets ?? {}).find((t) => t.kept === b.team && t.team == null && asksJb(state, t)) ?? null);
     return STAFF.map((b) => {
-      const s = settings(state, cfg, b.id); const t = held(b); const cur = dispatcher.working(b.id);
-      const status = cur ? 'working' : !t ? 'idle' : (t.waiting?.door || t.waiting?.jb || t.waiting?.hold) ? 'door' : 'waiting';
+      const s = settings(state, cfg, b.id); const on = held(b); const cur = dispatcher.working(b.id); const t = on ?? (cur ? null : brings(b));
+      const status = cur ? 'working' : !t ? 'idle' : (t !== on || t.waiting?.door || t.waiting?.jb || t.waiting?.hold) ? 'door' : 'waiting';
       return {
         id: b.id, title: b.title, role: b.role, engine: b.engine, team: b.team ?? null, keeps: keeps(b), phase: b.phase ?? 1, chat: writable(b), model: s.model, effort: s.effort, efforts: EFFORTS[b.engine] ?? [], models: modelsFor(b.engine, state), own: { model: state.bots?.[b.id]?.model ?? null, effort: state.bots?.[b.id]?.effort ?? null }, defaults: { model: cfg.staffDefaults?.[b.id]?.model ?? null, effort: cfg.staffDefaults?.[b.id]?.effort ?? null }, nickname: nameOf(state, b.id),
         status, ticket: t?.code ?? null, ticketId: t?.id ?? null, step: cur?.step ?? (t && t.turn?.bot === b.id ? t.turn.step : null), since: cur ? (dispatcher.feedOf(b.id)?.startedAt ?? null) : null,
@@ -126,7 +130,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     return {
       // features: what this company can do that an older one could not. The page is served from the files as they
       // are now, so it can be newer than the company that runs, and it asks here before it offers something.
-      at: now(), ready: dispatcher.ready(), paused: Boolean(state.paused), pausedWhy: state.paused ? state.pausedWhy ?? null : null, features: ['instructions', 'hide-office', 'door-details', 'move'], hubstaff: tracked ?? null, pc, room: pc ? room(pc, cfg.floors) : { ok: false, why: ['the PC could not be read'] },
+      at: now(), ready: dispatcher.ready(), paused: Boolean(state.paused), pausedWhy: state.paused ? state.pausedWhy ?? null : null, features: ['instructions', 'hide-office', 'door-details', 'move', 'bots-decide', 'let-go'], hubstaff: tracked ?? null, pc, room: pc ? room(pc, cfg.floors) : { ok: false, why: ['the PC could not be read'] },
       staff: staffOf(state), tickets: Object.fromEntries(Object.values(state.tickets ?? {}).filter((t) => t?.id && t.code).map((t) => [t.id, ticketView(t, all)])),
       door: openDoor(state), queue: (state.queue ?? []).filter((id) => state.tickets?.[id]), hand: sessions, offices: all,
       repos: (cfg.repos ?? []).map((r) => r.name), setup: setup(),
@@ -193,8 +197,8 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     '/api/ticket/diff': async (q) => (await review?.diff(String(q.get('card') ?? ''), String(q.get('file') ?? ''))) ?? refuse(404, 'that is not part of what waits for you'),
     '/api/bot': (q) => {
       const b = botOf(q); const state = store.get();
-      const t = b.team == null ? null : Object.values(state.tickets ?? {}).find((x) => x.team === b.team) ?? null;
-      return { bot: staffOf(state).find((x) => x.id === b.id), ticket: t ? ticketView(t, offices()) : null, feed: dispatcher.feedOf(b.id), events: recent.get(b.id) ?? [], chat: chat.conversation ? chat.conversation(state, b.id) : realChat.conversation(state, b.id) };
+      const bot = staffOf(state).find((x) => x.id === b.id); const t = state.tickets?.[bot.ticketId] ?? null;
+      return { bot, ticket: t ? ticketView(t, offices()) : null, feed: dispatcher.feedOf(b.id), events: recent.get(b.id) ?? [], chat: chat.conversation ? chat.conversation(state, b.id) : realChat.conversation(state, b.id) };
     },
     '/api/limits': () => (limits ? limits.get() : { claude: { ok: false, why: 'the limits are not read here' }, codex: { ok: false, why: 'the limits are not read here' } }),
     '/api/memory': (q) => ({ notes: mem(q).list() }),
@@ -221,6 +225,8 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
       const r = await dispatcher.move(id, repo); if (!r.ok) refuse(409, r.why ?? 'the ticket could not be moved'); poke();
       return r;
     },
+    // JB lets the bots of a finished ticket go before it is merged and with QA: they take another one.
+    '/api/ticket/release': async (q) => { const r = await dispatcher.release(idOf(q), 'JB let its bots go'); if (!r.ok) refuse(409, r.why ?? 'its bots could not be let go'); poke(); return r; },
     '/api/ticket/read': async (q) => {
       const id = idOf(q);
       if (!inList(id)) refuse(404, "that ticket is not in JB's list");
@@ -237,14 +243,14 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
       if (repo != null && !(cfg.repos ?? []).some((r) => r.name === repo)) refuse(400, 'there is no repository with that name');
       const who = await clickup.me();
       if (!who.ok) refuse(who.busy ? 409 : 502, who.why ?? 'ClickUp did not say who JB is');
-      const r = await resolveTarget(id, { cfg, snapshot: store.get().listener?.rows ?? [], clickup, me: who.me, repo, offices: offices() });
+      const r = await resolveTarget(id, { cfg, snapshot: store.get().listener?.rows ?? [], clickup, me: who.me, repo, offices: offices(), home: dispatcher.homeOf ?? null }); // no repository named: the bots decide
       if (!r.ok) refuse(409, r.why, r.choices ? { choices: r.choices } : {});
       const stops = blockers(r.target.repo);
       if (stops.length) refuse(409, `the bots cannot work on it yet: ${stops[0]}`);
       const queued = await dispatcher.queue({ ...r.target, ...(instructions === undefined ? {} : { instructions }) });
       if (!queued.ok) refuse(409, queued.why ?? 'the ticket could not be queued');
       poke();
-      return { ok: true, code: r.target.code, repo: r.target.repo };
+      return { ok: true, code: r.target.code, repo: r.target.repo, placed: r.target.placed };
     },
     '/api/bot/settings': async (q, body) => {
       const b = botOf(q); const change = {};

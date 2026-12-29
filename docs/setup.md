@@ -144,8 +144,10 @@ the `clickupLists` its tickets come from, and `about`, one line that says what i
 ```
 
 - Two repositories may take tickets of the same list. The ticket then shows an "Office" choice beside "Put a bot on it".
-- A Senior who finds that the code of a ticket is in another of these repositories sends the ticket there itself, once.
-  After that it asks you. `about` is what it reads to know where to look.
+  "Bots decide" is what it starts with: the ticket begins where a branch of it already is, else in the first repository
+  of the config file. Its Senior looks for the code before anything is written and sends the ticket to the right
+  repository itself, once. After that it asks you. `about` is what it reads to know where to look.
+- When you pick an office yourself, the ticket stays there. A Senior who finds that the code is elsewhere asks you first.
 - You can move a ticket at any time: open it and press "Move to …". The bot that works on it stops, and the same bots
   begin in the other repository with your instructions, your answers and the plan they had. The branch they made stays
   on this PC.

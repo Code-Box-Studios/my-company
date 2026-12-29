@@ -51,11 +51,11 @@ function cardWays(d) {
   const drop = all.find((o) => o.label === 'Drop it');
   const enter = options.some((o) => o.enter);
   const box = a.box === 'answer' ? { placeholder: options.length ? 'Or say it in your own words. Enter sends.' : 'Your answer. Enter sends, Shift+Enter makes a new line.' }
-    : a.box === 'note' ? { placeholder: taker ? `For "${taker}": write what has to change. Enter sends it.` : enter ? 'Optional: what to do differently. Enter tries again.' : 'Optional: a note that goes with the button you press.' } : null;
+    : a.box === 'note' ? { placeholder: taker ? `For "${taker}": write what has to change. Enter sends it.` : enter ? 'Optional: what to do differently. Enter tries again.' : 'Optional: a note for the bots. It goes with the button you press.' } : null;
   const buttons = [...(a.box === 'answer' ? [{ label: options.length ? 'Send my own words' : 'Send answer', send: true, ...(options.length ? {} : { pri: true }) }] : []),
     ...(drop ? [{ label: 'Drop the ticket', choice: 'Drop it', withText, title: drop.means || '' }] : [])];
   const lines = Array.isArray(a.lines) ? a.lines.filter((l) => typeof l === 'string' && l) : []; const files = Array.isArray(a.files) ? a.files.filter((f) => typeof f === 'string') : [];
-  return { word: ASKS[a.type] ?? 'Answer', why: lines.length ? '' : a.why || '', ...(lines.length ? { lines } : {}), ...(files.length ? { files } : {}), options, help: '', box, buttons };
+  return { word: ASKS[a.type] ?? 'Answer', why: lines.length ? '' : a.why || '', ...(lines.length ? { lines } : {}), ...(files.length ? { files, filesTitle: d.kind === 'conflict' ? 'Files in conflict' : 'Changed files', filesCount: Math.max(files.length, Number(a.count) || 0) } : {}), options, help: '', box, buttons };
 }
 export function answerWays(d) {
   if (d?.blocking && d.ask) return cardWays(d);

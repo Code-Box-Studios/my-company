@@ -38,6 +38,14 @@ export function nextShort(next, now) {
 }
 const everyWords = (ms) => { const min = ms / 60_000; return min >= 1 ? `${Math.round(min)} minute${Math.round(min) === 1 ? '' : 's'}` : `${Math.round(ms / 1000)} seconds`; };
 
+// The tickets of the three teams when none of them is free for this one, else null. A team has one ticket until that is
+// merged into development and ready for qa; a ticket that kept its team goes back to it.
+export function teamsTaken(tickets, id) {
+  const own = tickets?.[id]; if (own && own.kept != null && own.stage !== 'dropped') return null;
+  const has = [1, 2, 3].map((n) => Object.values(tickets ?? {}).find((t) => t.id !== id && (t.team === n || t.kept === n)) ?? null);
+  return has.every(Boolean) ? has.map((t) => t.code) : null;
+}
+
 // What the company is doing with a ticket, in two or three words.
 export function companyWords(t) {
   if (!t) return null;

@@ -149,7 +149,7 @@ export function createDoor({ el, app }) {
     if (ways.files) {
       const ul = document.createElement('ul'); ul.className = 'names';
       for (const x of ways.files) { const li = document.createElement('li'); const cut = x.lastIndexOf('/') + 1; const dir = document.createElement('span'); dir.className = 'dir'; dir.textContent = x.slice(0, cut); const b = document.createElement('b'); b.textContent = x.slice(cut); li.title = x; li.append(dir, b); ul.append(li); }
-      out.push(part('names', 'Files in conflict', String(ways.files.length), [ul]));
+      out.push(part('names', ways.filesTitle, String(ways.filesCount), [ul]));
     }
     if (rec.state !== 'read') out.push(none('Reading what this is about…'));
     for (const x of rec.papers) {

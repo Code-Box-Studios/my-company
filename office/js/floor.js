@@ -131,7 +131,7 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
       b.solid.box(5.5, 2.6, 0.1, 0, 2.0, r.z + 0.16, 0x2b2f44); limitsBoard.mesh.position.set(0, 2.0, r.z + 0.225); group.add(limitsBoard.mesh);
       b.solid.at(-7.9, 3.4, Math.PI / 2, (s) => sofa(s, 0x5b6abf)); b.solid.at(8.5, -4.2, -Math.PI / 2, shelf); b.solid.at(7.7, -5.9, 0, (s) => plant(s, 1.25)); b.solid.at(-7.7, -5.9, 0, (s) => plant(s, 1.1)); lit(-7.6, 0.6, 0, floorLamp);
       spots.ceo.seat = spot(0, -3.75, 0, { y: 0.0, mode: 'sit' });
-      for (const [x, z] of [[-2.6, 0.9], [0, 1.1], [2.6, 0.9], [-2.6, 3.1], [0, 3.3], [2.6, 3.1]]) spots.ceo.door.push(spot(x, z, faceTo(x, z, 0, -3.75)));
+      for (const [x, z] of [[-2.6, 0.9], [0, 1.1], [2.6, 0.9], [-2.6, 3.1], [0, 3.3], [2.6, 3.1], [-2.6, 5.3], [0, 5.5], [2.6, 5.3]]) spots.ceo.door.push(spot(x, z, faceTo(x, z, 0, -3.75)));
       zone('CEO room', 0, r.z + r.d - 0.4, 2.9);
     }
 

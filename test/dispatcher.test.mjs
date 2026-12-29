@@ -478,14 +478,16 @@ test('a ticket that is queued again keeps its instructions when none are named, 
 test('a ticket keeps its bots after it is built, and the next ticket takes another team', async () => {
   const w = await world(); await w.go(); assert.equal(w.t().stage, 'built'); assert.equal(w.t().team, null); assert.equal(w.t().kept, 1); assert.equal(w.t().lastTeam, 1);
   await w.go('t2'); assert.equal(w.t('t2').kept, 2); await w.go('t3'); assert.equal(w.t('t3').kept, 3); // a team has one ticket for as long as there are teams
-  await w.go('t4'); assert.equal(w.t('t4').kept, 1); assert.equal(w.t('t4').stage, 'built'); // all three keep one: the work still goes on
+  await w.go('t4'); assert.deepEqual([w.t('t4').stage, w.t('t4').team, w.t('t4').kept], ['queued', null, null]); assert.match(w.t('t4').why, /no free team: each one keeps its ticket until that is merged into development and ready for qa \(OE-1, OE-2, OE-3\)/); assert.ok(!w.runner.calls.some((c) => c.ticket === 't4'));
   const before = w.runner.calls.length; assert.deepEqual(await w.d.rework('t2', 'The made-up total is wrong.'), { ok: true }); await w.drain();
   const again = w.runner.calls.slice(before).filter((c) => c.ticket === 't2'); assert.ok(again.length > 0); assert.ok(again.every((c) => /-2$/.test(c.bot.id)), again.map((c) => c.bot.id).join(' ')); // its own bots, with what they know
   assert.equal(again.find((c) => c.step === 'plan').resume, true);
+  assert.equal(w.t('t4').stage, 'queued'); await w.d.release('t2'); await w.drain(); assert.deepEqual([w.t('t4').stage, w.t('t4').kept], ['built', 2]); // the first team that is free takes it
 });
 test('a ticket that comes back waits for its own team while that team works on another ticket', async () => {
+  // Only a state from before a team had one ticket at a time can hold this: team 1 keeps t1 and works on t4.
   const honest = plays(); const w = await world({ script: (o) => (o.ticket === 't4' ? { hang: true } : honest(o)) });
-  await w.go(); await w.go('t2'); await w.go('t3'); await w.d.queue(target('t4')); await w.drain(); assert.equal(w.t('t4').team, 1); // team 1 keeps t1 and now works on t4
+  await w.go(); await w.go('t2'); await w.go('t3'); await w.store.update((st) => { st.tickets.t1.kept = null; }); await w.d.queue(target('t4')); await w.drain(); assert.equal(w.t('t4').team, 1); await w.store.update((st) => { st.tickets.t1.kept = 1; });
   assert.deepEqual(await w.d.rework('t1', 'Made-up words of QA.'), { ok: true }); await w.drain();
   assert.equal(w.t().stage, 'queued'); assert.equal(w.t().team, null); assert.match(w.t().why, /its own team works on OE-4 and takes it after that/); // teams 2 and 3 are free and do not take it
   assert.deepEqual(await w.d.rework('t2', 'More made-up words.'), { ok: true }); await w.drain(); assert.equal(w.t('t2').lastTeam, 2); assert.equal(w.t('t2').stage, 'built'); // a ticket behind it in the line is not held up

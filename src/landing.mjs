@@ -7,6 +7,7 @@ import * as realGit from './git.mjs';
 import { actOf, landCard } from './asks.mjs';
 import { find, raiseIn } from './door.mjs';
 import { TARGET } from './merge.mjs';
+import { MERGED } from './status.mjs';
 
 const WAITS = [1, 2, 5, 15].map((m) => m * 60_000); // after GitHub or ClickUp did not answer
 const MOVES = 3; // how often development may move under the merge before JB is told
@@ -82,7 +83,8 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     if (!f.remote) return sentOf(t.land, tip) ? 'gone' : null; // JB may merge a branch that was never sent, or take it away after
     return f.remote !== tip && !(await inside(at, f.development, f.remote)) ? 'there' : null;
   }
-  // The one update that ends a ticket: it is in development, its bots are free, and the record says how it got there.
+  // The one update that ends a ticket: it is in development, and the record says how it got there. Its bots are free of it
+  // when JB's list shows it as ready for qa too, else as soon as it does (src/listener.mjs).
   // rest: what more() found. Then the merge is on record and the ticket goes on: JB is asked about the rest. The folder is
   // read once more in the update itself: a commit made while the address was being read is newer work too.
   async function done(t, tip, rest = null) {
@@ -91,7 +93,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
       if (x.stage !== 'built' || x.team != null) return; known = x.merged?.tip === tip; if (x.worktree && fs.existsSync(x.worktree) && git.head(x.worktree) !== tip) rest = 'here';
       const w = sentOf(l, tip); merged = { tip, commit: w?.sha ?? null, by: w ? 'company' : 'hand', at: now() };
       if (known) merged = x.merged; x.merged = merged; if (rest) { if (rest === 'here') { away(st, x, 'there is a newer commit', now()); x.land = blank(l); } return; }
-      away(st, x, 'it is in development', now()); x.land = { ...blank(null), state: 'done', tip }; x.kept = null; x.releasedAt = now();
+      away(st, x, 'it is in development', now()); x.land = { ...blank(null), state: 'done', tip }; if (MERGED.includes(norm(st.listener?.rows?.find((r) => r.id === x.id)?.status))) { x.kept = null; x.releasedAt = now(); }
     });
     if (merged && !known) record('merged', { ticket: t.id, ...merged }); if (!merged) return 'wait'; if (rest === 'here') return 'again';
     if (rest) return held(t, rest === 'gone' ? `Its branch ${t.branch} is not on GitHub any more, and the pull request needs it. Put it back, or finish the ticket without it.` : `Its branch ${t.branch} on GitHub has commits that development does not have.`, { work: tip, rest });
@@ -236,7 +238,8 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     if (l?.writing) return due ? settle(t) : 'wait';
     if (!landOf(cfg, t)) return l && l.state !== 'done' ? withdrawn(t) : 'wait';
     if (t.stage !== 'built' || t.team != null) { if (l?.card && t.worktree && fs.existsSync(t.worktree) && !find(store.get(), l.card)?.answer && git.head(t.worktree) !== l.tip) await patch(id, l.gen, (x, st) => away(st, x, 'what it was about has changed', now())); return 'wait'; }
-    if (t.waiting || t.kept == null) return 'wait';
+    // Its bots may be free already, because JB let them go: what waits for him about the merge goes on all the same.
+    if (t.waiting || (t.kept == null && (!l || l.state === 'away'))) return 'wait';
     if (!l || l.state === 'away') { await store.update((st) => { const x = st.tickets[id]; if (x?.stage === 'built' && x.team == null) landed(st, x, null, now()); }); return 'again'; }
     if (l.state === 'done' || !due) return 'wait';
     if (l.state === 'ask') { const card = find(store.get(), l.card); if (!card) return anew(t); if (card.answer) return answered(t, card); }

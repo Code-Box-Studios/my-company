@@ -84,10 +84,12 @@ export function createAdmission({ store, readPc, floors, now = Date.now, ready =
     admit,
     start: (req, spawn) => (req.ticket ? inTicketQueue(req.ticket, () => startNow(req, spawn)) : startNow(req, spawn)),
     // Puts the ticket on hold and returns every attempt recorded for it, for the caller to stop.
-    holdTicket: (ticketId, reason) => inTicketQueue(ticketId, async () => {
+    // check(ticket): asked, and allowed to change the ticket, in the very update that holds it. When it gives false,
+    // nothing is held and the answer is null: two that want the same ticket can never both have it.
+    holdTicket: (ticketId, reason, check = null) => inTicketQueue(ticketId, async () => {
       let attempts = [];
       await store.update((st) => {
-        const t = st.tickets[ticketId] ?? (st.tickets[ticketId] = {});
+        const t = st.tickets[ticketId] ?? {}; attempts = null; if (check && check(t) === false) return; st.tickets[ticketId] = t;
         t.waiting = { ...(t.waiting?.door ? { door: t.waiting.door } : {}), ...(t.waiting?.under ? { under: t.waiting.under } : {}), hold: reason };
         attempts = Object.entries(st.attempts).filter(([, a]) => a.ticket === ticketId).map(([id]) => id);
       });

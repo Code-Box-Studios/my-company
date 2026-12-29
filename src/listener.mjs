@@ -1,7 +1,7 @@
 // The Ticket listener. It reads JB's list (through clickup.list, a read-only run), and code compares the answer
 // with the last one. No model decides what an event means or where it goes.
 import { staffedRepos } from './offices.mjs';
-import { owned } from './status.mjs';
+import { owned, MERGED } from './status.mjs';
 import { raise } from './door.mjs';
 
 export const TAG = 'qa-deploy-approved';
@@ -22,9 +22,7 @@ export function diffTickets(prev, next) {
 }
 
 const STOPS = ['paused', 'backlog'];
-// A status a ticket has only after it was merged to development: its bots are free of it then.
 const GONE_EVERY = 6 * 3_600_000;
-export const MERGED = ['ready for qa', 'approved', 'deployed on qa', 'ready for release', 'done', 'closed'];
 const held = (state, id) => state.tickets?.[id]?.team != null;
 
 export function route(event, state) {
@@ -96,11 +94,12 @@ export async function listenOnce({ store, clickup, dispatcher, cfg = { repos: []
     }
   }
 
-  // A finished ticket that ClickUp shows past the development merge lets its bots go. The list is asked, not the
-  // change, so a merge that happened while the company was off is seen too.
+  // A finished ticket that is merged into development and with QA lets its bots go. The list is asked, not the change, so
+  // what happened while the company was off is seen too. Where the company merges, development itself has to hold the
+  // ticket as well (src/landing.mjs): the status alone frees nobody there.
   const gone = [];
   for (const t of Object.values(store.get().tickets ?? {})) {
-    if (t.kept == null || t.team != null || t.stage !== 'built' || cfg.repos.find((r) => r.name === t.repo)?.land) continue; // where the company merges, only development itself says that it is merged (src/landing.mjs)
+    if (t.kept == null || t.team != null || t.stage !== 'built' || (cfg.repos.find((r) => r.name === t.repo)?.land && t.land?.state !== 'done')) continue;
     const row = r.rows.find((y) => y.id === t.id);
     if (row) {
       if (t.goneReadAt || t.goneTurn) await store.update((st) => { const x = st.tickets[t.id]; if (x) { delete x.goneReadAt; delete x.goneTurn; } });
@@ -148,8 +147,9 @@ function textOf(t) {
 }
 
 // From a ticket id to what the Dispatcher queues. The id must be in the last good list; everything else is
-// decided from one fresh read of the ticket.
-export async function resolveTarget(id, { cfg, snapshot, clickup, me, repo = null, offices = undefined }) {
+// decided from one fresh read of the ticket. home(id, code, repos): which repository to begin in when more than one takes
+// tickets of its list and JB chose none. Without it he is asked.
+export async function resolveTarget(id, { cfg, snapshot, clickup, me, repo = null, offices = undefined, home = null }) {
   if (!(snapshot ?? []).some((r) => r.id === id)) return { ok: false, why: "that ticket is not in JB's list" };
   const read = await clickup.ticket(id);
   if (!read.ok) return { ok: false, ...(read.busy ? { busy: true } : {}), why: read.why };
@@ -160,10 +160,11 @@ export async function resolveTarget(id, { cfg, snapshot, clickup, me, repo = nul
   // Only a repository the bots work in can be a target: an office JB added from the page never is.
   const repos = staffedRepos(cfg, offices).filter((r) => (r.clickupLists ?? []).map(String).includes(String(t.listId)));
   if (!repos.length) return { ok: false, why: `no repo is configured for the list of this ticket (${t.list || t.listId})` };
-  let chosen = repos[0];
+  let chosen = repos[0]; let placed = null;
   if (repos.length > 1) {
-    chosen = repos.find((r) => r.name === repo);
+    placed = repo == null && home ? 'bots' : 'JB';
+    chosen = placed === 'bots' ? home(id, code, repos) : repos.find((r) => r.name === repo);
     if (!chosen) return { ok: false, why: 'more than one repo takes tickets of this list', choices: repos.map((r) => r.name) };
   } else if (repo && repo !== chosen.name) return { ok: false, why: `this ticket belongs to ${chosen.name}`, choices: [chosen.name] };
-  return { ok: true, target: { id, code, title: titleOf(t.name) || code, repo: chosen.name, text: textOf(t) } };
+  return { ok: true, target: { id, code, title: titleOf(t.name) || code, repo: chosen.name, list: t.listId == null ? null : String(t.listId), placed, text: textOf(t) } };
 }

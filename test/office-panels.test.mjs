@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sidebarFor, officeRows, placeChoices, placeLabel, shownOffices, hiddenCount, hiddenWords } from '../office/js/sidebar.js';
+import { sidebarFor, officeRows, placeChoices, placeLabel, shownOffices, hiddenCount, hiddenWords, placesOf } from '../office/js/sidebar.js';
 import { limitRows, limitsAfter } from '../office/js/limits.js';
 import { codeHtml } from '../office/js/code.js';
-import { companyWords } from '../office/js/tickets.js';
+import { companyWords, teamsTaken } from '../office/js/tickets.js';
 import { landWords, diffLines, pictureWords } from '../office/js/land.js';
 import { ceoScreen, displayName, shortName, dutyOf, roleOf, nameWithRole, saysRole, answerWays, kindOf, lastSaid, sidesOf } from '../office/js/ceo-screen.js';
 
@@ -211,4 +211,16 @@ test('a git difference as lines', () => {
   assert.deepEqual(diffLines(text).map((l) => [l.kind, l.n, l.text]), [['at', null, 'function a() {'], ['same', 3, 'same'], ['del', 4, '--- a dash line'], ['add', 4, '++ a plus line'], ['add', 5, 'new'], ['same', 6, 'last'], ['note', null, 'No newline at end of file'], ['at', null, 'line 21'], ['del', 20, 'old'], ['add', 21, 'new']]);
   assert.deepEqual(diffLines('diff --git a/x b/y\nsimilarity index 90%\nrename from x\nrename to y\n').map((l) => l.text), ['rename from x', 'rename to y']); assert.deepEqual(diffLines(''), []); assert.deepEqual(diffLines(null), []);
   assert.equal(pictureWords('desktop-dark_2.png'), 'desktop, dark, 2');
+});
+
+test('a ticket that changes its office changes what the list is read again for', () => {
+  const a = { t1: { id: 't1', repo: 'x', stage: 'steps' }, t2: { id: 't2', repo: 'y', stage: 'queued' } }; const was = placesOf(a); assert.equal(placesOf({ t2: { ...a.t2, stage: 'steps' }, t1: a.t1 }), was, 'only its place counts');
+  assert.notEqual(placesOf({ ...a, t1: { ...a.t1, repo: 'y' } }), was); assert.notEqual(placesOf({ t1: a.t1 }), was); assert.notEqual(placesOf({ ...a, t2: { ...a.t2, stage: 'dropped' } }), was); assert.equal(placesOf(null), '');
+});
+test('the three teams all have a ticket: which ones, unless the ticket has a team of its own', () => {
+  const st = { a: { id: 'a', code: 'OE-1', team: 1, kept: 1 }, b: { id: 'b', code: 'OE-2', team: null, kept: 2, stage: 'built' }, c: { id: 'c', code: 'OE-3', team: null, kept: null, stage: 'built' } };
+  assert.equal(teamsTaken(st, 'n'), null); st.d = { id: 'd', code: 'OE-4', team: 3, kept: 3 }; assert.deepEqual(teamsTaken(st, 'n'), ['OE-1', 'OE-2', 'OE-4']); assert.equal(teamsTaken(st, 'b'), null); assert.deepEqual(teamsTaken(st, 'c'), ['OE-1', 'OE-2', 'OE-4']); assert.equal(teamsTaken(undefined, 'n'), null);
+});
+test('a ticket in development says that its bots stay until it is ready for qa', () => {
+  const t = { stage: 'built', land: { state: 'done' }, merged: { at: 0, by: 'company' }, kept: 1 }; assert.match(landWords(t).line, /Its bots stay on it, and take no other ticket, until ClickUp shows it as ready for qa\.$/); assert.ok(!landWords({ ...t, kept: null }).line.includes('stay'));
 });

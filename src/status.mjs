@@ -15,6 +15,9 @@ export function reached(current, target, closed = []) {
   return c === t || (Boolean(FROM[t]) && (FURTHER.includes(c) || closed.map(norm).includes(c)));
 }
 
+// The statuses a ticket has only after its merge into development, once it is with QA or past QA: its bots are free of it.
+export const MERGED = ['ready for qa', 'approved', 'deployed on qa', 'qa in progress', 'ready for release', 'done', 'closed'];
+
 // JB is among the task's assignees, and the task's list is one a configured repo names.
 export function owned(ticket, me, cfg) {
   if (me?.id == null || !(ticket?.assignees ?? []).some((a) => String(a.id) === String(me.id))) return { ok: false, why: "no longer JB's" };

@@ -83,6 +83,8 @@ export function whyFailed(step, facts, turn) {
   return `${STEP[step]?.[1] ?? 'It left nothing to go on with.'}${quote}`;
 }
 
+// JB lets the company put changes it did not make into git's stash. What it does more is said on the card.
+export const ASIDE = 'Set them aside and go on';
 const DROP = { label: 'Drop it', means: 'The bots stop working on this ticket. Its branch stays on this PC.' };
 // What the company's own choices do. A choice that is not here is shown without a line under it.
 const MEANS = {
@@ -97,7 +99,9 @@ const MEANS = {
 //   card is about: JB's decision counts for that one, and the card goes when there is another.
 // box 'answer': JB's own words are an answer by themselves.
 //   box 'note': they go along with the button he presses.
-export function askFor({ kind, question, step = null, facts = null, turn = null, who = 'the bot', choices = null }) {
+// left: { folder, files, count, own }, for a worktree with changes nobody committed. own: what else JB made there and the
+//   company would replace, in words, or ''.
+export function askFor({ kind, question, step = null, facts = null, turn = null, who = 'the bot', choices = null, left = null }) {
   const of = kind === 'deadlock' && step !== 'double-check' ? { plan: facts?.planSha ?? null } : step === 'double-check' && ['deadlock', 'pictures', 'question'].includes(kind) ? { work: facts?.head ?? null } : null;
   const card = (type, need, why, options, recommended, because, box) => ({ question: need, choices: options.length ? options.map((o) => o.label) : null, ask: { v: CARD, type, need, why, options, recommended, because, box, ...(of ? { of } : {}) } });
   const Who = who.charAt(0).toUpperCase() + who.slice(1);
@@ -130,10 +134,18 @@ export function askFor({ kind, question, step = null, facts = null, turn = null,
       [{ label: 'Try again', means: `${Who} does this step once more. What you write below goes with it.` }, DROP],
       'Try again', error ? 'an error is often gone at the next try. The work so far is kept.' : 'the work so far is kept. A line from you on what to do differently helps: the same try failed twice.', 'note');
   }
-  // Everything else is a sentence of the company with fixed choices.
+  if (kind === 'setup' && left) {
+    const n = left.count; const own = left.own ? ` The folder also has ${left.own}: the company puts its own there and keeps yours in its state folder.` : '';
+    const made = card('choose', `Its folder has ${n === 1 ? 'a change' : `${n} changes`} that nobody committed. Set ${n === 1 ? 'it' : 'them'} aside and go on?`,
+      `The bots start from what is committed, and the company touches no change it did not make. The folder is ${left.folder}.${own}`,
+      [{ label: ASIDE, means: 'They go into git\'s stash, and the bots start. "git stash pop" in that folder brings them back.' }, { label: 'Try again', means: 'For when you have committed or removed them yourself: the company looks at the folder once more.' }, DROP],
+      ASIDE, 'nothing is lost, and what is committed on the branch stays as it is.', 'note');
+    return { ...made, ask: { ...made.ask, files: left.files, count: n, own: Boolean(left.own) } };
+  }
+  // Everything else is a sentence of the company with fixed choices. What JB writes with it, every bot of the ticket reads.
   const options = (choices ?? []).map((label) => (label === DROP.label ? DROP : { label, means: MEANS[kind]?.[label] ?? '' }));
   const need = String(question ?? '').trim();
-  return { question: need, choices, ask: options.length ? { v: CARD, type: 'choose', need, why: '', options, recommended: options[0].label === 'Try again' ? 'Try again' : null, because: '', box: kind === 'failed' ? 'note' : null } : null };
+  return { question: need, choices, ask: options.length ? { v: CARD, type: 'choose', need, why: '', options, recommended: options[0].label === 'Try again' ? 'Try again' : null, because: '', box: 'note' } : null };
 }
 
 // The card of a finished ticket. facts: { of, problems, conflicts, gain, proof, commits, why }. lines: why, one fact each.
@@ -141,9 +153,9 @@ export function askFor({ kind, question, step = null, facts = null, turn = null,
 const some = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 export function landCard(kind, { of = null, problems = [], conflicts = [], gain = null, proof = null, commits = 0, why = '' } = {}) {
   const back = { ...own(SEND_BACK, 'Write below what has to change. The same bots change it, check it again, and then ask you again.'), words: true };
-  const mine = own(MERGE_MINE, 'The company leaves it alone. Once your merge is on GitHub, the company sees it by itself and the bots are free.');
+  const mine = own(MERGE_MINE, 'The company leaves it alone. Once your merge is on GitHub, the company sees it by itself.');
   const card = (type, question, lines, options, recommended, because, more = {}) => ({ kind, question, choices: options.map((o) => o.label), ask: { v: CARD, type, need: question, why: lines.join(' '), lines, options, recommended, because, box: 'note', of, ...more } });
-  if (kind === 'merge-held' && of?.rest) return card('choose', 'It is in development, but something is left. What happens with it?', [why], [{ label: 'Try again', means: 'The company looks at it once more.' }, own(FINISH, 'The ticket is done as it is, and the bots are free of it.')], null, '', { box: null });
+  if (kind === 'merge-held' && of?.rest) return card('choose', 'It is in development, but something is left. What happens with it?', [why], [{ label: 'Try again', means: 'The company looks at it once more.' }, own(FINISH, 'The ticket is done as it is.')], null, '', { box: null });
   if (kind === 'merge-held') return card('choose', 'This cannot be merged yet.', [why], [{ label: 'Try again', means: 'The company looks at it once more.' }, mine], 'Try again', '', { box: null });
   const checked = proof?.check === 'clean' ? 'The check found nothing open.' : proof?.check === 'accepted' ? `You took it with ${some(proof.points?.length ?? 0, 'open point')}.` : 'There is no proof of a check for this version.';
   if (kind === 'conflict') return card('choose', `This conflicts with development in ${some(conflicts.length, 'file')}. Who merges it?`, [...problems, checked, 'Both sides changed the same places. Nothing was sent.'], [mine, back], MERGE_MINE, 'the company does not solve conflicts yet, and somebody has to decide what both sides meant.', { files: conflicts.slice(0, 50) });
@@ -152,7 +164,7 @@ export function landCard(kind, { of = null, problems = [], conflicts = [], gain 
     ...(gain ? [`It changes ${some(gain.files.length, 'file')} in development: ${gain.added} lines added, ${gain.removed} removed.${gain.more ? ` It also brings ${some(gain.more, 'commit')} from main that development does not have yet.` : ''}`] : []),
     unseen ? 'There are no screenshots, so nobody has seen it on a screen yet.' : proof?.pictures === 'taken' ? `There ${proof.names.length === 1 ? 'is' : 'are'} ${some(proof.names.length, 'screenshot')}.` : proof ? 'Nothing changes on screen.' : '',
     'It merges without conflicts.'].filter(Boolean);
-  const merge = own(MERGE, `The branch${commits ? ` (${some(commits, 'commit')})` : ''} and the merge go to GitHub, which then updates the development site. The bots are free of the ticket after that.`);
+  const merge = own(MERGE, `The branch${commits ? ` (${some(commits, 'commit')})` : ''} and the merge go to GitHub, which then updates the development site. Its bots stay on the ticket until ClickUp shows it as ready for qa.`);
   return problems.length ? card('choose', 'This cannot be merged from here. What happens with it?', lines, [back, mine], SEND_BACK, 'what stands in the way has to be gone first.')
     : card('approve', 'OK to merge this into development?', lines, [merge, back, mine], clean ? MERGE : null, !clean ? '' : unseen ? 'the check is clean. Look at it on a screen first.' : 'the check is clean.');
 }

@@ -13,7 +13,7 @@ export function landWords(t, { paused = false } = {}) {
     case 'go': return { short: 'merging', tone: 'amber', line: paused && !l.sending ? 'You approved it. It is merged into development when the company goes on: it is paused now.' : `Merging into development.${again}`, card: null };
     case 'mine': return { short: 'you merge it', tone: 'amber', line: 'You merge it yourself. The company sees it when your merge is on GitHub.', card: null };
     case 'end': return { short: 'finishing', tone: 'amber', line: `You finished it. The company makes sure that development still has it.${again}`, card: null };
-    case 'done': return { short: 'in development', tone: 'green', line: `In development${t.merged?.at ? ` since ${clock(t.merged.at)}` : ''}${t.merged ? (t.merged.by === 'company' ? ', merged by the company' : ', merged by hand') : ''}.`, card: null };
+    case 'done': return { short: 'in development', tone: 'green', line: `In development${t.merged?.at ? ` since ${clock(t.merged.at)}` : ''}${t.merged ? (t.merged.by === 'company' ? ', merged by the company' : ', merged by hand') : ''}.${t.kept == null ? '' : ' Its bots stay on it, and take no other ticket, until ClickUp shows it as ready for qa.'}`, card: null };
     default: return null;
   }
 }

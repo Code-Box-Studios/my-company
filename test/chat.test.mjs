@@ -222,7 +222,7 @@ test('a bot at its seat is told what its team has taken, so it can say what it w
   fs.writeFileSync(path.join(w.t().worktree, '.superpowers/company/OE-1/plan.json'), JSON.stringify({ result: 'done', summary: 'A made-up plan in three tasks.' }));
   await say(w.d, w.store, { bot: 'senior-1', text: 'what did you work on before?' }); const mine = w.runner.calls.at(-1);
   assert.equal(mine.cwd, path.join(w.stateDir, 'seats', 'senior-1')); assert.match(mine.prompt, /The tickets your team has taken, newest first/);
-  assert.match(mine.prompt, /- OE-1, "[^"]+": you are its Senior\. Its work was finished on \d{4}-\d\d-\d\d\. It waits for JB's review and the merge to development, and your team keeps it until then\./); assert.match(mine.prompt, /\(plan\) A made-up plan in three tasks\./);
+  assert.match(mine.prompt, /- OE-1, "[^"]+": you are its Senior\. Its work was finished on \d{4}-\d\d-\d\d\. It waits for JB's review and the merge into development, and your team keeps it until ClickUp shows it as ready for qa\./); assert.match(mine.prompt, /\(plan\) A made-up plan in three tasks\./);
   await w.drain(); await say(w.d, w.store, { bot: 'taqa-1', text: 'and you?' }); assert.match(w.runner.calls.at(-1).prompt, /you are its TA\/QA\./); assert.doesNotMatch(w.runner.calls.at(-1).prompt, /A made-up plan in three tasks/); // each bot its own report
   // a report that is no text is no report: the older one that is stays
   fs.writeFileSync(path.join(w.t().worktree, '.superpowers/company/OE-1/review-code.json'), JSON.stringify({ result: 'done', summary: { a: 1 } }));

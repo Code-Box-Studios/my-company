@@ -18,7 +18,7 @@ import { createLimitsPanel } from './limits-panel.js';
 import { createOffices } from './offices-dialog.js';
 import { avatar } from './avatar.js';
 import { createPick, chevron } from './pick.js';
-import { shownOffices, hiddenCount, placeChoices, placeLabel } from './sidebar.js';
+import { shownOffices, hiddenCount, placeChoices, placeLabel, placesOf } from './sidebar.js';
 
 const $ = (id) => document.getElementById(id);
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -294,7 +294,7 @@ app.openCard = (id) => { const d = (app.state?.door ?? []).find((x) => x.id === 
 let landKnown = null;
 function landed(st) {
   const now = new Map(Object.values(st.tickets ?? {}).map((t) => [t.id, t.land?.state ?? null])); const was = landKnown; landKnown = now; if (!was) return;
-  for (const t of Object.values(st.tickets ?? {})) { const s = now.get(t.id); if (s === was.get(t.id)) continue; if (s === 'go') said(`${t.code} is being merged into development.`); else if (s === 'done') said(`${t.code} is in development. Its bots are free.`); }
+  for (const t of Object.values(st.tickets ?? {})) { const s = now.get(t.id); if (s === was.get(t.id)) continue; if (s === 'go') said(`${t.code} is being merged into development.`); else if (s === 'done') said(`${t.code} is in development. Its bots ${t.kept == null ? 'are free' : 'are free when ClickUp shows it as ready for qa'}.`); }
 }
 // A bot that newly needs JB brings him to his desk with that item open. What already waited when the page opened
 // brings him nowhere, and neither does anything while he writes or has a dialog open: then one line says who waits.
@@ -332,6 +332,7 @@ async function refresh() {
 }
 const refreshSoon = () => { clearTimeout(soon); soon = setTimeout(refresh, 150); };
 
+let placesWas = null;
 function apply(st) {
   // What JB hid is out of sight everywhere but in the Offices dialog, which lists every office.
   st.allOffices = st.offices; st.offices = shownOffices(st.offices);
@@ -342,6 +343,8 @@ function apply(st) {
   const names = Object.fromEntries(st.staff.filter((b) => b.nickname).map((b) => [b.id, b.nickname]));
   const codes = Object.fromEntries(Object.values(st.tickets ?? {}).map((t) => [t.id, t.code]));
   if (floor) { floor.setState(st); floor.setCeoScreen(ceoScreen(st.door, names), codes); }
+  // A ticket that went to another office, by JB or by its Senior, is in that office's list too, and in no other.
+  const places = placesOf(st.tickets); if (places !== placesWas) { if (placesWas != null) loadTickets(); placesWas = places; }
   followStep();
   if (app.selected?.startsWith('hand-') && !(st.hand ?? []).some((h) => `hand-${h.pid}` === app.selected)) release();
   renderBrand(); renderViews(); door.render(); TABS[tab].render(); offices.render(); landed(st); needsYou(st);
@@ -349,7 +352,8 @@ function apply(st) {
   if (app.ticketId) { const k = JSON.stringify([st.tickets?.[app.ticketId], st.queue, st.room]); if (k !== footKey) { footKey = k; detail.render(); } }
 }
 
-async function loadTickets() { const r = await get('/api/tickets'); if (r.ok) { app.setTickets(r.data); if (app.ticketId) detail.render(); } }
+let listRead = 0; // an answer that comes in after a later one was asked for is an older list
+async function loadTickets() { const mine = ++listRead; const r = await get('/api/tickets'); if (r.ok && mine === listRead) { app.setTickets(r.data); if (app.ticketId) detail.render(); } }
 async function loadLimits() { const r = await get('/api/limits'); if (r.ok) app.setLimits(r.data, true); }
 
 events((e) => {

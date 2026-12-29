@@ -25,6 +25,7 @@ export function heldBack(t, state) {
 export function waitsFor(bot, t, state) {
   if (!bot || !t || bot.status === 'working') return null;
   const staff = state?.staff ?? []; const code = t.code ?? 'the ticket';
+  if (t.stage === 'built' && t.land?.card) { const d = (state?.door ?? []).find((x) => x.id === t.land.card); return { chip: 'Waits for you', text: d?.ask?.need || `${code} waits for your review.`, door: t.land.card }; }
   if (t.waiting?.jb) return { chip: 'You have it', text: `You took ${code} yourself. The bots go on when you give it back.` };
   if (t.waiting?.door || t.waiting?.hold) { const d = (state?.door ?? []).find((x) => x.id === t.waiting.door); return { chip: 'Waits for you', text: d?.ask?.need || d?.question || `${code} needs your answer.`, door: t.waiting.door ?? null }; }
   const cur = t.turn ? staff.find((b) => b.id === t.turn.bot) : null;

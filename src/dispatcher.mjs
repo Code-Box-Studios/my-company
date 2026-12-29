@@ -15,7 +15,7 @@ import { STEPS, nextMove, placeTicket, aboutOf } from './stages.mjs';
 import { inputsOf, snapshotOf, judgedOn, changedIn, lastVerdict } from './sessions.mjs';
 import { INSTRUCTIONS_MAX, brief, seatBrief, whileWorking } from './briefs.mjs';
 import { readFacts, ticketDir, FILES, clear, sha, readCapped, carryPapers } from './handoff.mjs';
-import { askFor, actOf, saidOf, upgraded, whyFailed, ACCEPT_WORK, CARD, KEEP_PLAN, TAKE_PICTURES } from './asks.mjs';
+import { ASIDE, askFor, actOf, saidOf, upgraded, whyFailed, ACCEPT_WORK, CARD, KEEP_PLAN, TAKE_PICTURES } from './asks.mjs';
 import { wordsFor, answerFor } from './words.mjs';
 import { team, teamFor, settings, bot as staffBot, nameOf, writable } from './staff.mjs';
 import { setStatus, owned } from './status.mjs';
@@ -92,8 +92,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
 
   // A blocking item at the CEO door, and the ticket waits behind it. The card says what JB is asked, why, what each
   // answer does and which one is recommended (src/asks.mjs).
-  async function toDoor(t, kind, question, { choices = null, bot = null, step = null, facts = null, turn = null } = {}) {
-    const card = askFor({ kind, question, choices, step, facts, turn, who: whoOf(bot) });
+  async function toDoor(t, kind, question, { choices = null, bot = null, step = null, facts = null, turn = null, left = null } = {}) {
+    const card = askFor({ kind, question, choices, step, facts, turn, left, who: whoOf(bot) });
     const id = await raise(store, { ticket: t.id, bot, kind, question: `${t.code}: ${card.question}`, choices: card.choices, ask: card.ask, blocking: true }, now());
     // A ticket that is on hold stays behind the hold's own item: answering this one must not let it go.
     await patch(t.id, (x) => { if (!x.waiting?.hold) x.waiting = { ...(x.waiting?.jb ? { jb: true } : {}), door: id }; x.pending = null; });
@@ -158,7 +158,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
 
   // target.instructions: what JB wrote for the bots. Left out, a ticket that comes back keeps the ones it had.
   async function queue(target) {
-    const { id, code, title, repo, text, instructions } = target ?? {};
+    const { id, code, title, repo, text, instructions, list = null, placed = null } = target ?? {};
     if (!id || !code) return { ok: false, why: 'that is not a ticket' };
     if (tooLong(instructions)) return { ok: false, why: tooLong(instructions) };
     if (!repoOf({ repo })) return { ok: false, why: `no repo named ${repo} is configured` };
@@ -175,6 +175,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         // Put on again, it goes on with the bots that had it and with their conversations: they know the ticket.
         stage: 'queued', step: null, team: null, kept: old?.kept ?? null, lastTeam: old?.lastTeam ?? null, rounds: {}, asks: 0, failures: 0, returnTo: null, sessions: here?.sessions ?? {}, attempts: {}, turn: null, waiting: null, pending: null,
         returning: null, reworkNote: null, reworkBy: null, why: null, queuedAt: now(), costUsd: 0,
+        list: list ?? old?.list ?? null, placed, // the ClickUp list it is on, and who chose the repository: 'JB', 'bots', or null when there was no choice
         noPictures: old?.noPictures ?? null, // JB said it about the ticket
         ...(here?.land?.writing || here?.land?.state === 'away' ? { land: here.land } : {}), // what was sent, and the address it was read at, stay known
         instructions: instructions === undefined ? old?.instructions ?? null : instructionsOf(instructions),
@@ -189,39 +190,60 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   // ---------- a ticket goes to another repository ----------
 
   const MOVING = 'it goes to another repository'; const movingNow = new Set();
-  // Where a ticket may go from the repository it is in: the bots work there too, and take tickets of the same list.
-  const others = (t) => { const lists = new Set((repoOf(t)?.clickupLists ?? []).map(String)); return staffedRepos(cfg).filter((r) => r.name !== t.repo && (r.clickupLists ?? []).some((l) => lists.has(String(l)))); };
-  // A Senior sends a ticket on once. After that JB is asked, so that two repositories never pass it to each other.
-  const mayGo = (t) => (t.moved && !t.answer ? [] : others(t));
+  // Where a ticket may go from the repository it is in: the bots work there too, and take tickets of the ClickUp list it is
+  // on, by the last reading of JB's list, else by what was read when he gave it to them.
+  const listOf = (t) => String(store.get().listener?.rows?.find((r) => r.id === t.id)?.listId ?? t.list ?? '');
+  const others = (t) => { const list = listOf(t); return list ? staffedRepos(cfg).filter((r) => r.name !== t.repo && (r.clickupLists ?? []).map(String).includes(list)) : []; };
+  // A Senior sends a ticket on once, so that two repositories never pass it to each other, and never out of the one JB
+  // chose himself. In both cases it asks JB, and goes by his answer.
+  const mayGo = (t) => ((t.moved || t.placed === 'JB') && !t.answer ? [] : others(t));
+  // Where a ticket begins when JB leaves that to the bots: where they had it, else where a branch of it is, else in the
+  // first. Its Senior reads the code before anything is written, and takes it to the right one. repos: those of its list.
+  function homeOf(id, code, repos) {
+    const had = repos.find((r) => r.name === tk(id)?.repo); if (had) return had;
+    const at = (found) => repos.find((r) => { try { const b = git.findBranch(r.path, code); return Boolean(b) && found(b); } catch (e) { log(e); return false; } });
+    return at((b) => b === 'ambiguous' || b.local) ?? at(() => true) ?? repos[0];
+  }
   // The ticket as it begins in the other repository: the same bots, with what JB said and his instructions. What
   // belongs to the folder it had (branch, commits, conversations, verdicts) stays there, on this PC.
   const elsewhere = (t, { repo, by, why }) => ({
     id: t.id, code: t.code, title: t.title, repo, text: t.text, branch: null, worktree: null, base: null,
     stage: t.team == null ? 'queued' : 'setup', step: null, team: t.team ?? null, kept: t.kept ?? null, lastTeam: t.lastTeam ?? null, rounds: {}, asks: 0, failures: 0, returnTo: null, sessions: {}, attempts: {}, turn: null, waiting: null, pending: null,
-    returning: null, reworkNote: null, reworkBy: null, why: null, queuedAt: t.queuedAt ?? now(), startedAt: t.startedAt ?? null, costUsd: t.costUsd ?? 0, noPictures: t.noPictures ?? null, instructions: t.instructions ?? null, clickupStatus: t.clickupStatus ?? null, ...(t.team == null ? {} : { contextDue: 'setup' }),
+    returning: null, reworkNote: null, reworkBy: null, why: null, queuedAt: t.queuedAt ?? now(), startedAt: t.startedAt ?? null, costUsd: t.costUsd ?? 0, noPictures: t.noPictures ?? null, list: t.list ?? null, placed: t.placed ?? null, instructions: t.instructions ?? null, clickupStatus: t.clickupStatus ?? null, ...(t.team == null ? {} : { contextDue: 'setup' }),
     moved: { from: t.repo, by, why: why || null, at: now(), folder: t.worktree ?? null },
   });
-  const unmovable = (t, name) => (!t?.code || !OPEN.includes(t.stage) ? 'the bots do not have that ticket' : t.repo === name ? `the ticket is in ${name} already` : !others(t).some((r) => r.name === name) ? `the bots do not take a ticket of this list to ${name}`
+  const unmovable = (t, name) => (!t?.code || !OPEN.includes(t.stage) ? 'the bots do not have that ticket' : t.moveTo ? `the ticket is on its way to ${t.moveTo.repo}` : t.repo === name ? `the ticket is in ${name} already` : !others(t).some((r) => r.name === name) ? `the bots do not take a ticket of this list to ${name}`
     : t.waiting?.hold ? 'the ticket is on hold: answer that in "Needs you" first' : t.waiting?.jb ? 'you have the ticket in your own terminal: give it back first'
       : t.returning || t.reworkNote || t.land || t.merged ? `finished work of this ticket belongs to ${t.repo}` : null);
-  // The one update that moves it. moveTo was written before anything was stopped, so a start after a stop finds it.
-  async function finishMove(id) {
-    let went = null;
+  // The one update that moves it. moveTo was written before anything was stopped, so a start after a stop finds it. What
+  // JB did since then counts for more: a card he answered with "Drop it", a hold, a ticket that has left the bots.
+  // of: only this very move. → { out: 'moved' | 'later' (a turn is not taken in yet) } | { out: 'stays', why }
+  async function finishMove(id, of = null) {
+    let went = null; let r = null;
     await store.update((st) => {
-      const x = st.tickets[id]; const to = x?.moveTo; if (!to || x.turn) return; const next = elsewhere(x, to);
+      const x = st.tickets[id]; const to = x?.moveTo; went = null; r = { out: 'stays', why: x?.waiting?.hold ? 'the ticket was put on hold' : 'the bots do not have it any more' }; if (!to || (of && to.id !== of)) return;
+      if (x.turn) { r = { out: 'later' }; return; }
+      const card = (st.door ?? []).find((d) => d.id === x.waiting?.door); const dropped = card?.answer && DROP.has(card.answer.choice) && card.kind !== 'question';
+      const why = !OPEN.includes(x.stage) ? 'the bots do not have it any more' : x.waiting?.jb ? 'you have the ticket in your own terminal' : x.waiting?.hold && x.waiting.hold !== MOVING ? 'the ticket was put on hold' : dropped ? 'you dropped the ticket'
+        : !others(x).some((y) => y.name === to.repo) ? `the bots do not take a ticket of this list to ${to.repo}` : null;
+      if (why) { delete x.moveTo; if (x.waiting?.hold === MOVING) x.waiting = x.waiting.door ? { door: x.waiting.door } : null; r = { out: 'stays', why }; return; }
+      const next = elsewhere(x, to);
       for (const d of st.door ?? []) if (d.ticket === id && d.blocking && !d.answer) d.answer = { text: null, choice: null, at: now(), gone: 'the ticket went to another repository' };
-      for (const k of Object.keys(x)) delete x[k]; Object.assign(x, next); went = to;
+      for (const k of Object.keys(x)) delete x[k]; Object.assign(x, next); went = to; r = { out: 'moved' };
     });
-    if (went) { record('moved', { ticket: id, repo: went.repo, by: went.by }); emit({ type: 'ticket', id }); again(); }
-    return Boolean(went);
+    if (went) record('moved', { ticket: id, repo: went.repo, by: went.by });
+    if (went || r.out === 'stays') { emit({ type: 'ticket', id }); again(); }
+    return r;
   }
-  // JB moves it: a bot that works on it is stopped first. → { ok: true, repo } | { ok: false, why }
+  // JB moves it: a bot that works on it is stopped first. The move and the hold are one update in the ticket's own line,
+  // so that a second move, a hold and a take-over find it there. → { ok: true, repo } | { ok: false, why }
   async function move(id, name) {
-    let why = null; const to = { repo: name, by: 'JB', why: null };
-    await store.update((st) => { const x = st.tickets[id]; why = unmovable(x, name); if (!why) x.moveTo = to; }); if (why) return { ok: false, why };
-    movingNow.add(id);
-    try { for (const a of await admission.holdTicket(id, MOVING)) await stopOne(a); await jobs.get(id); await kick(id); } finally { movingNow.delete(id); } // what the stopped turn left is taken in first
-    await finishMove(id); return { ok: true, repo: name }; // a turn that is not taken in yet: unit() moves the ticket after it
+    let why = null; const to = { id: crypto.randomUUID(), repo: name, by: 'JB', why: null };
+    const attempts = await admission.holdTicket(id, MOVING, (x) => { why = unmovable(x, name); if (why) return false; x.moveTo = to; movingNow.add(id); return true; }); if (why) return { ok: false, why };
+    try {
+      for (const a of attempts) await stopOne(a); await jobs.get(id); await kick(id); // what the stopped turn left is taken in first
+      const r = await finishMove(id, to.id); return r.out === 'stays' ? { ok: false, why: r.why } : { ok: true, repo: name }; // 'later': unit() moves the ticket after that turn
+    } finally { movingNow.delete(id); }
   }
 
   // JB writes, changes or removes his instructions for a ticket the bots have. Every brief from now on carries
@@ -285,9 +307,9 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   // why: a sentence for JB, when it was not he who paused.
   async function pause(on, why = null) { await store.update((st) => { st.paused = Boolean(on); st.pausedWhy = on && typeof why === 'string' && why.trim() ? why.trim() : null; }); emit({ type: 'paused', on: Boolean(on) }); if (!on) again(); }
 
-  // The ticket is merged to development: its bots are free of it. They stay the ones that take it if it comes back
-  // and they are free then (`lastTeam`).
-  async function release(id, why = 'merged to development') {
+  // The ticket is merged into development and with QA: its bots are free of it, and take the next one. They stay the ones
+  // that take it if it comes back and they are free then (`lastTeam`).
+  async function release(id, why = 'merged into development and ready for qa') {
     let done = false;
     await store.update((st) => { const t = st.tickets[id]; if (!t || t.kept == null || t.team != null || t.stage !== 'built') return; t.kept = null; t.releasedAt = now(); done = true; });
     if (done) { record('released', { ticket: id, why }); emit({ type: 'ticket', id }); again(); }
@@ -299,6 +321,9 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   // that reason and takes no team: its Setup would only fail, and the team is free for a repository that lacks
   // nothing.
   async function assignTeams() {
+    // A move that was written down for a ticket no team has yet, when the company stopped in the middle of it: it is done
+    // first, because what stops a ticket in the repository it leaves says nothing about the one it goes to.
+    for (const t of Object.values(store.get().tickets)) if (t.moveTo && t.team == null && !movingNow.has(t.id)) await finishMove(t.id);
     const given = []; const stops = new Map();
     const stopOf = (t) => { if (!stops.has(t.repo)) { let s = null; try { s = blockers(t.repo)[0] ?? null; } catch (e) { log(e); } stops.set(t.repo, s); } return stops.get(t.repo); };
     await store.update((st) => {
@@ -345,16 +370,17 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const gate = gated(t);
     let made;
     try {
-      made = await inRepo(repo.name, () => git.setupWorktree(repo, { code: t.code, title: t.title, replace: Boolean(t.replace) }, {
+      made = await inRepo(repo.name, () => git.setupWorktree(repo, { code: t.code, title: t.title, replace: Boolean(t.replace), aside: Boolean(t.aside) }, {
         stateDir: cfg.stateDir, sandboxed: gate.run, tools: cfg.tools,
         recorded: (wt) => store.get().worktrees?.[wt] ?? null,
         record: (wt, key) => store.update((st) => { st.worktrees = { ...st.worktrees, [wt]: { depsKey: key, ticket: t.id, at: now() } }; }),
       }));
     } catch (e) { made = { ok: false, why: `Setup broke: ${e?.message ?? e}` }; }
+    if (t.aside) await patch(t.id, (x) => { x.aside = false; }); // his press counts for what he was shown, once
     if (onHold(t.id)) return { out: 'wait' };
     if (!made.ok) {
       if (gate.state.busy) return { out: await pend(t.id, 'setup', gate.state.busy) };
-      return { out: await toDoor(t, 'setup', `Setup failed: ${made.why}`, { choices: made.choices ?? ['Try again', 'Drop it'] }) };
+      return { out: await toDoor(t, 'setup', `Setup failed: ${made.why}`, { choices: made.choices ?? ['Try again', 'Drop it'], left: made.left ?? null }) };
     }
     await patch(t.id, (x) => { x.worktree = made.worktree; x.branch = made.branch; x.base = made.base; x.replace = false; });
     return { made };
@@ -610,7 +636,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         code: t.code, title: as.title, ticketText: as.text, worktree: wt, repoName: repo.name, memoryPreamble: memory?.preamble(repo) ?? '', attempt, planSha: planShaAtStart, head: headAtStart, base: t.base,
         round: step === 'revise-plan' ? t.rounds?.plan : step === 'correct' ? t.rounds?.code : t.rounds?.check, reworkNote: step === 'plan' ? t.reworkNote : null, reworkBy: t.reworkBy ?? null, run: repo.run, role,
         answer: jb.answer, words: jb.words, question: t.question ?? null, answered: Boolean(t.answered), messages: messages.map((m) => m.text), nickname: nameOf(store.get(), b.id), clickupDir, instructions: as.instructions?.text ?? null,
-        moved: t.moved ?? null, ahead: aheadOf(t), others: mayGo(t).map((r) => ({ name: r.name, about: r.about ?? null })),
+        moved: t.moved ?? null, ahead: aheadOf(t), others: others(t).map((r) => ({ name: r.name, about: r.about ?? null })), mayGo: mayGo(t).length > 0, placed: t.placed ?? null,
         again: judges && resume ? { changed: changedIn(sess.inputs, inputs) } : null, before, cut: Boolean(t.cut) && !due, lastTry: t.failures && !due ? t.lastTry ?? null : null, noPictures: Boolean(tk(t.id)?.noPictures) || (Boolean(headAtStart) && t.taken?.pictures === headAtStart),
       });
       const turn = runner.startTurn({
@@ -780,8 +806,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     };
 
     // The Senior found that the code is in another repository the company works in: the ticket goes there by itself.
-    const to = plans && receipt.ok && facts.result?.result === 'blocked' && mayGo(t).some((r) => r.name === facts.result.repository) && !unmovable(t, facts.result.repository) ? { repo: facts.result.repository, by: t.turn.bot, why: facts.result.why } : null;
-    if (to) { await settle((x, st) => { common(x, st); x.moveTo = to; }); await finishMove(t.id); return 'again'; }
+    const to = plans && receipt.ok && facts.result?.result === 'blocked' && mayGo(t).some((r) => r.name === facts.result.repository) && !unmovable(t, facts.result.repository) ? { id: crypto.randomUUID(), repo: facts.result.repository, by: t.turn.bot, why: facts.result.why } : null;
+    if (to) { await settle((x, st) => { common(x, st); if (!x.waiting?.hold && !x.waiting?.jb) x.moveTo = to; }); await finishMove(t.id, to.id); return 'again'; }
 
     if (move.escalate) {
       const question = move.escalate.question;
@@ -875,7 +901,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         // JB's word goes to the Senior, and the rounds start again.
         if (x.step === 'review-plan') { x.step = 'revise-plan'; x.rounds = { ...x.rounds, plan: 0 }; } else if (x.step === 'double-check') { x.step = 'fix-instructions'; x.rounds = { ...x.rounds, check: 0 }; }
         x.failures = 0; x.answer = answerOf(said);
-      } else if (item.kind === 'setup') { if (choice === REPLACE) x.replace = true; }
+      } else if (item.kind === 'setup') { if (choice === REPLACE || (choice === ASIDE && item.ask?.own)) x.replace = true; if (choice === ASIDE) x.aside = true; }
       else if (item.kind === 'status') { if (choice === 'I moved it myself' && x.stage === 'finish') { x.builtAt = now(); built(st, x, tip); } }
       // every other kind is a hold: the answer lets the ticket go on from where it stood
     });
@@ -987,7 +1013,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const when = (t) => t.turn?.startedAt ?? t.builtAt ?? t.returnedAt ?? t.queuedAt ?? 0;
     const day = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
     const stateOf = (t) => (t.team != null ? `It is in work now: ${t.step ?? t.stage}${t.waiting?.door ? ', and it waits for JB at his door' : t.waiting?.jb ? ', and JB has taken it over' : ''}.`
-      : t.stage === 'built' ? `Its work was finished${t.builtAt ? ` on ${day(t.builtAt)}` : ''}. ${t.kept != null ? 'It waits for JB\'s review and the merge to development, and your team keeps it until then.' : 'It left your team: it is merged to development.'}`
+      : t.stage === 'built' ? `Its work was finished${t.builtAt ? ` on ${day(t.builtAt)}` : ''}. ${t.kept != null ? `${t.land?.state === 'done' ? 'It is merged into development' : 'It waits for JB\'s review and the merge into development'}, and your team keeps it until ClickUp shows it as ready for qa.` : 'It left your team: it is merged into development and with QA.'}`
       : t.stage === 'dropped' ? 'JB dropped it.' : 'It waits in the queue for your team.');
     const reportOf = (t) => {
       if (!role || !t.worktree || !t.code) return '';
@@ -1102,7 +1128,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   // The ticket is taken out of the bots' hands: whatever runs for it is stopped, nothing new starts, and JB decides.
   async function hold(ticketId, { kind, question, choices = null } = {}) {
     if (!tk(ticketId)?.code) return { ok: false, why: 'the company does not have that ticket' };
-    const attempts = await admission.holdTicket(ticketId, kind ?? 'held'); // from here on nothing of the ticket is admitted
+    // From here on nothing of the ticket is admitted. A move that is under way gives way.
+    const attempts = await admission.holdTicket(ticketId, kind ?? 'held', (x) => { if (!x.code) return false; delete x.moveTo; return true; }); if (!attempts) return { ok: false, why: 'the company does not have that ticket' };
     for (const a of attempts) await stopOne(a);
     let id = null; // the card and the wait are written together, and neither for a ticket JB dropped meanwhile
     await patch(ticketId, (x, st) => {
@@ -1122,8 +1149,8 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   async function takeOver(ticketId) {
     const t = tk(ticketId);
     if (!t?.code || t.team == null || !t.worktree) return { ok: false, why: 'no team is working on that ticket' };
-    if (t.waiting?.hold) return { ok: false, why: 'the ticket is on hold: answer that at the door first' };
-    const attempts = await admission.holdTicket(ticketId, 'JB has taken it over');
+    let why = null; const attempts = await admission.holdTicket(ticketId, 'JB has taken it over', (x) => { why = x.moveTo ? `the ticket is on its way to ${x.moveTo.repo}` : x.waiting?.hold ? 'the ticket is on hold: answer that at the door first' : x.team == null ? 'no team is working on that ticket' : null; return !why; });
+    if (why) return { ok: false, why };
     for (const a of attempts) await stopOne(a);
     await patch(ticketId, (x) => { x.waiting = { ...(x.waiting?.door ? { door: x.waiting.door } : {}), jb: true }; x.pending = null; });
     record('take-over', { ticket: ticketId, stopped: attempts.length });
@@ -1198,6 +1225,10 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         t.waiting = heldBy(st, t, t.waiting.hold, raiseIn(st, { ticket: id, bot: null, kind: t.waiting.hold, question: `${t.code ?? id}: Its bots were stopped just before the company restarted. Go on with it?`, choices: ['Carry on with it', 'Drop it'], blocking: true }, now()));
       }
     });
+    // A setup card from before such cards took JB's words: the setup runs again and asks anew, with all it has to show.
+    await store.update((st) => {
+      for (const d of st.door ?? []) { const t = d.ticket ? st.tickets[d.ticket] : null; if (d.kind !== 'setup' || !d.blocking || d.answer || d.ask?.box || t?.stage !== 'setup' || t.waiting?.door !== d.id || t.waiting.hold || t.waiting.jb) continue; d.answer = { text: null, choice: null, at: now(), gone: 'the setup runs again' }; t.waiting = null; }
+    });
     // What waits at the door with no card, or with one of an older form, gets its card now, with its own words kept.
     for (const d of store.get().door ?? []) {
       const t = d.ticket ? store.get().tickets[d.ticket] : null; if (d.ask?.v === CARD || !d.blocking || !t?.worktree || !fs.existsSync(t.worktree)) continue;
@@ -1226,7 +1257,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   }
 
   return {
-    tick, recover, ready: () => ready, queue, unqueue, move, instruct, pause, hold, rework, replace, release,
+    tick, recover, ready: () => ready, queue, unqueue, move, homeOf, instruct, pause, hold, rework, replace, release,
     // The proof of a finished ticket whose files are still there, for one that was built before proofs were kept.
     prove: (id) => { const t = tk(id); if (!t?.worktree || t.team != null || t.turn) return null; try { return proof.keepProof(t, factsOf(t)); } catch (e) { log(e); return null; } },
     // for chat (src/chat.mjs)

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { plays, cleanupWorlds } from './helpers/world.mjs';
-import { rig, id, MERGE, BACK, MINE } from './helpers/landing-rig.mjs';
+import { listen, rig, id, MERGE, BACK, MINE } from './helpers/landing-rig.mjs';
 import { git } from './helpers/repo.mjs';
 import { whyNot } from '../src/landing.mjs';
 import { answer, open } from '../src/door.mjs';
@@ -102,7 +102,15 @@ test('a commit made by hand after the card: the press does not count for it', as
 test('a problem takes the merge away from the card', async () => {
   const w = await rig(); const t = await w.build(); fs.writeFileSync(path.join(t.worktree, 'x.pem'), 'x\n'); git(t.worktree, 'add', '-f', 'x.pem'); git(t.worktree, 'commit', '-q', '-m', 'oops'); await w.listed(); await w.rest(); const c = w.card(); assert.deepEqual(c.choices, [BACK, MINE]); assert.match(c.ask.lines[0], /x\.pem/); await assert.rejects(() => answer(w.store, c.id, { choice: MERGE }));
 });
-test('ClickUp says ready for qa and nothing is merged: nobody is freed', async () => { const w = await rig(); await w.build(); const { listenOnce } = await import('../src/listener.mjs'); w.cu.tasks.t1.status = 'ready for qa'; await listenOnce({ store: w.store, clickup: w.clickup, dispatcher: w.d, cfg: w.cfg }); await w.rest(); assert.equal(w.t().kept, 1); await w.press(MERGE); assert.equal(w.t().kept, null); });
+test('ClickUp says ready for qa and nothing is merged: nobody is freed', async () => { const w = await rig(); await w.build(); await listen(w, 'ready for qa'); assert.equal(w.t().kept, 1); await w.press(MERGE); assert.equal(w.t().kept, null); });
+test('merged, and not yet ready for qa: its bots stay on it until ClickUp says so', async () => {
+  const w = await rig(); await w.shows('dev review'); await w.build(); await w.press(MERGE); assert.deepEqual([w.t().land.state, w.t().kept, w.t().releasedAt ?? null, w.cards().length], ['done', 1, null, 0]);
+  await listen(w, 'dev review'); assert.equal(w.t().kept, 1); await listen(w, 'ready for qa'); assert.equal(w.t().kept, null); assert.ok(w.t().releasedAt);
+});
+test('JB lets the bots go: they take the next ticket, and the card of the first one still works', async () => {
+  const w = await rig(); await w.build(); const c = w.card(); assert.equal((await w.d.release('t1', 'x')).ok, true); await w.rest(); assert.equal(w.card().id, c.id); await w.build('t2'); assert.equal(w.t('t2').kept, 1);
+  await w.say(MERGE, null, w.cards().find((d) => d.ticket === 't1')); await w.rest(); assert.deepEqual([w.t('t1').land.state, w.merges(), w.t('t1').kept, w.t('t2').kept], ['done', 1, null, 1]);
+});
 test('the server refuses, and development keeps moving', async () => {
   const w = await rig(); const t = await w.build(); const hookFile = path.join(w.r.remote, 'hooks', 'pre-receive'); fs.writeFileSync(hookFile, '#!/bin/sh\necho "closed until Monday" >&2\nexit 1\n', { mode: 0o755 }); await w.press(MERGE); assert.match(w.card().ask.why, /closed until Monday/); assert.equal(w.ref(t.branch), null); fs.rmSync(hookFile);
   await w.press('Try again'); let n = 0; w.hook.fn = (a) => { if (a[0] === 'commit-tree') { n += 1; w.theirs(`m${n}.txt`, 'x\n'); } return null; }; await w.press(MERGE); assert.equal(n, 3); assert.match(w.card().ask.why, /moved 3 times/); assert.equal(w.merges(), 0); w.hook.fn = null; await w.press('Try again'); await w.press(MERGE); assert.equal(w.merges(), 1);
