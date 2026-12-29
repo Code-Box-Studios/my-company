@@ -1,12 +1,12 @@
-# JB reviews a finished ticket, and the company merges it into development (v1)
+# JB reviews a finished ticket, and the company merges it into development (v2)
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A finished ticket stands in "Needs you" with everything JB needs to judge it, and his one press publishes the branch and merges it into `development`.
 
-**Architecture:** The merge is made with `git merge-tree` and `git commit-tree`, so no folder is checked out and JB's own `development` worktree is never touched. A new module `src/landing.mjs` owns a finished ticket from "look at it" to "it is in development"; the Dispatcher only starts it and is told when the ticket is merged. One function pushes, behind one guard, and nothing else in the company can.
+**Architecture:** The merge is made with `git merge-tree` and `git commit-tree`, so no folder is checked out. `src/landing.mjs` owns a finished ticket from "look at it" to "it is in development". Every write to GitHub passes one function, and that function asks the state for permission in the same update that records what it is about to write.
 
-**Tech Stack:** Node.js 24, ES modules, `node:test`, no dependencies, git 2.38 or newer.
+**Tech Stack:** Node.js 24, ES modules, `node:test`, no dependencies, git 2.41 or newer (`--attr-source`).
 
 **Spec:** `docs/superpowers/specs/2026-12-29-bot-company-design.md` (stages "CEO review", "Publish branch", "Into development"; "The keys").
 
@@ -15,112 +15,152 @@ JB's words (2026-12-29):
 - "i will allow them to merge and push in development and qa but never on main or production branches"
 - "i will also allow the push of new branches"
 - "where do i approve the merge? i dont see it in the Needs you panel"
+- "the ticket that is done implementation. I dont know where to view and review and to approve to be pushed the remote branch and merge to development"
 
 ## Global constraints
 
-- Nothing leaves the PC before JB pressed "Merge into development" on the card of that ticket. His press counts for the commit the card names.
-- Only `development` and the ticket's own recorded branch can be pushed. `main`, `master`, `qa` and everything that starts with `production` are refused in code; no setting widens this.
-- Never a force push, never a delete, no tags.
-- What conflicted is shown to JB before anything goes into `development`. In this plan a conflict is never solved by the company.
-- JB's checkouts, his local `development` branch and his worktrees are not changed. Only `refs/remotes/origin/*` moves.
+- Nothing leaves the PC before JB pressed "Merge into development" on that ticket's card. The press counts for one ticket, one repository, one address and one commit.
+- Only `development` and the ticket's own recorded branch can be written. `main`, `master`, `qa`, `HEAD`, `production*` and `release*` are refused in code; no setting widens this.
+- Every push names the tip it replaces, and that tip is an ancestor of the new one. So nothing is ever overwritten, and nobody's change in between is passed over. No delete, no tags, no submodules.
+- A conflict is never solved by the company in this plan. JB sees it.
+- JB's checkouts, his local branches and his worktrees are not changed. Only `refs/remotes/origin/*` moves.
 - Merge commits carry JB's git identity and no trailer.
-- The ClickUp status stays as it is: `dev review` is set when the double check is clean, by JB's own `clickup-task-status` rules. This closes open question 5. Open question 6 keeps its careful reading: a later commit waits for his review again.
-- Tests and the demo push only to a bare repository in a temporary folder.
+- `dev review` stays the status of a clean double check, by JB's own `clickup-task-status` rules (closes open question 5). A later commit waits for his review again (open question 6).
+- Tests and the demo write only to a bare repository in a temporary folder.
+- A repository takes part only when its config entry has `land: { url, published: [package] }`. Without it nothing changes.
 
 ## Review focus
 
-- `development` moves between JB's look and his press, or between the preview and the push.
-- The company stops after the branch was published and before `development` was pushed.
-- JB merges the branch by hand while the card is open.
-- The ticket comes back (QA, a chat, a new commit) while its card is open or his press is being carried out.
-- A branch that carries a secret file, or a package linked to a folder on this PC.
+- `development` moves between JB's look and his press, or between the last check and the push, also to a commit the ticket branch already holds.
+- The company stops after the branch was published and before `development` was pushed, or before it heard the answer of a push.
+- JB merges by hand while the card is open.
+- The ticket comes back, is paused, or is given to somebody else while his press is being carried out.
+- A branch whose history holds a secret file that its last commit no longer has.
 
 ---
 
-### Task 1: The merge and the only push
+### Task 1: Git the company can trust
 
-**Files:** Create `src/merge.mjs`; Test `test/merge.test.mjs`
+**Files:** Create `src/merge.mjs`; Modify `src/config.mjs` (`land`); Test `test/merge.test.mjs`, `test/config.test.mjs`
 
-**Interfaces — produces** (all async, `spawn` not `spawnSync`, hooks off, `GIT_TERMINAL_PROMPT=0`, ssh in batch mode, 120 s limit):
-- `fetchTips(repo, branch) → { ok, development, remote }`: fetches `development` and, when it exists on the remote, the ticket branch, into `refs/remotes/origin/*` only. `remote` is the published tip or null. `{ ok: false, why, offline }` when GitHub cannot be reached.
-- `preview(repo, { tip, development }) → { ok, clean, tree, conflicts: [file] }`: `git merge-tree --write-tree --name-only --no-messages <development> <tip>`; exit 0 is clean, 1 is a conflict, anything else is an error.
-- `isIn(repo, sha, target) → boolean`: `merge-base --is-ancestor`.
-- `mergeCommit(repo, { tree, development, tip, branch }) → sha`: `commit-tree` with the parents `[development, tip]` in that order and the message `Merge branch '<branch>' into development`.
-- `mayPush({ name, sha, ticket, remote, parents, tip }) → null | why`: pure. For `development`: the parents are exactly `[remote, tip]` and `tip` is the commit JB confirmed. For a ticket branch: `name === ticket.branch`, it holds the ticket's code as a whole word, it is a valid ref name and none of `main`, `master`, `development`, `qa`, `HEAD`, `production*`, `release*`; `remote` is null or an ancestor of `sha`.
-- `push(repo, { name, sha, …, dry }) → { ok, rejected, why }`: asks `mayPush` first, with facts it reads itself; then `git push --porcelain --no-verify --no-follow-tags origin <sha>:refs/heads/<name>`, `--dry-run` with `dry`. `rejected` is true when the remote had moved. After a real push it reads the remote with `ls-remote` and is ok only when the tip is `sha`.
+**Interfaces — produces** (async, `spawn`, 120 s limit each):
+- `gitEnv(repo) → { env, args }`: hooks off, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0`, `GIT_SSH_COMMAND=ssh -oBatchMode=yes`, no `GIT_*` of the parent, `core.attributesFile=/dev/null`, author and committer from JB's `user.name` and `user.email`, read once before.
+- `unsafe(repo) → [setting]`: the names in the repository's own config that could change where a push goes or run a program: `url.*`, `include*`, `merge.*.driver`, `core.sshCommand`, `core.gitProxy`, `core.fsmonitor`, `credential.*`, `http.*`, `push.*`, `submodule.*`, and of `remote.origin` everything but `url` and `fetch`; also a line with `merge=` in `.git/info/attributes`. One is there: the ticket is held with "JB merges this repository by hand: its git settings have <names>". The real repository has none (looked at on 2026-12-29).
+- `address(repo, land) → { ok, url }`: the one fetch address and the one push address of `origin` are both exactly `land.url`. Every command below gets the address itself, never the name `origin`.
+- `fetchTips(repo, url, branch) → { ok, development, remote } | { ok: false, why, offline }`: only `refs/remotes/origin/development` and `refs/remotes/origin/<branch>` move; `remote` is null when the branch is not published.
+- `preview(repo, { development, tip }) → { ok, clean, tree, conflicts }`: `git --attr-source=<development> merge-tree --write-tree -z --name-only --no-messages`. The attributes come from `development`, not from the branch, so a branch cannot choose how it is merged.
+- `makeMerge(repo, { development, tip, branch }) → { ok, sha }`: runs `preview` itself and commits exactly that tree with the parents `[development, tip]` and the message `Merge branch '<branch>' into development`. A caller cannot hand in a tree.
+- `mayWrite(plan) → null | why`: pure. `plan = { ticket, repo, url, name, sha, expected, approved, parents }`. Ticket branch: `name === ticket.branch`, it holds the ticket's code as a whole word, valid ref name, none of the refused names in any case, `sha === approved`. `development`: `parents` are exactly `[expected, approved]`. In both `expected` is the tip that was fetched.
+- `write(repo, plan, { dry }) → { ok, moved, refused, why }`: asks `mayWrite` with facts it reads itself, checks that `expected` is an ancestor of `sha`, then `git push --porcelain --no-verify --no-follow-tags --recurse-submodules=no --force-with-lease=refs/heads/<name>:<expected or empty> <url> <sha>:refs/heads/<name>`. The lease makes the server compare the old tip at the moment of the update; with the ancestor check before it, a write that is not a fast-forward cannot happen. `moved`: the tip was another one. `refused`: the server said no (a rule, a right), with its words. After a write the tip is read back from the same address.
+- `tipOf(url, name) → sha | null`.
 
-- [ ] Tests on a scratch repository with a bare origin: a clean merge has the two parents in order, JB's identity and the message; the local `development` branch and its checked-out worktree are untouched; a conflict names its files and makes no commit; each refused name (`main`, `Main`, `master`, `production`, `production_uk`, `qa`, `refs/heads/main`, a branch of another ticket, `OE-10/x` for `OE-1`, an empty sha, a leading `+` or `-`); a development commit with a third parent, swapped parents or another tip is refused; a remote that moved gives `rejected` and changes nothing; a diverged ticket branch is refused; `dry` leaves the remote as it was; a repository hook that would run does not.
-- [ ] Implement, run, commit `feat: merge a ticket branch without a checkout, and one guarded push`.
+- [ ] Tests on a scratch repository with a bare origin: a clean merge has the two parents in order, JB's identity, the message and the tree of the preview; the local `development` and its worktree are untouched; a conflict names its files, also one with a line break in its name, and makes no commit; each refused name; another commit than the approved one; swapped, missing and third parents; `development` moved to another commit and to a commit the ticket branch already holds: `moved`, nothing written; the ticket branch published by somebody else in between; a fetch address and a push address that differ; a second push address; each unsafe setting; a merge driver in the global config and one in the branch's `.gitattributes`, both leave no trace; `merge=union` in the branch's attributes still gives the conflict; `dry` writes nothing; a hook does not run; a server hook that refuses gives `refused` with its words.
+- [ ] Implement, run, commit `feat: merge a ticket branch without a checkout, and one guarded way to GitHub`.
 
-### Task 2: What JB is shown
+### Task 2: What would leave the PC
 
 **Files:** Create `src/work.mjs`; Test `test/work.test.mjs`
 
-**Interfaces — produces:**
-- `workOf(repo, { base, tip }) → { commits: [subject], files: [{ name, added, removed, binary }], added, removed, problems: [text] }`, from git objects only. `--no-ext-diff --no-textconv`: an attribute in the branch runs nothing.
-- `diffOf(repo, { base, tip, file }) → { text, clipped }`, at most 60 KB a file.
-- `problems`: a file that looks like a secret or a local setting (`.env*` but not `.env.example`, `.npmrc`, `*.pem`, `*.key`, `id_*`, `.claude/settings.local.json`, anything under `.superpowers/`), and a dependency in `package.json` that starts with `link:` or `file:`. A branch with a problem cannot be merged from the card.
-- `notes`: a changed version of an `@o2healthtech/` package: "It changes the version of <name>. Whether that version is published was not checked."
+**Interfaces — produces** (git objects only, `-z`, `--no-ext-diff --no-textconv`):
+- `workOf(repo, { base, tip }) → { commits, files: [{ name, added, removed, binary }], added, removed }`.
+- `outgoing(repo, tip) → [sha]`: `rev-list <tip> --not --remotes=origin`: every commit the first push would send.
+- `problems(repo, { base, tip, tree, published }) → [text]`, looked for in **each** outgoing commit and in the merged tree:
+  - a commit that is not among `base..tip`: "It would also publish <n> commits that are not this ticket's: <subjects>."
+  - a file that looks like a secret or a local setting, in any commit, also when a later one removes it: `.env*` but not `.env.example`, `.npmrc`, `*.pem`, `*.key`, `id_*`, `.claude/settings.local.json`, anything under `.superpowers/`. Named with its commit, its contents never shown.
+  - an added line that `redact` (`src/runner/events.mjs`) would mask by one of its fixed key shapes: file and commit, not the line.
+  - a changed `package.json`, `pnpm-lock.yaml` or `pnpm-workspace.yaml`: "It changes dependencies. Whether <package> is published cannot be checked here." A package of `published` that is `link:`, `file:` or `workspace:` in the merged tree, whichever side brought it.
+- `diffOf(repo, { base, tip, file }) → { text, clipped }`, at most 60 KB.
+- A ticket with a problem cannot be merged from its card. JB can merge it by hand or send it back.
 
-- [ ] Tests: counts and names, also for a renamed, a deleted and a binary file and a name with spaces and quotes; each problem; a clipped diff; a `.gitattributes` with a textconv runs nothing.
-- [ ] Implement, run, commit `feat: read what a finished branch changes`.
+- [ ] Tests: counts and names for renamed, deleted and binary files and names with spaces, quotes and line breaks; each problem; a secret file added and removed again before the tip; a commit inherited from another local branch; a branch with `main` merged into it has no foreign commits; a link that comes from `development`; a `textconv` runs nothing.
+- [ ] Implement, run, commit `feat: read everything a finished branch would publish`.
 
-### Task 3: From finished to merged
+### Task 3: Proof that belongs to a commit
 
-**Files:** Create `src/landing.mjs`; Modify `src/dispatcher.mjs` (`runFinish`, `rework`, `bringBack`, `queue`, `tick`, `recover`), `src/asks.mjs` (`askFor` kinds `review` and `conflict`), `src/words.mjs`; Test `test/landing.test.mjs`, `test/asks.test.mjs`
+**Files:** Create `src/proof.mjs`; Modify `src/dispatcher.mjs` (`runFinish`); Test `test/proof.test.mjs`
 
-**Interfaces:**
-- `ticket.land = { state, tip, why, door, tries, nextAt } | null`, only for `stage: 'built'`. States: `look`, `ask`, `go`, `mine`, `done`.
-- `createLanding({ cfg, store, door, git, merge, work, say, release, record, emit, now }) → { tick(), stop() }`. One ticket at a time in a repository. It does nothing while the company is paused, and nothing for a repository with `land: false`.
-- `look`: the worktree is clean; `fetchTips`; already in `development` → `done`; else `preview`, `workOf`, a dry run of both pushes; then the card is raised and the state becomes `ask` in one update. A repository without `origin/development` → `land` stays null and the ticket is as today.
-- The card `review` (type `approve`, `of: { work: tip }`): "OK to merge <CODE> into development?" Why: what was checked, "<n> files, +<a> −<b>", "It merges without conflicts", whether there are screenshots, the notes of Task 2, and that the development site is updated by GitHub after the push. Options, the company's own, each with its `act`:
-  - `Merge into development` (`merge`), recommended when the check is clean for this commit. Because: "the check found nothing open", and with no screenshots of a visible change: "look at it on a screen first: there are no pictures of it". Not offered when there is a problem.
-  - `Send it back` (`back`, `words: true`): what JB writes goes to the Senior as a message on the ticket; its own team takes it, and it comes to him again when it is done. Recommended when there is a problem, with the problem as the reason.
-  - `I merge it myself` (`mine`): the company pushes nothing and watches for it.
-- The card `conflict`: "<CODE> conflicts with development. How do we go on?" with the files; `I merge it myself` recommended, `Send it back`.
-- JB's answer is taken once, in the update that changes the state: `merge` → `go` with `tip = of.work`; `mine` → `mine`; `back` → a chat message to the Senior, then as any message on a built ticket.
-- `go`, every step read from git again, so it can start over after a stop: fetch; already in → `done`; the branch's tip is not `land.tip` → `look`; `preview` again: a conflict → the conflict card; publish the branch; `mergeCommit`; push `development`; fetch and `isIn` → `done`. A push that was `rejected` starts over, at most three times in a row, then the card "failed" with the reason. GitHub out of reach: `why` is kept, tried again after 1, 2, 5, then each 15 minutes, and shown on the ticket.
-- `done`: `record('merged', { ticket, tip, merge, before })`, `release(id)`.
-- `ask` and `mine` are looked at again after each read of the ticket list: in `development` by now → the card goes and the state is `done`; another tip → the card goes and the state is `look`.
-- `rework`, `bringBack` and `queue` set `land: null` and take an open card away, in their own update. While a push of that ticket is running they wait for its end.
-- `runFinish` sets `land: { state: 'look' }`. `recover`: a built ticket that keeps a team and has no `land` gets it too, so BR-345 is asked about after the restart. A ticket whose team was already released is left alone.
-- `wordsFor` leaves out answers to `review` and `conflict`: what he wrote travels as the message.
+- `keepProof(ticket, facts) → proof`: copies the verdict, the bot's summary and the pictures newer than the commit to `<stateDir>/proof/<ticket id>/<commit>/`, once, written beside and renamed. `proof = { work, attempt, check: 'clean' | 'accepted' | 'missing', points, summary, pictures: 'taken' | 'waived' | 'not needed', names }`.
+  - `clean` only when the verdict file names this commit, the recorded attempt and "clean". `accepted`: JB took the work with open points. Anything else is `missing`.
+- `proofOf(ticketId, work)`, `pictureOf(ticketId, work, name)`: only names of the list.
+- The newest two commits of a ticket are kept; `release` leaves the last one.
 
-- [ ] Tests, each through the real Dispatcher and a bare origin: finish → card → press → both refs on the origin, `kept` null; nothing is on the origin before the press; the press counts for the commit of the card and a later commit gives a new card; `development` moved and still merges: no second question; moved and conflicts: the conflict card and nothing pushed; stopped between the two pushes, then a restart: done with one merge commit; merged by hand while the card is open: the card goes and the team is free; `Send it back` with words: the Senior gets them once, the work is checked again, a new card; a chat while the card is open; a pause between the press and the push; offline three times, then online; `land: false`; two tickets at once: two merges one after the other; an old built ticket at a restart; the same answer read twice pushes once.
+- [ ] Tests: the three kinds of check and of pictures; a later turn that replaces verdict and pictures changes nothing in the copy; a link in the pictures folder is not followed; a stop in the middle leaves no half proof.
+- [ ] Implement, run, commit `feat: keep the proof of a finished commit`.
+
+### Task 4: From finished to merged
+
+**Files:** Create `src/landing.mjs`; Modify `src/dispatcher.mjs` (`runFinish`, `unit`, `rework`, `queue`, `tick`, `recover`), `src/listener.mjs`, `src/asks.mjs` (kinds `review`, `conflict`, `held`), `src/words.mjs`; Test `test/landing.test.mjs`, `test/listener.test.mjs`, `test/asks.test.mjs`
+
+**State:** `ticket.land = { gen, state, tip, card, why, tries, nextAt, writing } | null`. `gen` is new each time the state goes back to `look`. States: `look`, `ask`, `go`, `mine`, `done`. `writing = { name, sha, expected }` is there exactly while a write may be on its way.
+
+**One way to `built`.** `built(st, x)` is used by `runFinish`, by the return of a talk that changed nothing, and by `unqueue`. The branch's tip is `land.tip` and the card is open: both stay. Otherwise `land` becomes a new `look` and an old card goes. So a talk without changes never loses the card.
+
+**One gate for each write.** `begin(id, gen, plan)` is one state update that says yes only when: the company is not paused; the ticket is `built`, no hold and no wait on it; `land.gen` and `land.tip` are those of the job; the state is `go`; JB's answer on that card is "merge" for that tip; and ClickUp was read after the press and says the ticket is still JB's and not paused, moved back or closed (`whyStop`). It sets `land.writing` in the same update. `rework`, `queue` and a chat for that ticket wait while `writing` is set. `end(id, gen, result)` clears it.
+- A start with `writing` set asks the server for the tip first: it is `sha`, the write happened; it is `expected`, it did not; anything else, `look`. Knowing that a write happened never permits the next one: that passes `begin` again.
+
+**Steps** (`createLanding({...}) → { tick(), stop() }`; one ticket at a time in a repository):
+- `look`: clean worktree, `unsafe`, `address`, `fetchTips`; in `development` already: `done`; else `preview`, `workOf`, `problems`, `proofOf`. Then the card and `ask` in one update.
+- The card `review`, `of: { work: tip, gen }`: "OK to merge <CODE> into development?" Why, one line each: the check ("clean", "you took it with <n> open points", "there is no proof of a check for this commit"), "<n> files, +<a> −<b>", screenshots taken, left out by you, or not needed, "It merges without conflicts", and "GitHub updates the development site after this". Options:
+  - `Merge into development` (`merge`): recommended with a clean check. With a visible change and no pictures the reason says: "look at it on a screen first". Not there when there is a problem.
+  - `Send it back` (`back`, needs words): `rework(id, words)`: the ticket returns to its own team with his words, goes through plan, code and check, and comes to him as a new card. Recommended with a problem.
+  - `I merge it myself` (`mine`).
+- The card `conflict`: "<CODE> conflicts with development in <n> files. Who merges it?" with the names; `I merge it myself` recommended, `Send it back`. The card `held`: a problem of the repository's settings or address, or the server's refusal in its own words; `Try again`, `I merge it myself`.
+- `go`: fetch; in already: `done`; another tip: `look`; `preview`: a conflict: the conflict card; `problems` again; publish the branch when it is not there; `makeMerge`; write `development`; fetch; `in`: `done`. `moved` starts over, at most three times in a row, then `held`. GitHub out of reach: `why`, and again after 1, 2, 5, then every 15 minutes.
+- `done` is one update: `state: 'done'`, `kept: null`, `releasedAt`, and the record `merged` with tip and merge commit when the company made it. There is no moment in which one is true without the other.
+- `ask`, `mine`, `held` and `conflict` are looked at again after each read of the ticket list.
+- **Release:** for a repository with `land`, only the ancestry in `origin/development` ends a ticket. `listener.mjs` keeps its rule by ClickUp status for the others.
+- A start gives a built ticket that keeps a team and has no `land` a `look`. So BR-345 is asked about. A released one is left alone.
+- `wordsFor` leaves out answers to these three cards.
+
+- [ ] Tests through the real Dispatcher and a bare origin: finish, card, press, both refs, the team free; nothing on the origin before the press; the press counts for its commit; `development` moved and still clean: no second question; moved into a conflict; a stop at each of: after the press, `writing` set and not sent, sent and not heard, between the two writes, after the last write: one merge commit each time and one release; merged by hand during `ask`, `mine` and `go`; between the two writes each of: a pause, a hold, a reassignment in ClickUp, a rework, a new card: the second write does not happen; a talk that changes nothing keeps the card, also after a restart; a talk that changes the code brings a check and a new card; `Send it back` with words; a status "ready for qa" without a merge frees nobody; offline, then online; a refusal of the server; two tickets, two merges one after the other; no `land` in the config: all as today; the same answer read twice writes once.
 - [ ] Implement, run, commit `feat: a finished ticket waits for JB's review and is merged into development on his word`.
 
-### Task 4: The server
+### Task 5: The server
 
 **Files:** Modify `src/server.mjs`; Test `test/server.test.mjs`
 
-- `papersOf` for `review` and `conflict`: `{ title: 'What was done', points: commits }`, `{ title: 'What the check says', text }`, `{ title: 'Pictures', pictures: [name] }` or a line that there are none and why, `{ title: 'What changed', files: [{ name, added, removed }] }`. All for `of.work`, not for what the folder holds now.
-- `GET /api/ticket/diff?id=&file=&work=` → `{ text, clipped }`: only for the commit of the open card and a file of its list.
-- `POST /api/door/answer`: an option with `words: true` and no text is refused with 400 "Write what has to change". A `merge` whose `of.work` is no longer the tip is refused with 409 and wakes the landing, which asks again.
-- The state gives `land: { state, why }` for each ticket.
+- `papersOf` for the three cards, all from the proof and the objects of `of.work`: what was done (commits), what the check says, pictures (names) or why there are none, what changed (files with counts).
+- `GET /api/ticket/diff?card=&file=` and `GET /api/ticket/proof-picture?card=&name=`: the card must be open, and the commit is the card's; a file or a name outside its list is 404. The answer repeats the card's id and commit.
+- `POST /api/door/answer`: `back` without words is 400 "Write what has to change". A card that is no longer the ticket's `land.card` is 409, and the landing looks again. `merge` while the bots talk about the ticket is 409 "The bots are working on it now."
+- The state gives `land: { state, why, nextAt }` for each ticket.
 
-- [ ] Tests for each line, and that a file outside the list, a path with `..` and another commit give 404.
+- [ ] Tests for each line, and an old tab: its card was replaced, a later turn wrote other pictures; it gets 404 and never the new ones.
 - [ ] Implement, run, commit `feat: the office reads what a finished ticket changes`.
 
-### Task 5: The office
+### Task 6: The office
 
-**Files:** Modify `office/js/door.js`, `office/js/tickets.js` (the list's words), `office/js/ticket.js` (the viewer), `office/office.css`; Test `test/office-panels.test.mjs`
+**Files:** Modify `office/js/door.js`, `office/js/tickets.js`, `office/js/ticket-detail.js`, `office/office.css`; Test `test/office-panels.test.mjs`
 
-- The card uses the look of the others. Its details open at JB's desk: the points, the pictures as small images that open large, and each changed file as a fold with its counts; the diff is read when a fold opens and stands in a box that scrolls by itself, lines out and in in the colours of the code view. Everything a bot or git gave is set as text.
-- `Send it back` without words: the box gets the focus and the card says "Write what has to change".
-- While the press is carried out the card is gone and the ticket says "Merging into development". Then "In development". With `why`: "GitHub cannot be reached. Tried again at 14:20."
-- A finished ticket that waits says "Waits for your review", and a click on it goes to its card.
+- The card opens at JB's desk with its details: the points, the pictures small and large, each changed file as a fold with its counts. A diff is read when its fold opens, scrolls inside its own box, and is dropped when it arrives for a card that is gone. Everything a bot or git gave is set as text.
+- `Send it back` without words: the caret goes to the box and the card says "Write what has to change".
+- The ticket says "Waits for your review" and a click goes to its card; then "Merging into development", "In development", or "GitHub cannot be reached. Tried again at 14:20."
+- The panel uses the height it has before it scrolls.
 
-- [ ] Tests for the words of each state and for the refusal without words; the light test page at 1280 and 390 wide with a long file name, 60 files, no pictures and a clipped diff.
+- [ ] Tests for the words of each state and a late diff; the light test page at 1280 and 390 wide with a long file name, 60 files, no pictures and a cut diff.
 - [ ] Implement, run, commit `feat: review a finished ticket and merge it from the office`.
 
-### Task 6: Check
+### Task 7: Check
 
-- [ ] Whole suite; the lines of the spec (stages, open questions 5 and 6, this plan's calls); double check by Codex with made-up data and a bare origin.
-- [ ] Restart the company. The first real press is JB's. The report says that a push to GitHub by the company was tried only as a dry run.
+- [ ] Whole suite; the spec's lines (stages, open questions 5 and 6, this plan's calls); double check by Codex with made-up data and a bare origin.
+- [ ] `land` in JB's config for `oxygenrx-frontend`; restart. A dry run against GitHub says early whether the address and the key work. It does not prove that GitHub's rules allow the write: the first real press is JB's, and the report says so.
 
 ## Left out, on purpose
 
-- The Development Claude solving conflicts, with its result shown to JB before the merge: the next plan. Until then a conflict is JB's or goes back to the Senior.
+- The Development Claude solving conflicts, its result shown to JB before the merge. It is the next plan: BR-345, the first ticket, conflicts with `development` in one file. Until then JB merges a conflict himself or asks for it in a normal session.
 - The PR into `main` and the QA brief after the merge: the plan after it. JB: "once i confirmed the merging to development branch then thats the time you create PR and create QA brief".
-- Checks on the merged result (types, tests). A merge without conflicts can still be wrong together. The card says that only the ticket's own branch was checked.
+- Reading a package registry. A ticket that changes dependencies is merged by hand.
+- Checks on the merged result (types, tests). The card says that the ticket's own branch was checked, not the two together.
 - The merge into `qa`.
+
+## Changed after Codex's review of v1
+
+1. One approved plan for each write: ticket, repository, address, commit; no use of the name `origin`; submodules and tags off; the merge's tree comes from the preview inside `makeMerge` (Task 1).
+2. The old tip is compared by the server (lease) and is an ancestor (Task 1).
+3. No global or system config, unsafe repository settings hold the ticket, attributes from `development` (Task 1).
+4. `gen`, `begin`/`end` around each write, a fresh read of ClickUp after the press (Task 4).
+5. Every outgoing commit is looked at, foreign ones are named (Task 2).
+6. A dependency change is never merged from the card, and links are looked for in the merged tree (Task 2). No registry is read; unverified means blocked.
+7. A copy of the proof for each commit, with its own names for clean, accepted and missing (Tasks 3 and 5).
+8. One way to `built`, and `Send it back` is a rework (Task 4).
+9. Ancestry alone ends a ticket, in one update with the release (Task 4).
+Suggestions: `ticket-detail.js`, late diffs, names with line breaks, and the limits of a dry run are in.
