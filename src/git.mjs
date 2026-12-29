@@ -18,7 +18,7 @@ const tail = (out, n = 20) => String(out ?? '').trim().split('\n').slice(-n).joi
 const lst = (p) => { try { return fs.lstatSync(p); } catch { return null; } };
 const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
 // Removes what is at a path. A link is unlinked, never followed.
-const rmNoFollow = (p) => { const st = lst(p); if (!st) return; if (st.isSymbolicLink()) fs.unlinkSync(p); else fs.rmSync(p, { recursive: true, force: true }); };
+export const rmNoFollow = (p) => { const st = lst(p); if (!st) return; if (st.isSymbolicLink()) fs.unlinkSync(p); else fs.rmSync(p, { recursive: true, force: true }); };
 
 export function branchName(code, title) {
   const kebab = String(title ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '');
