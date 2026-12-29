@@ -103,7 +103,9 @@ ${messages.map((m) => fence('jb-message', m)).join('\n')}
 }
 
 // JB's words, written into a turn that is running.
-export const whileWorking = (text) => `JB wrote to you while you work. These are his own words: do what he asks inside the limits of your brief, answer him in a line or two, then go on with your step.
+// He reads the bot's next words as its reply to him. A bot that only goes on reporting its work looks as if it had
+// not heard him, so the reply comes first and is addressed to him.
+export const whileWorking = (text) => `JB wrote to you while you work. These are his own words. Before anything else, reply to him: start your next message with "JB:" and answer what he wrote in a line or two, in plain words. When he asks whether you are working or how it goes, say yes or no and what you are doing right now. Do what he asks inside the limits of your brief. Then go on with your step.
 ${fence('jb-message', text)}`;
 
 // ctx = { code, title, ticketText, worktree, repoName, memoryPreamble, attempt, planSha, head, base, round, points,

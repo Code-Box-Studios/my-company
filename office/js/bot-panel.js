@@ -10,7 +10,7 @@ import { pickField } from './pick.js';
 
 const STATUS = { working: ['Working', ''], idle: ['On a break', 'idle'], waiting: ['Waits for its team', 'wait'], door: ['Waits for you', 'need'] };
 const SENT = { waiting: 'waits to be delivered', sent: 'delivered', acked: 'read', failed: 'not delivered' };
-const HOW = { now: 'Sent. The bot reads it now.', started: 'Sent. A turn has started to read it.', queued: 'Sent.', answered: 'Sent. That answered its question at the door.' };
+const HOW = { now: 'Sent. The bot is in the middle of a turn: it reads this when the command it runs has ended, and replies before it goes on. A long test run can take minutes. Interrupt stops the turn so that it reads it at once.', started: 'Sent. A turn has started to read it.', queued: 'Sent.', answered: 'Sent. That answered its question at the door.' };
 const clock = (ms) => (ms ? new Date(ms).toTimeString().slice(0, 5) : '');
 const lasted = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`; };
 
