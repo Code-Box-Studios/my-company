@@ -3,7 +3,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { askFor, botAsk, whyFailed, saidOf, SKIP_PICTURES, TAKE_PICTURES, FOLLOW_CHECK, KEEP_PLAN, ACCEPT_WORK, FIX_WORK, ASIDE } from '../src/asks.mjs';
+import { actOf, askFor, botAsk, landCard, upgraded, whyFailed, saidOf, MERGE, MERGE_MINE, SKIP_PICTURES, TAKE_PICTURES, FOLLOW_CHECK, KEEP_PLAN, ACCEPT_WORK, FIX_WORK, ASIDE } from '../src/asks.mjs';
 import { open } from '../src/door.mjs';
 import { world, plays, dirOf, cleanupWorlds } from './helpers/world.mjs';
 
@@ -222,6 +222,16 @@ test('a setup card from before is asked anew after a start, with the files and a
   await w.restart(plays()); await w.drain(); assert.notEqual(w.card().id, old); assert.equal(w.card().ask.files.length, 1); assert.equal(w.store.get().door.find((x) => x.id === old).answer.gone, 'the setup runs again'); const now = w.card().id; await w.restart(plays()); await w.drain(); assert.equal(w.card().id, now, 'the new one stays');
 });
 
+test('the card of a solved conflict recommends the merge only when every check of those files passed', () => {
+  const card = (list, more = {}) => landCard('solved', { of: {}, conflicts: ['a', 'b'], gain: { files: [], added: 0, removed: 0 }, proof: { check: 'clean', points: [] }, commits: 1, solved: { checks: { list } }, ...more }).ask; const ok = { name: 'Types', ok: true };
+  const good = card([ok, { name: 'Tests', ok: true }]); assert.equal(good.recommended, MERGE); assert.match(good.need, /2 conflicts are solved\./); assert.equal(good.count, 2); assert.ok(good.lines.some((l) => /Types: ok\. Tests: ok\./.test(l)));
+  for (const [list, words] of [[[ok, { name: 'Tests', ok: false }], /Tests: failed\./], [[ok, { name: 'Tests', ok: null }], /Tests: could not be run\./], [[], /nothing was run/]]) { const c = card(list); assert.equal(c.recommended, null); assert.ok(c.lines.some((l) => words.test(l)), String(words)); }
+  assert.equal(card([ok], { proof: { check: 'accepted', points: ['x'] } }).recommended, null); assert.deepEqual(good.options.filter((o) => o.words).map((o) => o.act), ['differently', 'back']); assert.match(card([ok], { doubt: true }).lines[0], /approved this before/);
+});
+test('the question of the bot that solves a merge: its options decide nothing by themselves, and JB can always take it over', () => {
+  const bot = botAsk({ why: 'w', options: [{ label: 'A', means: 'a' }, { label: MERGE, means: 'b' }], recommended: 'A', because: 'c' }); const { ask, choices } = landCard('merge-question', { of: {}, question: 'Which?', bot, conflicts: ['x'] }); assert.deepEqual([ask.need, ask.box, ask.recommended], ['Which?', 'answer', 'A']);
+  const item = (choice) => ({ kind: 'merge-question', ask, answer: { choice } }); assert.equal(actOf(item('A')), null); assert.ok(!choices.includes(MERGE)); assert.equal(actOf(item(MERGE_MINE)), 'mine'); const old = upgraded({ ...ask, options: ask.options.map(({ act, ...o }) => o) }, 'merge-question', null); assert.deepEqual(old.options.filter((o) => o.act).map((o) => o.label), [MERGE_MINE]);
+});
 test('every card of the company with fixed choices takes a note for the bots', () => {
   for (const kind of ['setup', 'status', 'taken-away', 'held']) assert.equal(askFor({ kind, question: 'q', choices: ['Try again', 'Drop it'] }).ask.box, 'note', kind);
   const many = askFor({ kind: 'setup', question: 'q', left: { folder: '/w', files: ['a', 'b'], count: 70, own: '' } }); assert.match(many.ask.need, /^Its folder has 70 changes that nobody committed\. Set them aside and go on\?$/); assert.deepEqual([many.ask.files.length, many.ask.count, many.ask.own], [2, 70, false]);

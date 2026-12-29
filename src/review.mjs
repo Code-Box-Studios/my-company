@@ -20,7 +20,7 @@ export function createReview({ store, merge, work, proof }) {
   const place = async (of) => { const p = await merge.reach({ repo: of.repo, url: of.url }); if (!p.ok) throw new Error(p.why); return p.at; };
   function gain(item, of) {
     if (!kept.has(item.id)) {
-      const p = turn(async () => work.gainOf(await place(of), { base: of.base, against: of.against, tip: of.work }));
+      const p = turn(async () => work.gainOf(await place(of), { base: of.base, against: of.against, tip: of.work, tree: of.tree ?? null }));
       kept.set(item.id, p); p.catch(() => { kept.delete(item.id); }); while (kept.size > CARDS) kept.delete(kept.keys().next().value);
     }
     return kept.get(item.id);
@@ -32,6 +32,10 @@ export function createReview({ store, merge, work, proof }) {
     if (p?.points?.length) out.push({ title: p.check === 'accepted' ? 'Open points you took with it' : 'What the check wrote down', points: p.points });
     if (p?.names?.length) out.push({ title: 'Screenshots', pictures: p.names });
     else if (p?.pictures === 'waived') out.push({ title: 'Screenshots', note: `There are none.${p.why ? ` The TA/QA wrote: ${p.why}` : ''}` });
+    if (of.report) {
+      const { summary, files, extra } = of.report; const how = [...files.map((x) => `${x.file}: ${x.how}`), ...extra.map((x) => `${x.file}, changed beside them: ${x.why}`)];
+      out.push({ title: 'How the conflicts were solved', points: [...(summary ? [summary] : []), ...how] }); for (const c of of.checks ?? []) if (c.ok !== true && c.said) out.push({ title: `What the check "${c.name}" said`, text: c.said, clipped: false });
+    }
     if (of.against) {
       const both = new Set(item.ask.files ?? []); const title = 'What changes in development';
       try {
@@ -48,7 +52,7 @@ export function createReview({ store, merge, work, proof }) {
   // One file of the card's list. → { card, work, file, text, clipped } | null when the card or the file is not there
   async function diff(id, file) {
     const c = cardOf(id); if (!c?.of.against) return null; const f = (await gain(c.item, c.of)).files.find((x) => x.name === file); if (!f) return null;
-    const d = f.binary ? { text: '', clipped: false } : await turn(async () => work.diffOf(await place(c.of), { against: c.of.against, tip: c.of.work, file: f.name, from: f.from }));
+    const d = f.binary ? { text: '', clipped: false } : await turn(async () => work.diffOf(await place(c.of), { against: c.of.against, tip: c.of.work, file: f.name, from: f.from, tree: c.of.tree ?? null }));
     return cardOf(id) ? { card: id, work: c.of.work, file, binary: f.binary, ...d } : null; // it can be replaced while git reads
   }
 

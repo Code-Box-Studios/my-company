@@ -7,6 +7,7 @@ import * as realGit from './git.mjs';
 import { actOf, landCard } from './asks.mjs';
 import { find, raiseIn } from './door.mjs';
 import { TARGET, solutionId } from './merge.mjs';
+import { asGood, createSolver } from './solver.mjs';
 import { MERGED } from './status.mjs';
 
 const WAITS = [1, 2, 5, 15].map((m) => m * 60_000); // after GitHub or ClickUp did not answer
@@ -15,8 +16,8 @@ const MOVES = 3; // how often development may move under the merge before JB is 
 const OPEN_FOR = ['dev review', 'ready for qa']; // the statuses in which a ticket may be merged
 const norm = (s) => String(s ?? '').trim().toLowerCase();
 const same = (a, b) => ['repo', 'url', 'branch', 'work'].every((k) => a?.[k] != null && a[k] === b?.[k]) && JSON.stringify(a.commits) === JSON.stringify(b.commits)
-  && [a, b].every((x) => solutionId(x.solution) === (x.sid ?? null)) && (a.sid ?? null) === (b.sid ?? null);
-const approvedOf = (of) => (of ? { repo: of.repo, url: of.url, branch: of.branch, work: of.work, commits: of.commits, against: of.against, trunk: of.trunk, solution: of.solution ?? null, sid: of.sid ?? null } : null);
+  && [a, b].every((x) => solutionId(x.solution) === (x.sid ?? null)) && (a.sid ?? null) === (b.sid ?? null) && JSON.stringify(a.checks ?? null) === JSON.stringify(b.checks ?? null);
+const approvedOf = (of) => (of ? { repo: of.repo, url: of.url, branch: of.branch, work: of.work, commits: of.commits, against: of.against, trunk: of.trunk, solution: of.solution ?? null, sid: of.sid ?? null, checks: of.checks?.map(({ name, ok }) => ({ name, ok })) ?? null } : null);
 
 const sameAt = (a, b) => Boolean(a && b) && a.repo === b.repo && a.url === b.url; const atOf = (at) => ({ repo: at.repo, url: at.url });
 export const landOf = (cfg, t) => cfg.repos.find((r) => r.name === t?.repo)?.land ?? null;
@@ -24,16 +25,17 @@ export const landOf = (cfg, t) => cfg.repos.find((r) => r.name === t?.repo)?.lan
 // ---------- inside an update of the state ----------
 
 function away(st, x, why, at) { const d = (st.door ?? []).find((y) => y.id === x.land?.card); if (d && !d.answer) d.answer = { text: null, choice: null, at, gone: why }; }
-const blank = (l, more) => ({ gen: crypto.randomUUID(), state: 'look', tip: null, approved: null, card: null, why: null, moves: 0, tries: 0, nextAt: null, writing: l?.writing ?? null, written: l?.written ?? [], at: l?.at ?? null, may: l?.may ?? null, ...(l?.doubt ? { doubt: true } : {}), ...more });
+const blank = (l, more) => ({ gen: crypto.randomUUID(), state: 'look', tip: null, approved: null, card: null, why: null, moves: 0, tries: 0, nextAt: null, writing: l?.writing ?? null, written: l?.written ?? [], at: l?.at ?? null, may: l?.may ?? null, ...(l?.doubt ? { doubt: true } : {}), ...(l?.solve ? { solve: l.solve, solution: l.solution ?? null } : {}), ...more });
 // The ticket is built, with this commit. A card about that very commit that is still open stays: a talk without changes
 // does not cost JB the card, and an answer nobody has read yet is not lost with it. What he wrote with "Send it back"
 // holds for a later commit too. Anything else is looked at anew.
 export function landed(st, x, tip, at) {
+  if (x.land?.state === 'solve' && tip && x.land.tip === tip) return; // its conflicts are being solved, and that is still what is needed
   const card = x.land?.state === 'ask' ? find(st, x.land.card) : null; if (card && !card.answer?.gone && ((tip && x.land.tip === tip) || (card.answer?.text && actOf(card) === 'back'))) return;
   away(st, x, 'what it was about has changed', at); x.land = blank(x.land, { tip });
 }
 // The ticket goes back to work. What was sent, and the address it was read at, are remembered.
-export function unland(st, x, at) { away(st, x, 'the ticket went back to its bots', at); x.land = x.land?.writing || x.land?.written?.length || x.land?.at ? blank({ ...x.land, doubt: false }, { state: 'away' }) : null; }
+export function unland(st, x, at) { away(st, x, 'the ticket went back to its bots', at); x.land = x.land?.writing || x.land?.written?.length || x.land?.at ? blank({ ...x.land, doubt: false, solve: null }, { state: 'away' }) : null; }
 // The state came from an older copy of it. A press it holds may have been used after that copy was made, so it counts no
 // more: JB is asked again, unless the commit is in development. What was on its way is still asked for at the address.
 export function doubted(st) {
@@ -47,7 +49,8 @@ export function whyNot(ticket, me, repo) {
   return OPEN_FOR.includes(norm(ticket.status)) ? null : `ClickUp shows it as "${ticket.status}". It can be merged while it is in ${OPEN_FOR.join(' or ')}.`;
 }
 
-export function createLanding({ cfg, store, dispatcher, clickup, merge, work, proof, git = realGit, now = Date.now, log = () => {}, poke = () => {}, emit = () => {} }) {
+// dir: the folders in which conflicts are solved (src/mergedir.mjs). Without it every conflict is JB's.
+export function createLanding({ cfg, store, dispatcher, clickup, merge, work, proof, dir = null, git = realGit, now = Date.now, log = () => {}, poke = () => {}, emit = () => {} }) {
   let stopped = false; const jobs = new Map(); // repository → the work under way in it: one ticket at a time
   const tk = (id) => store.get().tickets[id] ?? null; const repoOf = (t) => cfg.repos.find((r) => r.name === t?.repo) ?? null;
   const record = (type, more) => store.log({ type, ...more }).catch(() => {});
@@ -59,11 +62,11 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
   const anew = async (t, more = {}) => { await patch(t.id, t.land.gen, (x, st) => { away(st, x, 'what it was about has changed', now()); x.land = blank(x.land, more); }); return 'again'; };
   const inside = async (at, development, tip) => { const r = await merge.git(at, ['merge-base', '--is-ancestor', tip, development]); if (r.code > 1) throw new Error(`git merge-base: ${r.err.trim().split('\n').at(-1)}`); return r.ok; };
 
-  // Puts the card at the door and the ticket behind it, in one update.
-  async function ask(t, card, more = {}) {
+  // Puts the card at the door and the ticket behind it, in one update. also(land, state): what else changes with it; false calls it off.
+  async function ask(t, card, more = {}, also = null) {
     let id = null;
     await patch(t.id, t.land.gen, (x, st, l) => {
-      if (x.stage !== 'built' || x.team != null) return;
+      if (x.stage !== 'built' || x.team != null || also?.(l, st) === false) return;
       away(st, x, 'what it was about has changed', now()); id = raiseIn(st, { ticket: t.id, bot: null, kind: card.kind, key: l.gen, question: `${t.code}: ${card.question}`, choices: card.choices, ask: card.ask, blocking: true }, now());
       Object.assign(l, { state: 'ask', card: id, why: null, nextAt: null, tries: 0, moves: 0, readAt: readAt() }, more);
     });
@@ -80,6 +83,10 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     if (l.at && !yes) return held(t, 'The settings name another address, or another folder, for this repository than when the company looked at the ticket. "Try again" goes on with the new one.', { moved: atOf(at) });
     await patch(t.id, l.gen, (x, st, y) => { y.at = atOf(at); y.may = null; if (yes) { y.written = []; x.merged = null; } }); return 'again';
   }
+
+  const solver = dir ? createSolver({ cfg, store, dispatcher, merge, work, dir, now, log, poke, emit, record, ask: (t, kind, o, more, also) => ask(t, landCard(kind, o), more, also) }) : null;
+  // The company's repository, as long as the settings name the address this ticket was read at.
+  const where = async (t) => { const repo = repoOf(t); const p = repo?.land ? await merge.place(repo.path, repo.land) : null; return p?.ok && sameAt(t.land.at, p.at) ? p.at : null; };
 
   // The newest merge into development that the address confirmed to the company.
   const sentOf = (l, tip = null) => [...(l?.written ?? [])].reverse().find((e) => e.name === TARGET && (tip == null || e.work === tip)) ?? null;
@@ -124,7 +131,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
   async function view(at, t, f, tip) {
     const v = await merge.preview(at, { development: f.development, tip }); if (!v.ok) throw new Error(v.why);
     const problems = await work.problems(at, { base: t.base, against: f.development, trunk: f.trunk, tip, published: landOf(cfg, t)?.published ?? [] });
-    return { kind: v.clean ? 'review' : 'conflict', conflicts: v.conflicts, problems, print: JSON.stringify([v.clean, v.conflicts, problems]) };
+    return { ...v, kind: v.clean ? 'review' : 'conflict', problems, print: JSON.stringify([v.clean, v.conflicts, problems]), sides: JSON.stringify([v.stages, v.types]) };
   }
 
   async function look(t) {
@@ -135,10 +142,12 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     const f = await merge.fetchTips(at, t.branch); if (!f.ok) return f.offline ? later(t, `GitHub could not be read: ${f.why}`) : held(t, `${f.why}.`);
     if (await inside(at, f.development, tip)) return done(t, tip, await more(t, at, f, tip)); if (t.merged?.tip === tip || sentOf(t.land, tip)) return undone(t, tip);
     const v = await view(at, t, f, tip); const based = Boolean(t.base) && (await merge.git(at, ['merge-base', '--is-ancestor', t.base, tip])).ok;
-    const commits = based ? await work.ownLine(at, { base: t.base, tip }) : []; const gain = based && v.kind === 'review' ? await work.gainOf(at, { base: t.base, against: f.development, tip }) : null;
+    const told = { tip, seen: f.development, print: v.print }; const s = v.kind === 'conflict' && solver ? await solver.look(t, at, { development: f.development, tip, v }) : null;
+    if (s?.go) { await patch(t.id, t.land.gen, (x, st, l) => { Object.assign(l, told, { readAt: readAt() }); }); return 'again'; }
+    const got = s?.solved ?? null; const kind = got ? 'solved' : v.kind; const commits = based ? await work.ownLine(at, { base: t.base, tip }) : []; const gain = based && kind !== 'conflict' ? await work.gainOf(at, { base: t.base, against: f.development, tip, tree: got?.tree ?? null }) : null;
     const known = proof.proofOf(t.id, tip) ?? dispatcher.prove?.(t.id) ?? null; // a ticket from before the company kept proofs gets it now, while its files are there
-    const of = { repo: at.repo, url: at.url, branch: t.branch, work: tip, commits, gen: t.land.gen, base: t.base, against: f.development, trunk: f.trunk };
-    return ask(t, landCard(v.kind, { of, problems: v.problems, conflicts: v.conflicts, gain, proof: known, commits: commits.length, doubt: Boolean(t.land.doubt) }), { tip, seen: f.development, print: v.print });
+    const of = { repo: at.repo, url: at.url, branch: t.branch, work: tip, commits, gen: t.land.gen, base: t.base, against: f.development, trunk: f.trunk, ...(solver ? { solver: true } : {}), ...(got ? { solution: got.solution, sid: got.sid, tree: got.tree, checks: got.checks.list, report: got.report } : {}) };
+    return ask(t, landCard(kind, { of, problems: v.problems, conflicts: v.conflicts, gain, proof: known, commits: commits.length, doubt: Boolean(t.land.doubt), why: s?.why ?? '', retry: Boolean(s?.retry), solved: got }), got || s?.retry ? told : { ...told, solve: null, solution: null }); // nothing for the bot to do any more
   }
 
   async function answered(t, card) {
@@ -146,7 +155,9 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     if (act === 'merge' && of?.gen === gen && of.work === t.land.tip) { await patch(t.id, gen, (x, st, l) => { l.state = 'go'; delete l.doubt; l.approved = approvedOf(of); l.why = null; l.nextAt = null; l.tries = 0; }); record('land-approved', { ticket: t.id, work: of.work }); return 'again'; }
     if (act === 'finish' && of?.gen === gen && of.rest && of.work === t.land.tip) { await patch(t.id, gen, (x, st, l) => { Object.assign(l, { state: 'end', card: null, why: null, nextAt: null, tries: 0 }); }); return 'again'; }
     if (of?.moved && of.gen === gen && card.answer.choice && !card.answer.gone) await patch(t.id, gen, (x, st, l) => { l.may = of.moved; });
-    if (act === 'mine') { await patch(t.id, gen, (x, st, l) => { Object.assign(l, { state: 'mine', card: null, approved: null, readAt: readAt() }); }); return 'wait'; }
+    if (act === 'mine') { await patch(t.id, gen, (x, st, l) => { Object.assign(l, { state: 'mine', card: null, approved: null, solve: null, solution: null, readAt: readAt() }); }); return 'wait'; }
+    const said = card.answer.text || (card.kind === 'merge-question' && card.answer.choice); const words = card.kind === 'merge-question' ? { question: card.ask.need } : act === 'differently' ? { anew: true } : null;
+    if (solver && words && of?.gen === gen && t.land.solve && !card.answer.gone && (said || words.anew)) { await patch(t.id, gen, (x, st, l) => { solver.told(l, card.answer, words); }); return 'again'; }
     if (act === 'back' && card.answer.text) { const r = await dispatcher.rework(t.id, card.answer.text, { by: 'JB' }); if (r.ok) return 'wait'; }
     return anew(t);
   }
@@ -162,7 +173,8 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     if (tip && await inside(p.at, f.development, tip)) { const rest = l.state === 'mine' ? null : await more(t, p.at, f, tip); return rest && rest === card?.ask?.of?.rest && !card.answer ? seen() : done(t, tip, rest); } // he takes care of it himself, or has been told already
     if (card?.ask?.of?.rest && !card.answer) return undone(t, tip); // the card says that it is in development
     if (plain || f.development === l.seen) return seen();
-    if ((await view(p.at, t, f, l.tip)).print !== l.print) return anew(t);
+    const v = await view(p.at, t, f, l.tip); if (v.print !== l.print || (l.state === 'solve' && v.sides !== l.solve?.print)) return anew(t);
+    if (card?.kind === 'solved' && !(await merge.applied(p.at, { development: f.development, tip: l.tip, solution: card.ask.of.solution })).ok) return anew(t);
     await patch(t.id, l.gen, (x, st, y) => { y.seen = f.development; }); return seen(); // it moved, and what JB was told still holds
   }
 
@@ -227,7 +239,12 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     const f = await merge.fetchTips(at, ap.branch); if (!f.ok) return f.offline ? later(t, `GitHub could not be read: ${f.why}`) : held(t, `${f.why}.`);
     if (await inside(at, f.development, ap.work)) return done(t, ap.work, await more(t, at, f, ap.work)); if (sentOf(t.land, ap.work)) return undone(t, ap.work); // one press is one merge
     if (git.head(t.worktree) !== ap.work) return anew(t);
-    const v = await view(at, t, f, ap.work); if (v.kind === 'conflict' || v.problems.length) return anew(t);
+    const v = await view(at, t, f, ap.work); if (v.problems.length) return anew(t);
+    const a = await merge.applied(at, { development: f.development, tip: ap.work, solution: ap.solution }); if (!a.ok) return a.stale || a.conflicts ? anew(t) : later(t, a.why);
+    if (ap.solution) { // these very files were never merged by git alone: looked through and checked as they are now, before anything is sent
+      if ((await work.candidate(at, { development: f.development, tree: a.tree, solution: ap.solution, published: repo.land.published ?? [] })).length) return anew(t);
+      const c = solver ? await solver.checked(t, at, { development: f.development, tree: a.tree }) : null; if (!c) return 'wait'; if (!asGood(c.list, ap.checks)) return anew(t);
+    }
     const plan = { ticket: { code: t.code, branch: t.branch }, approved: ap };
     if (f.remote !== ap.work) {
       if (f.remote && !(await inside(at, ap.work, f.remote))) return held(t, `The branch ${ap.branch} on GitHub has commits that this version does not have.`);
@@ -251,9 +268,10 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     if (t.waiting || (t.kept == null && (!l || l.state === 'away'))) return 'wait';
     if (!l || l.state === 'away') { await store.update((st) => { const x = st.tickets[id]; if (x?.stage === 'built' && x.team == null) landed(st, x, null, now()); }); return 'again'; }
     if (l.state === 'done' || !due) return 'wait';
-    if (l.state === 'ask') { const card = find(store.get(), l.card); if (!card) return anew(t); if (card.answer) return answered(t, card); }
+    if (l.state === 'ask') { const card = find(store.get(), l.card); if (!card) return anew(t); if (card.answer) return answered(t, card);
+      if (solver && card.kind === 'conflict' && !card.ask?.of?.solver) return anew(t); } // from before there was a bot for it
     if (l.state === 'look') return look(t); if (l.state === 'go') return go(t); if (l.state === 'end') return finish(t);
-    return readAt() > (l.readAt ?? 0) ? recheck(t) : 'wait';
+    if (readAt() > (l.readAt ?? 0)) return recheck(t); if (l.state !== 'solve') return 'wait'; return solver && l.solve ? solver.step(t, () => where(tk(id))) : anew(t);
   }
 
   async function round(name) {
@@ -264,9 +282,10 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
   function tick() {
     if (stopped || !dispatcher.ready()) return;
     const names = new Set([...cfg.repos.filter((r) => r.land).map((r) => r.name), ...Object.values(store.get().tickets).filter((t) => t.land && t.land.state !== 'done').map((t) => t.repo)]);
-    for (const name of names) if (!jobs.has(name)) jobs.set(name, round(name).catch(log).finally(() => jobs.delete(name)));
+    const job = (name, fn) => { if (!jobs.has(name)) jobs.set(name, fn().catch(log).finally(() => jobs.delete(name))); };
+    if (solver) job('', () => solver.tidy()); for (const name of names) job(name, () => round(name));
   }
-  const idle = async () => { while (jobs.size) await Promise.all(jobs.values()); };
+  const idle = async () => { while (jobs.size || solver?.busy()) { await Promise.all(jobs.values()); await solver?.idle(); } };
   // Nothing new begins. A write that is on its way is waited for: it is short, and what it did is known then.
-  return { tick, idle, stop: async () => { stopped = true; await idle(); } };
+  return { tick, idle, stop: async () => { stopped = true; await solver?.stop(); await idle(); } };
 }

@@ -52,8 +52,9 @@ export function createWork(merge) {
   async function merged(at, { against, tip }) { const p = await merge.preview(at, { development: against, tip }); if (!p.ok) throw new Error(p.why); return p; }
 
   // What development gets: the difference between it and the merged files.
-  async function gainOf(at, { base, against, tip }) {
-    const { tree } = await merged(at, { against, tip }); const own = new Set(); const line = await ownLine(at, { base, tip });
+  // tree: the merged files, when the conflicts in them were solved. Without it they are the automatic merge.
+  async function gainOf(at, { base, against, tip, tree: solved = null }) {
+    const tree = solved ?? (await merged(at, { against, tip })).tree; const own = new Set(); const line = await ownLine(at, { base, tip });
     for (const sha of await shas(at, ['--first-parent', '--no-merges', `${base}..${tip}`])) for (const n of await names(at, ONE, [sha])) own.add(n);
     const parts = (await lines(at, ['diff', ...PLAIN, '-M', '--numstat', '-z', against, tree])).split('\0'); const files = [];
     for (let i = 0; i < parts.length - 1; i += 1) {
@@ -66,8 +67,8 @@ export function createWork(merge) {
   }
 
   // from: the name the file had, when it was renamed.
-  async function diffOf(at, { against, tip, file, from = null }) {
-    const { tree } = await merged(at, { against, tip }); const r = await lines(at, ['--literal-pathspecs', 'diff', ...PLAIN, '-M', against, tree, '--', ...(from ? [from] : []), file]);
+  async function diffOf(at, { against, tip, file, from = null, tree: solved = null }) {
+    const tree = solved ?? (await merged(at, { against, tip })).tree; const r = await lines(at, ['--literal-pathspecs', 'diff', ...PLAIN, '-M', against, tree, '--', ...(from ? [from] : []), file]);
     return Buffer.byteLength(r) > DIFF_MAX ? { text: Buffer.from(r).subarray(0, DIFF_MAX).toString('utf8').replace(/\uFFFD$/, ''), clipped: true } : { text: r, clipped: false };
   }
 

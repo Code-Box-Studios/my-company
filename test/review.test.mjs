@@ -5,7 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { plays, cleanupWorlds, dirOf } from './helpers/world.mjs';
 import { git } from './helpers/repo.mjs';
-import { rig, MERGE, BACK, MINE } from './helpers/landing-rig.mjs';
+import { rig, solves, MERGE, BACK, MINE, AGAIN } from './helpers/landing-rig.mjs';
 import { createServer } from '../src/server.mjs';
 import { createReview } from '../src/review.mjs';
 
@@ -62,6 +62,22 @@ test('the answers the office takes: words with "Send it back", the card of now, 
 test('a conflict: the files both sides changed come first and show both sides', async () => {
   const w = await office(); await w.build(); const [file] = git(w.t().worktree, 'show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean); w.theirs(file, 'theirs\n'); await w.listed(); await w.rest(); const c = w.card(); assert.equal(c.kind, 'conflict');
   const f = paper(await w.papers(c.id), 'What changes in development').files[0]; assert.deepEqual([f.name, f.both], [file, true]); const { text } = (await w.diff(c.id, file)).json(); assert.match(text, /^\+<{7}/m); assert.match(text, /^\+>{7}/m);
+});
+// A ticket and development that changed the same line, in the office.
+const F = 'README.md'; const clash = async (turns, world = {}) => { const w = await office({ world: { solve: true, ...world }, over: { implement: [{ before: (o) => fs.writeFileSync(path.join(o.cwd, F), 'mine\n') }], solve: turns } }); w.theirs(F, 'theirs\n'); await w.build(); return w; };
+test('a solved conflict: how each file was solved, what the check said, and the solved files, not the ones with markers', async () => {
+  const w = await clash([1, 2].map(() => solves({ [F]: 'both\n', 'dev.txt': 'more\n' }, { summary: 'Both lines stay.', files: [{ file: F, how: 'Kept both.' }], extra: [{ file: 'dev.txt', why: 'It names the line.' }] })), { checks: [{ name: 'Types', run: ['sh', '-c', 'echo no such type; exit 1'] }] }); const c = w.card(); assert.equal(c.kind, 'solved'); const list = await w.papers(c.id);
+  assert.deepEqual(paper(list, 'How the conflicts were solved').points, ['Both lines stay.', `${F}: Kept both.`, 'dev.txt, changed beside them: It names the line.']); assert.match(paper(list, 'What the check "Types" said').text, /no such type/); const files = paper(list, 'What changes in development').files; assert.deepEqual([files[0].name, files[0].both], [F, true]); assert.ok(files.some((f) => f.name === 'dev.txt'));
+  const { text } = (await w.diff(c.id, F)).json(); assert.match(text, /^-theirs$/m); assert.match(text, /^\+both$/m); assert.doesNotMatch(text, /[<>]{7}/);
+});
+test('the answers a solved card takes: words with "Solve it differently", an old tab is refused, and one press merges', async () => {
+  const w = await clash([solves({ [F]: 'one\n' }), solves({ [F]: 'two\n' })]); const c = w.card(); for (const words of [undefined, ' ']) { const r = await w.answer(c.id, AGAIN, words); assert.deepEqual([r.status, r.json().why], [400, 'Write what has to change']); } assert.equal((await w.answer(c.id, null, 'words alone')).status, 400);
+  assert.equal((await w.answer(c.id, AGAIN, 'Say two.')).status, 200); await w.rest(); const now = w.card(); assert.notEqual(now.id, c.id); assert.equal((await w.answer(c.id, MERGE)).status, 400); assert.deepEqual(await w.papers(c.id), []); assert.equal((await w.diff(c.id, F)).status, 404); await w.rest(); assert.equal(w.merges(), 0);
+  assert.equal((await w.answer(now.id, MERGE)).status, 200); await w.rest(); assert.equal(git(w.r.remote, 'show', `development:${F}`), 'two'); assert.equal((await w.read('/api/state')).json().tickets.t1.merged.by, 'company');
+});
+test('the question of the bot that solves a conflict: an option, or his own words, and the files it is about', async () => {
+  const q = solves({}, { outcome: 'question', question: 'Which one?', why: 'They differ.', options: [{ label: 'Mine', means: 'The ticket.' }, { label: 'Theirs', means: 'Development.' }], recommended: 'Mine', because: 'newer' }); const w = await clash([q, q, solves({ [F]: 'x\n' })]); const c = w.card(); assert.equal(c.kind, 'merge-question'); const list = await w.papers(c.id); assert.equal(paper(list, 'What changes in development').files[0].name, F); assert.equal(paper(list, 'Commits').commits.length, 1);
+  assert.equal((await w.answer(c.id, 'Not one of them')).status, 400); assert.equal((await w.answer(c.id, 'Mine')).status, 200); await w.rest(); const d = w.card(); assert.equal((await w.answer(d.id, null, 'Take mine.')).status, 200); await w.rest(); assert.equal(w.card().kind, 'solved');
 });
 test('a card that only says what is wrong has no files, and what cannot be read says so', async () => {
   const w = await office(); await w.build(); fs.writeFileSync(path.join(w.t().worktree, 'loose.txt'), 'x\n'); await w.store.update((st) => { st.tickets.t1.land = null; }); await w.rest(); const held = w.cards().find((d) => d.kind === 'merge-held'); assert.ok(held); assert.equal(paper(await w.papers(held.id), 'What changes in development'), undefined); assert.equal((await w.diff(held.id, 'a')).status, 404);
