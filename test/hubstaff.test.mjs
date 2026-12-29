@@ -23,7 +23,9 @@ function tool() {
   t.execFile = (bin, args, opts, cb) => { t.calls.push({ bin, args, opts }); const done = () => cb(...t.answer); if (t.hold) t.hold.then(done); else setImmediate(done); };
   return t;
 }
-const settle = () => new Promise((r) => setTimeout(r, 15));
+// Waits until the made-up tool has answered. On a busy PC a timer alone can fire before the answer, which was
+// set for the end of the same turn of the loop, so the wait goes through that end twice more.
+const settle = async () => { await new Promise((r) => setTimeout(r, 15)); for (let i = 0; i < 2; i++) await new Promise((r) => setImmediate(r)); };
 
 test('the app is only ever asked for its status, and never told to start', async () => {
   const t = tool(); let at = 1000; const h = createHubstaff({ bin: '/h/cli', execFile: t.execFile, exists: () => true, now: () => at });
