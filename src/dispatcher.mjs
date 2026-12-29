@@ -12,11 +12,11 @@ import * as realGit from './git.mjs';
 import { staffedRepos } from './offices.mjs';
 import { worktreeGit, repoGit, movedAt } from './gitrun.mjs';
 import { STEPS, nextMove, placeTicket, aboutOf } from './stages.mjs';
-import { inputsOf, snapshotOf, changedIn, lastVerdict } from './sessions.mjs';
+import { inputsOf, snapshotOf, judgedOn, changedIn, lastVerdict } from './sessions.mjs';
 import { INSTRUCTIONS_MAX, brief, seatBrief, whileWorking } from './briefs.mjs';
 import { readFacts, ticketDir, FILES, clear, sha, readCapped } from './handoff.mjs';
 import { askFor, actOf, saidOf, upgraded, whyFailed, ACCEPT_WORK, CARD, KEEP_PLAN, TAKE_PICTURES } from './asks.mjs';
-import { wordsFor, answerFor } from './words.mjs';
+import { wordsFor, answerFor, saidOnPictures } from './words.mjs';
 import { team, teamFor, settings, bot as staffBot, nameOf, writable } from './staff.mjs';
 import { setStatus, owned } from './status.mjs';
 import { raise, raiseIn, find } from './door.mjs';
@@ -170,6 +170,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         // Put on again, it goes on with the bots that had it and with their conversations: they know the ticket.
         stage: 'queued', step: null, team: null, kept: old?.kept ?? null, lastTeam: old?.lastTeam ?? null, rounds: {}, asks: 0, failures: 0, returnTo: null, sessions: old?.sessions ?? {}, attempts: {}, turn: null, waiting: null, pending: null,
         returning: null, reworkNote: null, why: null, queuedAt: now(), costUsd: 0,
+        noPictures: old?.noPictures ?? null, // JB said it about the ticket
         instructions: instructions === undefined ? old?.instructions ?? null : instructionsOf(instructions),
       };
       st.queue = [...(st.queue ?? []).filter((x) => x !== id), id];
@@ -528,15 +529,19 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     // when a whole snapshot is in it.
     await settle(t);
     let clickupDir = null; try { clickupDir = context.usable(wt, t.code) ? `.superpowers/company/${t.code}/clickup` : null; } catch (e) { log(e); }
-    const headAtStart = git.head(wt); const planShaAtStart = sha(path.join(ticketDir(wt, t.code), FILES.plan)); const treeAtStart = treePrint(wt);
+    const sess = t.sessions?.[role]; const judges = role === 'taqa' && step !== 'chat';
+    // What is in the worktree, and what follows from it. Read before the turn asks for a place, and again when it has
+    // one: a file may have changed while it waited, and the brief sends the bot to the files as they are then.
     // A TA/QA goes on in its conversation only for the same step and the same plan or commit: a check of new work starts
     // small. The Senior and the Junior keep one conversation for the ticket, and a chat goes on in the newest one.
-    const sess = t.sessions?.[role]; const about = aboutOf(step, { planSha: planShaAtStart, head: headAtStart });
-    const resume = Boolean(sess?.live && sess.id) && (role !== 'taqa' || step === 'chat' || sess.about === about);
-    const judges = role === 'taqa' && step !== 'chat';
-    const snapshot = snapshotOf(t); let inputs = null; let as = t; // the ticket as the brief tells it: read once, with what is compared
-    const before = judges && !resume ? lastVerdict(wt, t.code, step, { planSha: planShaAtStart, head: headAtStart }) : null;
-    const sessionId = resume ? sess.id : (b.engine === 'claude' ? crypto.randomUUID() : null);
+    let headAtStart; let planShaAtStart; let treeAtStart; let snapshot; let about; let resume; let before; let sessionId = null; const fresh = crypto.randomUUID();
+    const look = () => {
+      ({ head: headAtStart, planSha: planShaAtStart, tree: treeAtStart, snapshot } = seenIn(t)); about = aboutOf(step, { planSha: planShaAtStart, head: headAtStart });
+      resume = Boolean(sess?.live && sess.id) && (role !== 'taqa' || step === 'chat' || sess.about === about);
+      before = judges && !resume ? lastVerdict(wt, t.code, step, { planSha: planShaAtStart, head: headAtStart }) : null;
+      sessionId = resume ? sess.id : (b.engine === 'claude' ? fresh : null);
+    };
+    look(); let inputs = null; let as = t; // the ticket as the brief tells it: read once, with what is compared
     const s = settings(store.get(), cfg, b.id); let jb = { words: [], answer: null };
     const messages = due?.messages ?? []; const ids = messages.map((m) => m.id);
     let admitted; const gate = new Promise((r) => { admitted = r; }); let attemptId = null;
@@ -544,9 +549,10 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const r = await admission.start({ kind: 'turn', ticket: t.id, bot: b.id, worktree: wt, messages: ids, turn: { bot: b.id, role, step, headAtStart, planShaAtStart, treeAtStart, session: sessionId } }, async (attempt) => {
       attemptId = attempt;
       clear(wt, t.code, `${step}.json`); // a result file is only ever this attempt's
+      look();
       await store.update((st) => {
         const x = st.tickets[t.id]; as = { title: x.title, text: x.text, instructions: x.instructions ? { ...x.instructions } : null };
-        inputs = inputsOf(as, { planSha: planShaAtStart, head: headAtStart, tree: treeAtStart, snapshot }); if (x.turn?.attempt === attempt) x.turn.inputs = inputs;
+        inputs = inputsOf(as, { planSha: planShaAtStart, head: headAtStart, tree: treeAtStart, snapshot }); if (x.turn?.attempt === attempt) Object.assign(x.turn, { headAtStart, planShaAtStart, treeAtStart, session: sessionId, inputs });
         if (b.engine === 'claude' && !resume) x.sessions = { ...x.sessions, [role]: { id: sessionId, live: false, about, inputs, had: [], attempt } };
         take(st, ids, attempt, { ticket: t.id, to: b.id });
         // What JB said and this conversation has not had. It counts as had when the bot has answered this brief.
@@ -558,7 +564,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         code: t.code, title: as.title, ticketText: as.text, worktree: wt, repoName: repo.name, memoryPreamble: memory?.preamble(repo) ?? '', attempt, planSha: planShaAtStart, head: headAtStart, base: t.base,
         round: step === 'revise-plan' ? t.rounds?.plan : step === 'correct' ? t.rounds?.code : t.rounds?.check, reworkNote: step === 'plan' ? t.reworkNote : null, run: repo.run, role,
         answer: jb.answer, words: jb.words, question: t.question ?? null, answered: Boolean(t.answered), messages: messages.map((m) => m.text), nickname: nameOf(store.get(), b.id), clickupDir, instructions: as.instructions?.text ?? null,
-        again: judges && resume ? { changed: changedIn(sess.inputs, inputs) } : null, before, cut: Boolean(t.cut) && !due, lastTry: t.failures && !due ? t.lastTry ?? null : null, noPictures: Boolean(headAtStart) && t.taken?.pictures === headAtStart,
+        again: judges && resume ? { changed: changedIn(sess.inputs, inputs) } : null, before, cut: Boolean(t.cut) && !due, lastTry: t.failures && !due ? t.lastTry ?? null : null, noPictures: Boolean(tk(t.id)?.noPictures) || (Boolean(headAtStart) && t.taken?.pictures === headAtStart),
       });
       const turn = runner.startTurn({
         bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', ctx: ctxOf(t, repo), cwd: wt, prompt, attempt, sessionId, resume, model: s.model, effort: s.effort,
@@ -606,7 +612,9 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     try { return git.commitAll(t.worktree, file); } finally { fs.rmSync(file, { force: true }); }
   }
 
-  const factsOf = (t, more = {}) => readFacts(t.worktree, t.code, { proven: t.attempts ?? {}, base: t.base, uiGlobs: repoOf(t)?.uiGlobs ?? [], headAtStart: t.base, taken: t.taken ?? {}, ...more });
+  const factsOf = (t, more = {}) => readFacts(t.worktree, t.code, { proven: t.attempts ?? {}, base: t.base, uiGlobs: repoOf(t)?.uiGlobs ?? [], headAtStart: t.base, taken: { ...t.taken, noPictures: Boolean(t.noPictures) }, ...more });
+  // What a review or a check looks at in the worktree, now.
+  const seenIn = (t) => ({ head: git.head(t.worktree), planSha: sha(path.join(ticketDir(t.worktree, t.code), FILES.plan)), tree: treePrint(t.worktree), snapshot: snapshotOf(t) });
 
   async function fileNotes(t, repo, attempt, botId) {
     if (!memory) return;
@@ -694,6 +702,12 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     }
     let facts = factsOf(t, { step, attempt: good ? a : undefined, headAtStart: t.turn.headAtStart, planShaAtStart: t.turn.planShaAtStart, startedAt: t.turn.startedAt });
     const view = { ok: receipt.ok && receipt.result !== 'none', error: receipt.error ?? (receipt.result === 'none' ? 'the bot left no result file' : null) };
+    // JB has written already that this ticket needs no screenshots: he is not asked a second time. He is told, once.
+    const said = good && step === 'double-check' && facts.check === 'clean' && facts.visible && !facts.pictures ? saidOnPictures(store.get(), t.id, facts.jbSaid) : null;
+    if (said) {
+      await patch(t.id, (x) => { x.noPictures = { at: now(), said }; }); facts = { ...facts, pictures: true }; record('decided', { ticket: t.id, choice: 'no screenshots, by his own words' });
+      await raise(store, { ticket: t.id, bot: t.turn.bot, kind: 'note', key: `no-pictures:${t.id}`, blocking: false, choices: ['OK'], question: `${t.code} finishes without screenshots. You wrote: "${said}"` }, now());
+    }
     let move = nextMove({ ...t, step }, facts, repo, view); // whether a TA/QA reviews is the repository's setting
     // A step that must leave the code alone changed it: HEAD moved, or what is uncommitted is not what it was when
     // the turn started (a Junior's unfinished work may lie there, and that is not this turn's doing). The change is
@@ -708,10 +722,11 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
 
     const proof = good && !move.retry && move.escalate?.kind !== 'failed'
       ? (step === 'review-plan' && facts.planVerdict ? { planReview: a } : step === 'review-code' && facts.review ? { review: a } : step === 'double-check' && facts.check ? { check: a } : null) : null;
+    const judged = proof ? judgedOn(t.turn.inputs, seenIn(t)) : null;
     const common = (x, st) => {
       x.costUsd = Number(((x.costUsd ?? 0) + (receipt.costUsd ?? 0)).toFixed(4));
       if (proof) x.attempts = { ...x.attempts, ...proof };
-      if (proof && own(x)) own(x).inputs = t.turn.inputs ?? null; // from this verdict on, the results in the conversation are about these
+      if (proof && own(x)) own(x).inputs = judged; // from this verdict on, the results in the conversation are about these
       x.cut = receipt.error === 'timeout';
       // A turn that failed before the bot said anything left no conversation to pick up.
       if (!receipt.ok && !receipt.spoke && own(x)) own(x).live = false;
@@ -785,10 +800,12 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     // A choice about a plan or a check that JB has since overtaken by hand: the ticket goes on from what is there now.
     const stale = outdated(t, item) && ['deadlock', 'pictures'].includes(item.kind);
     if (taken || stale) {
-      taken = { ...t.taken, ...taken }; const at = placeTicket(factsOf({ ...t, taken }), t, repoOf(t));
+      // Without screenshots: that is about the ticket, so a later version of it does not ask again.
+      const noPictures = act === 'skip-pictures' ? { at: now(), said: null } : t.noPictures ?? null;
+      taken = { ...t.taken, ...taken }; const at = placeTicket(factsOf({ ...t, taken, noPictures }), t, repoOf(t));
       record('decided', { ticket: t.id, choice });
       await patch(t.id, (x) => {
-        x.waiting = past(x, item); x.pending = null; x.taken = taken; if (stale) x.rounds = {}; x.failures = 0; x.lastTry = null; x.asks = 0; x.returnTo = null;
+        x.waiting = past(x, item); x.pending = null; x.taken = taken; x.noPictures = noPictures; if (stale) x.rounds = {}; x.failures = 0; x.lastTry = null; x.asks = 0; x.returnTo = null;
         x.answer = words ? answerOf(said) : null;
         Object.assign(x, at === 'finish' ? { stage: 'finish', step: null, answer: null } : { step: at });
       });
@@ -799,7 +816,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       x.waiting = past(x, item); x.pending = null;
       if (item.kind === 'question') { x.answer = answerOf(said, x.question ?? item.question); x.contextDue = item.id; } // JB may have added to the ticket: it is read again first
       else if (item.kind === 'failed') { x.failures = 0; if (words) x.answer = answerOf(words); }
-      else if (item.kind === 'pictures') { x.failures = 0; x.askedPictures = true; x.answer = answerOf(choice === TAKE_PICTURES ? said : words); } // the check runs again, with his words
+      else if (item.kind === 'pictures') { x.failures = 0; x.askedPictures = true; if (choice === TAKE_PICTURES) x.noPictures = null; x.answer = answerOf(choice === TAKE_PICTURES ? said : words); } // the check runs again, with his words
       else if (item.kind === 'deadlock') {
         // JB's word goes to the Senior, and the rounds start again.
         if (x.step === 'review-plan') { x.step = 'revise-plan'; x.rounds = { ...x.rounds, plan: 0 }; } else if (x.step === 'double-check') { x.step = 'fix-instructions'; x.rounds = { ...x.rounds, check: 0 }; }

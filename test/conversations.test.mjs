@@ -84,6 +84,13 @@ test('what a check compares and what its brief says are read together, also when
   await press(w, { choice: TAKE_PICTURES }); const two = steps(w, 'double-check')[1].prompt; assert.ok(two.includes('ONLY-THE-PHONE')); assert.ok(!SAME.test(two)); assert.match(two, /JB's instructions for the ticket changed/);
   await w.d.instruct('t1', ''); await press(w, { choice: TAKE_PICTURES }); assert.match(last(w).prompt, /JB's instructions for the ticket changed/, 'its results were made with the ones in between'); assert.ok(!SAME.test(last(w).prompt));
 });
+test('a file of the ticket that changes just before or during a check never counts as what the verdict was about', async () => {
+  const file = (w) => path.join(w.t().worktree, '.superpowers/company/OE-1/clickup/comments.md'); const put2 = (w, text) => fs.writeFileSync(file(w), text); const TICKET = /the ticket in ClickUp changed/;
+  const w = await world({ script: plays({ implement: [page], 'double-check': [noShots, noShots, 'hang'] }) }); await w.go(); const was = fs.existsSync(file(w)) ? fs.readFileSync(file(w), 'utf8') : ''; const real = w.admission.start; let once = true;
+  w.admission.start = async (req, spawn) => { if (once && req.turn?.step === 'double-check') { once = false; put2(w, 'A comment from in between.\n'); } return real(req, spawn); };
+  await press(w, { choice: TAKE_PICTURES }); assert.match(steps(w, 'double-check')[1].prompt, TICKET); put2(w, was); await press(w, { choice: TAKE_PICTURES }); assert.match(last(w).prompt, TICKET); assert.ok(!SAME.test(last(w).prompt));
+  const v = await world({ script: plays({ implement: [page], 'double-check': [{ after: (o) => { noShots.after(o); put2(v, 'A comment while it checked.\n'); } }, 'hang'] }) }); await v.go(); await press(v, { choice: TAKE_PICTURES }); assert.match(last(v).prompt, TICKET, 'nobody knows which of the two it read'); assert.ok(!SAME.test(last(v).prompt));
+});
 test('the print of a snapshot leaves out when it was read and the status of the ticket, and nothing else', async () => {
   const w = await world({ script: plays({ plan: ['hang'] }) }); await w.go(); const wt = w.t().worktree; const dir = path.join(wt, '.superpowers/company/OE-1/clickup'); const was = print(wt, 'OE-1'); assert.match(was, /^[0-9a-f]{64}$/);
   const edit = (name, from, to) => { const f = path.join(dir, name); const s = fs.readFileSync(f, 'utf8'); assert.match(s, from); fs.writeFileSync(f, s.replace(from, to)); };

@@ -105,7 +105,7 @@ export function askFor({ kind, question, step = null, facts = null, turn = null,
     const reason = text(facts?.noPictures, 500).replace(/[.\s]+$/, '');
     return card('approve', 'OK to finish this ticket without screenshots?',
       `The work was checked and no issue is open. Only the screenshots are missing${reason ? `: ${reason}` : ''}. So nobody has looked yet at how the change appears on screen.`,
-      [own(SKIP_PICTURES, 'The ticket moves to dev review now, with no screenshots of this version of the work.'), { label: TAKE_PICTURES, means: `${Who} runs the whole check again and tries the screenshots once more. What you write below goes with it.` }, DROP],
+      [own(SKIP_PICTURES, 'The ticket moves to dev review now. This counts for the whole ticket: you are not asked about its screenshots again.'), { label: TAKE_PICTURES, means: `${Who} runs the whole check again and tries the screenshots once more. What you write below goes with it.` }, DROP],
       SKIP_PICTURES, 'the check itself is done, and you can look at the screens yourself at dev review.', 'note');
   }
   if (kind === 'deadlock') {

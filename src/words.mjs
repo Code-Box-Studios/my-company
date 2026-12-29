@@ -33,6 +33,15 @@ export function wordsFor(state, ticketId, { had = [], attempt = null, planSha = 
   return [...door, ...chat].filter((w) => !seen.has(w.id)).sort((a, b) => a.at - b.at);
 }
 
+// Whether JB really wrote these words about a ticket, and they are about its screenshots: at the door, in the chat or in
+// his instructions. Spaces and line ends do not count. → what he wrote, as the bot named it | null
+const ABOUT_PICTURES = /screen\s?-?shots?|pictures?|photos?|images?/i;
+export function saidOnPictures(state, ticketId, quote) {
+  const flat = (x) => (typeof x === 'string' ? x.replace(/\s+/g, ' ').trim() : ''); const words = flat(quote); if (words.length < 12 || !ABOUT_PICTURES.test(words)) return null;
+  const his = [...answeredOn(state, ticketId).map((d) => d.answer.text), ...(state?.chat ?? []).filter((m) => m.ticket === ticketId && (m.from == null || m.from === 'jb')).map((m) => m.text), state?.tickets?.[ticketId]?.instructions?.text];
+  return his.some((x) => flat(x).includes(words)) ? words : null;
+}
+
 // The answer a step goes on with, when it counts for what is there now. An answer saved before it named its item is
 // found by its question and its words, and only when exactly one item fits.
 // → { id, answer: { question, text } } | { id: null, answer: null }

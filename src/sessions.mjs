@@ -12,7 +12,13 @@ export const snapshotOf = (ticket) => { try { return print(ticket.worktree, tick
 // Everything a review or a check looks at, one print for each part. tree: the print of what is not committed.
 // snapshot: from snapshotOf. The ticket is the one the brief is made from, read in the same moment.
 export function inputsOf(ticket, { planSha = null, head = null, tree = null, snapshot = null } = {}) {
-  return { ticket: hash(ticket.title, ticket.text, snapshot), plan: planSha, commit: head, files: tree, instructions: hash(ticket.instructions?.text) };
+  return { snapshot, ticket: hash(ticket.title, ticket.text, snapshot), plan: planSha, commit: head, files: tree, instructions: hash(ticket.instructions?.text) };
+}
+// What a verdict is about: the inputs its turn started with. A file that is not the same at the end may have been read
+// either way, so that part is not known (null), and the next look counts it as changed.
+export function judgedOn(inputs, { planSha = null, head = null, tree = null, snapshot = null } = {}) {
+  if (!inputs) return null; const kept = (was, now, part = was) => ((was ?? null) === now ? part : null);
+  return { ...inputs, ticket: kept(inputs.snapshot, snapshot, inputs.ticket), plan: kept(inputs.plan, planSha), commit: kept(inputs.commit, head), files: kept(inputs.files, tree) };
 }
 // → the names of the parts that are not the same, in words for the bot; [] when nothing changed
 export function changedIn(was, now) {
