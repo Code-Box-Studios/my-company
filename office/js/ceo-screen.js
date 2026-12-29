@@ -10,6 +10,15 @@ export const dutyOf = (bot) => DUTIES[bot?.id] ?? null;
 // The one name every list uses for a bot: its nickname, else its title.
 export const displayName = (bot) => bot?.nickname || bot?.title || titleOf(bot?.id) || 'Bot';
 
+// The badge a bot's name wears wherever the office writes it: its role in a word or two. `key` colours the badge.
+const ROLES = [[/^senior-/, 'Senior', 'senior'], [/^junior-/, 'Junior', 'junior'], [/^taqa-/, 'TA/QA', 'taqa'], [/^dev-branch$/, 'Dev branch', 'branch'], [/^qa-branch$/, 'QA branch', 'branch'], [/^pr-checker$/, 'PR checker', 'pr'], [/^listener$/, 'Listener', 'listener']];
+// bot: a bot of the staff, or its id. → { word, key } | null for what is no bot of the staff (JB, a session by hand).
+export function roleOf(bot) { const id = String((typeof bot === 'string' ? bot : bot?.id) ?? ''); const hit = ROLES.find(([re]) => re.test(id)); return hit ? { word: hit[1], key: hit[2] } : null; }
+// Whether a name already is the role in words ("Senior 1", "TA/QA", "Ticket listener"): a badge beside it would say it twice.
+export const saysRole = (name, role) => Boolean(role) && String(name ?? '').toLowerCase().includes(role.word.toLowerCase());
+// A bot's name where only plain words fit (a status line, a hover text, the screen on JB's desk): "Kevin (TA/QA)".
+export function nameWithRole(bot, name = displayName(bot)) { const r = roleOf(bot); return r && !saysRole(name, r) ? `${name} (${r.word})` : name; }
+
 // The name a bot wears over its head on the floor, where room is short and three seniors stand side by side:
 // its nickname, else its job with its number.
 const SHORT = [[/^senior-(\d+)$/, 'Senior $1'], [/^junior-(\d+)$/, 'Junior $1'], [/^taqa-(\d+)$/, 'TA/QA $1'], [/^dev-branch$/, 'Dev branch'], [/^qa-branch$/, 'QA branch'], [/^pr-checker$/, 'PR checker'], [/^listener$/, 'Listener']];
@@ -29,6 +38,6 @@ const oneLine = (text, max) => { const t = String(text ?? '').replace(/\s+/g, ' 
 export function ceoScreen(door, names = {}) {
   const open = (door ?? []).filter((d) => d && !d.answer).map((d) => ({ d, kind: kindOf(d) }))
     .sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || (a.d.raisedAt ?? 0) - (b.d.raisedAt ?? 0));
-  const lines = open.slice(0, 6).map(({ d, kind }) => ({ id: d.id, kind, who: names?.[d.bot] || titleOf(d.bot) || 'Dispatcher', ticket: d.ticket ?? null, text: oneLine(d.question, 90) }));
+  const lines = open.slice(0, 6).map(({ d, kind }) => ({ id: d.id, kind, who: names?.[d.bot] ? nameWithRole(d.bot, names[d.bot]) : titleOf(d.bot) || 'Dispatcher', ticket: d.ticket ?? null, text: oneLine(d.question, 90) }));
   return { lines, more: Math.max(0, open.length - 6) };
 }

@@ -2,6 +2,7 @@
 // takes the same view, as a click on the floor.
 import { displayName, dutyOf } from './ceo-screen.js';
 import { avatar } from './avatar.js';
+import { roleBadge } from './badge.js';
 
 const WORDS = { working: 'working', idle: 'break', waiting: 'waits', door: 'needs you' };
 
@@ -18,7 +19,7 @@ export function createRoster({ head, list, app }) {
     for (const r of rows) {
       const b = document.createElement('button'); b.type = 'button'; b.dataset.id = r.id; if (app.selected === r.id) b.setAttribute('aria-current', 'true');
       const i = avatar(r.actor, 28);
-      const n = document.createElement('span'); n.textContent = r.name; const s = document.createElement('small'); s.textContent = r.sub; n.append(s);
+      const n = document.createElement('span'); n.textContent = r.name; const badge = roleBadge(r.id); if (badge) n.append(badge); const s = document.createElement('small'); s.textContent = r.sub; n.append(s);
       const w = document.createElement('span'); w.className = `st ${r.status}`; w.textContent = r.word;
       b.append(i, n, w); box.append(b);
     }

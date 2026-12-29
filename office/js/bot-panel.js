@@ -3,6 +3,7 @@
 // A bot's own words and a file's text reach the page only through textContent, esc() or codeHtml().
 import { get, post, q } from './api.js';
 import { esc } from './md.js';
+import { roleBadge } from './badge.js';
 import { codeHtml } from './code.js';
 import { displayName, dutyOf } from './ceo-screen.js';
 import { avatar } from './avatar.js';
@@ -15,7 +16,7 @@ const clock = (ms) => (ms ? new Date(ms).toTimeString().slice(0, 5) : '');
 const lasted = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`; };
 
 const SKELETON = `
-  <div class="bp-head"><span data-av></span><div class="id"><div class="nm" data-name></div><div class="role" data-role></div></div>
+  <div class="bp-head"><span data-av></span><div class="id"><div class="nm"><span data-name></span><span data-badge></span></div><div class="role" data-role></div></div>
     <button class="x" data-close aria-label="Close this panel and go back to the office">×</button></div>
   <div class="bp-now"><div class="line"><span class="st" data-status></span><span class="what" data-what></span><span class="for" data-for></span></div><div class="tk" data-ticket hidden></div></div>
   <div class="bp-tabs" role="group" aria-label="What to show of this bot">
@@ -67,6 +68,7 @@ export function createBotPanel({ el, app }) {
     if (!id || !data?.bot) return;
     const b = data.bot; const t = data.ticket; const f = data.feed; const [word, cls] = STATUS[b.status] ?? [b.status, ''];
     const name = displayName(b); const nm = $('[data-name]'); if (nm.textContent !== name) { nm.textContent = name; nm.title = name; }
+    const bd = $('[data-badge]'); if (bd.dataset.of !== b.id) { bd.dataset.of = b.id; bd.replaceChildren(...[roleBadge(b)].filter(Boolean)); }
     const role = [b.nickname ? b.title : null, dutyOf(b), b.engine === 'codex' ? 'Codex' : 'Claude', b.team ? `team ${b.team}` : null, f?.model ?? b.model ?? null, b.effort ? `${b.effort} effort` : null].filter(Boolean).join(' · ');
     const rl = $('[data-role]'); if (rl.textContent !== role) { rl.textContent = role; rl.title = role; }
     const live = b.status === 'working' && f;
@@ -107,7 +109,7 @@ export function createBotPanel({ el, app }) {
     const chat = $('[data-chat]'); const key = JSON.stringify(all.map((m) => [m.at, m.who, m.state, m.text.length]));
     if (chat.dataset.key !== key) {
       chat.dataset.key = key; const body = $('.bp-body'); const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
-      chat.replaceChildren(...(all.length ? all.map((m) => { const d = document.createElement('div'); d.className = `msg ${m.who}`; d.textContent = m.text; const s = document.createElement('small'); s.textContent = `${m.who === 'jb' ? 'You' : name} · ${clock(m.at)}${m.state ? ` · ${SENT[m.state] ?? m.state}` : ''}`; d.append(s); return d; }) : [Object.assign(document.createElement('div'), { className: 'bp-empty', innerHTML: '<b>No message yet</b>What you write here reaches this bot before its next step.' })]));
+      chat.replaceChildren(...(all.length ? all.map((m) => { const d = document.createElement('div'); d.className = `msg ${m.who}`; d.textContent = m.text; const s = document.createElement('small'); const badge = m.who === 'jb' ? null : roleBadge(b); s.append(m.who === 'jb' ? 'You' : name, ...(badge ? [badge] : []), ` · ${clock(m.at)}${m.state ? ` · ${SENT[m.state] ?? m.state}` : ''}`); d.append(s); return d; }) : [Object.assign(document.createElement('div'), { className: 'bp-empty', innerHTML: '<b>No message yet</b>What you write here reaches this bot before its next step.' })]));
       if (tab === 'chat' && atEnd) body.scrollTop = body.scrollHeight;
     }
     if (tab === 'chat') seen.set(id, Date.now());

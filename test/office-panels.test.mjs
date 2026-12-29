@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { sidebarFor, officeRows, placeChoices, placeLabel, shownOffices, hiddenCount, hiddenWords } from '../office/js/sidebar.js';
 import { limitRows, limitsAfter } from '../office/js/limits.js';
 import { codeHtml } from '../office/js/code.js';
-import { ceoScreen, displayName, shortName, dutyOf } from '../office/js/ceo-screen.js';
+import { ceoScreen, displayName, shortName, dutyOf, roleOf, nameWithRole, saysRole } from '../office/js/ceo-screen.js';
 
 // added in v7: test/office-panels.test.mjs
 test('the offices dialog lets JB rename every placed office and remove only what he added', () => {
@@ -41,7 +41,7 @@ test('code in the panel is shown, not run', () => { const h = codeHtml({ file: '
 test('a piece of code that was cut says so, and one with no text shows its file', () => { assert.ok(codeHtml({ file: 'a', change: 'write', added: 'x', cut: true }).includes('… cut')); const h = codeHtml({ file: 'src/<b>.ts', change: 'update' }); assert.ok(h.includes('src/&lt;b&gt;.ts')); assert.ok(!h.includes('<pre>')); });
 test('JB\'s screen lists what waits for him: approvals and questions first, then notes', () => {
   const door = [{ id: '1', blocking: false, kind: 'note', question: 'FYI', bot: null, ticket: 't9', raisedAt: 1 }, { id: '2', blocking: true, kind: 'question', question: 'Blue or green?', bot: 'senior-1', ticket: 't1', raisedAt: 3 }, { id: '3', blocking: true, kind: 'failed', question: 'x'.repeat(200), choices: ['Try again', 'Drop it'], bot: 'junior-1', ticket: 't2', raisedAt: 2 }, { id: '4', blocking: true, kind: 'question', question: 'answered', answer: { text: 'y' }, raisedAt: 0 }];
-  const s = ceoScreen(door, { 'senior-1': 'Mike' }); assert.deepEqual(s.lines.map((l) => [l.kind, l.who]), [['approve', 'Junior Software Engineer'], ['ask', 'Mike'], ['note', 'Dispatcher']]); assert.equal(s.lines[0].text.length, 90); assert.equal(s.more, 0);
+  const s = ceoScreen(door, { 'senior-1': 'Mike' }); assert.deepEqual(s.lines.map((l) => [l.kind, l.who]), [['approve', 'Junior Software Engineer'], ['ask', 'Mike (Senior)'], ['note', 'Dispatcher']]); assert.equal(s.lines[0].text.length, 90); assert.equal(s.more, 0);
 });
 test('the order is approvals, then questions, then notes, whatever their ages, and the oldest first inside each', () => {
   const it = (id, raisedAt, blocking, choices) => ({ id, raisedAt, blocking, choices, kind: 'x', question: id });
@@ -109,4 +109,26 @@ test('what the dialog says after hiding is true of the ticket list: a company ta
   assert.equal(repo.company, 'Browns Office'); assert.match(hiddenWords(repo), /Its tickets stay in the list of Browns Office\./); assert.doesNotMatch(hiddenWords(repo), /out of the list/);
   assert.match(hiddenWords(company), /its tickets are out of the list/); assert.match(hiddenWords(null), /out of the office picker/);
   for (const r of [repo, company]) assert.match(hiddenWords(r), /Nothing was removed, and "Show" brings it back\.$/);
+});
+
+// ---------- the role badge beside a bot's name ----------
+
+test('every bot of the staff has a role badge, and what is no bot has none', () => {
+  assert.deepEqual(['senior-1', 'junior-3', 'taqa-2', 'dev-branch', 'qa-branch', 'pr-checker', 'listener'].map((id) => roleOf(id).word), ['Senior', 'Junior', 'TA/QA', 'Dev branch', 'QA branch', 'PR checker', 'Listener']);
+  assert.deepEqual(roleOf({ id: 'taqa-2', nickname: 'Kevin' }), { word: 'TA/QA', key: 'taqa' }); assert.equal(roleOf('junior-1').key, 'junior'); assert.equal(roleOf('dev-branch').key, roleOf('qa-branch').key);
+  for (const none of ['ceo', 'hand-3', 'coderabbit', '', null, undefined, {}]) assert.equal(roleOf(none), null);
+});
+test('in plain words a nickname is followed by the role, and a name that already is the role is left alone', () => {
+  assert.equal(nameWithRole({ id: 'taqa-2', nickname: 'Kevin' }), 'Kevin (TA/QA)'); assert.equal(nameWithRole('senior-1', 'JC'), 'JC (Senior)'); assert.equal(nameWithRole({ id: 'dev-branch', nickname: 'Dev' }), 'Dev (Dev branch)');
+  assert.equal(nameWithRole({ id: 'senior-1', title: 'Senior Software Engineer' }), 'Senior Software Engineer'); assert.equal(nameWithRole({ id: 'listener', title: 'Ticket listener' }), 'Ticket listener');
+  assert.equal(nameWithRole({ id: 'dev-branch', title: 'Senior Software Engineer' }), 'Senior Software Engineer (Dev branch)'); // its title is a Senior's; the badge says what it keeps
+  assert.equal(nameWithRole('taqa-1', shortName({ id: 'taqa-1' })), 'TA/QA 1'); assert.equal(nameWithRole({ id: 'ceo' }, 'CEO JB'), 'CEO JB'); assert.equal(nameWithRole(undefined, 'a session by hand'), 'a session by hand');
+  assert.equal(saysRole('Senior 1', roleOf('senior-1')), true); assert.equal(saysRole('Kevin', roleOf('taqa-2')), false); assert.equal(saysRole('x', null), false);
+});
+test('the badge is markup the office made: a nickname with markup in it stays text beside it', async () => {
+  const { roleBadgeHtml } = await import('../office/js/badge.js');
+  assert.equal(roleBadgeHtml('taqa-2'), '<span class="rb taqa">TA/QA</span>'); assert.equal(roleBadgeHtml({ id: 'junior-1' }), '<span class="rb junior">Junior</span>'); assert.equal(roleBadgeHtml('ceo'), ''); assert.equal(roleBadgeHtml(null), '');
+  const { worksHtml } = await import('../office/js/tickets.js');
+  const state = { queue: [], staff: [{ id: 'senior-1', role: 'senior', team: 1, nickname: '<i>X</i>', ticketId: 't1', status: 'working', step: 'plan' }], tickets: { t1: { id: 't1', code: 'DM-1', title: 'T', stage: 'steps', step: 'plan', team: 1, turn: { bot: 'senior-1', step: 'plan' } } } };
+  const html = worksHtml(state, { at: 'campus' }, null); assert.match(html, /&lt;i&gt;X&lt;\/i&gt;<span class="rb senior">Senior<\/span> · plan/); assert.doesNotMatch(html, /<i>X<\/i>/);
 });

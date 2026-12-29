@@ -52,7 +52,7 @@ test('the list on top of the tickets names each ticket, who has it, and which on
   state.staff[1].nickname = 'Ana';
   const html = worksHtml(state, { at: 'campus' }, { ticket: 't3', bot: 'taqa-2' });
   assert.match(html, /With the bots<span>3<\/span>/); assert.equal(html.split('data-follow=').length - 1, 3);
-  assert.match(html, /data-follow="t2" aria-pressed="false"[^>]*>.*DM-2.*A &lt;b&gt;made up&lt;\/b&gt; title.*Ana · plan.*Follow<\/span>/); // a title is text, never markup
+  assert.match(html, /data-follow="t2" aria-pressed="false"[^>]*>.*DM-2.*A &lt;b&gt;made up&lt;\/b&gt; title.*Ana<span class="rb junior">Junior<\/span> · plan.*Follow<\/span>/); // a title is text, never markup; the name wears its role badge
   assert.match(html, /class="fw on" data-follow="t3" aria-pressed="true"/); assert.match(html, /<span class="at red">waits for you<\/span><span class="go">.*Following<\/span>/);
   assert.match(html, /<span class="at amber">in the queue<\/span>/);
   assert.equal(worksHtml({ tickets: {}, staff: [] }, { at: 'campus' }, null), ''); assert.equal(worksHtml(state, { at: 'repo', id: 'none' }, null), '');

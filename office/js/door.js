@@ -1,6 +1,7 @@
 // "Needs you": what waits at JB's door. A fixed choice is a button; a bot's question gets a box to answer in.
 import { post } from './api.js';
-import { kindOf, titleOf } from './ceo-screen.js';
+import { kindOf, titleOf, nameWithRole } from './ceo-screen.js';
+import { roleBadge } from './badge.js';
 
 const KIND = { approve: 'Decide', ask: 'Question', note: 'Note' };
 const ORDER = ['approve', 'ask', 'note'];
@@ -16,8 +17,9 @@ export function createDoor({ el, app }) {
     const bot = d.bot ? st.staff.find((b) => b.id === d.bot) : null; const t = d.ticket ? st.tickets?.[d.ticket] : null;
     const from = document.createElement('div'); from.className = 'from';
     const chip = document.createElement('span'); chip.className = `kind ${kind}`; chip.textContent = KIND[kind]; chip.dataset.word = KIND[kind];
-    from.append(chip, [bot?.nickname || titleOf(d.bot) || 'Dispatcher', t?.code].filter(Boolean).join(' · '));
-    if (bot) { const see = document.createElement('button'); see.type = 'button'; see.dataset.bot = bot.id; see.textContent = 'Show'; see.style.cssText = 'margin-left:8px;padding:0 8px;font-size:10.5px'; see.setAttribute('aria-label', `Show ${bot.nickname || bot.title}`); from.append(see); }
+    const badge = bot ? roleBadge(bot) : null;
+    from.append(chip, bot?.nickname || titleOf(d.bot) || 'Dispatcher', ...(badge ? [badge] : []), ...(t?.code ? [` · ${t.code}`] : []));
+    if (bot) { const see = document.createElement('button'); see.type = 'button'; see.dataset.bot = bot.id; see.textContent = 'Show'; see.style.cssText = 'margin-left:8px;padding:0 8px;font-size:10.5px'; see.setAttribute('aria-label', `Show ${nameWithRole(bot, bot.nickname || bot.title)}`); from.append(see); }
     const text = document.createElement('div'); text.className = 'q'; text.textContent = d.question;
     node.append(from, text);
     const btns = document.createElement('div'); btns.className = 'btns';

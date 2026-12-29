@@ -1,7 +1,7 @@
 // The office page: it reads the company from its own server, draws it, and sends JB's decisions back.
 import { get, post, events } from './api.js';
 import { esc } from './md.js';
-import { ceoScreen, displayName } from './ceo-screen.js';
+import { ceoScreen, displayName, nameWithRole } from './ceo-screen.js';
 import { botScreen } from './bot-screen.js';
 import { limitRows } from './limits.js';
 import { usageRows } from './usage.js';
@@ -171,7 +171,7 @@ const pressedView = () => $('views').querySelector('.v[aria-pressed="true"]');
 function renderViews() {
   const st = app.state; const cos = st?.offices?.companies ?? []; const v = app.view; const held = pov.of;
   const busy = census(st); const door = (st?.door ?? []).length; const needs = (st?.door ?? []).filter((d) => d.blocking).length;
-  const eyes = !held ? null : held === 'ceo' ? 'your own eyes' : held === 'coderabbit' ? 'CodeRabbit' : held.startsWith('hand-') ? 'a session by hand' : displayName(st?.staff?.find((b) => b.id === held));
+  const eyes = !held ? null : held === 'ceo' ? 'your own eyes' : held === 'coderabbit' ? 'CodeRabbit' : held.startsWith('hand-') ? 'a session by hand' : nameWithRole(st?.staff?.find((b) => b.id === held));
   const fol = app.follow; const folCode = fol ? st?.tickets?.[fol.ticket]?.code ?? 'a ticket' : null;
   const key = JSON.stringify([cos.map((c) => [c.id, c.name, c.repos.map((r) => [r.id, r.name])]), v, eyes, busy, door, needs, fol, folCode]); const box = $('view-btns'); if (box.dataset.key === key) return; box.dataset.key = key;
   const had = document.activeElement?.closest?.('#view-btns button')?.dataset.v;
@@ -284,7 +284,7 @@ function followStep(first = false) {
   const moved = Boolean(at.bot) && at.bot !== f.bot; const changed = moved || at.state !== f.state; f.state = at.state; f.code = code;
   if (at.bot && (moved || app.selected !== at.bot)) {
     const was = f.bot; f.bot = at.bot; const b = st.staff.find((x) => x.id === at.bot);
-    if (was && moved) said(`${code} went on to ${displayName(b)}${b?.step ? `: ${b.step}` : ''}. Your view went with it.`);
+    if (was && moved) said(`${code} went on to ${nameWithRole(b)}${b?.step ? `: ${b.step}` : ''}. Your view went with it.`);
     select(at.bot, { following: true });
   } else if (first && !at.bot) said(`${code} is ${followWords(at.state)[0]}. Your view goes to the first bot that takes it.`);
   if (changed) { renderViews(); if (tab === 'tickets') tickets.redraw(); }

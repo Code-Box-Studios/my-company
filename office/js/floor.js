@@ -7,7 +7,7 @@ import { OrbitControls } from '../vendor/three/OrbitControls.js';
 import { campus, standOf, CEO } from './campus.js';
 import { lookOf } from './looks.js';
 import { povPose } from './pov.js';
-import { shortName, dutyOf } from './ceo-screen.js';
+import { shortName, dutyOf, roleOf, saysRole } from './ceo-screen.js';
 import { typed, typingChars, wrap, typeFrom, tookWords, tokens, langOf, badgeOf } from './bot-screen.js';
 import { Batch, floorTextures, canvasTexture, screenTexture, palette, clockHours, lights, desk, chair, stool, plant, shelf, sofa, poolTable, arcade, arcadeGlow, coffee, highTable, counter, lampPost, floorLamp, tree, whiteboardFrame, wall, hoopCourt, pickleCourt, bench, fountain, flowerBed, yogaMat, canteenTable, servery, vending, snackKiosk, parasolTable } from './dressing.js';
 import { makeFigure, figureMaterial, poseFigure } from './bodies.js';
@@ -526,13 +526,13 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
   // reckoned from the text, so that no frame has to ask the page for it.
   function label(a, name, cls, code, card) {
     const text = JSON.stringify([name, cls, code, card]); if (text === a.text) return; a.text = text;
-    a.tw = String(name).length * 6.2 + 26 + (code ? String(code).length * 5.8 + 8 : 0);
+    a.tw = String(name).length * 6.2 + 26 + (card.badge ? card.badge.word.length * 5.4 + 14 : 0) + (code ? String(code).length * 5.8 + 8 : 0);
     a.el.className = `tag ${cls}${a.mini ? ' mini' : ''}${a.el.classList.contains('below') ? ' below' : ''}`;
     const part = (tag, c, words) => { const e = document.createElement(tag); if (c) e.className = c; if (words != null) e.textContent = words; return e; };
     const tip = part('span', 'tip'); tip.append(part('b', '', name)); if (card.role) tip.append(part('span', 'ro', card.role));
     if (card.state) { const st = part('span', 'st'); st.append(part('i'), part('span', '', card.state)); tip.append(st); }
     if (card.note) { const on = part('span', `on${card.mono ? ' mono' : ''}`); if (card.code) on.append(part('code', '', card.code)); on.append(part('span', '', card.note)); tip.append(on); }
-    a.el.replaceChildren(part('i'), part('span', 'nm', name), ...(code ? [part('span', 'tk', code)] : []), tip);
+    a.el.replaceChildren(part('i'), part('span', 'nm', name), ...(card.badge ? [part('span', `rb ${card.badge.key}`, card.badge.word)] : []), ...(code ? [part('span', 'tk', code)] : []), tip);
   }
   // Where the card opens: over the chip, or under it when the chip is near the top of the window; and moved
   // sideways as far as it takes to stay clear of the window's edges and of the side panels.
@@ -568,7 +568,9 @@ export function createFloor({ stage, labels, onPick = () => {}, reduced = () => 
       if (s) send(a, s);
       if (b.status === 'working' && s?.screen != null) lit.set(s.screen, a.look.colour);
       const how = b.status === 'working' ? ['Working', b.step] : b.status === 'door' ? ['Waits for you'] : ['On a break', doing(a)];
-      label(a, shortName(b), b.status === 'door' ? 'need' : b.status, t?.code ?? '', { role: [b.title, dutyOf(b)].filter(Boolean).join(' · '), state: how.filter(Boolean).join(' · '), code: t?.code ?? '', note: t ? t.title ?? '' : '' });
+      // The badge says the role beside a nickname. A bot with no nickname wears its role as its name ("Senior 1").
+      const role = roleOf(b); const worn = shortName(b);
+      label(a, worn, b.status === 'door' ? 'need' : b.status, t?.code ?? '', { badge: role && !saysRole(worn, role) ? role : null, role: [b.title, dutyOf(b)].filter(Boolean).join(' · '), state: how.filter(Boolean).join(' · '), code: t?.code ?? '', note: t ? t.title ?? '' : '' });
     }
     // sessions JB runs by hand: visitors of their company
     const count = {};

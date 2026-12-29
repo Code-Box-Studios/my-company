@@ -2,6 +2,7 @@
 // holds the decision. Every word of other people goes through esc(), md() or plain().
 import { get, post, del, q } from './api.js';
 import { esc, md, plain } from './md.js';
+import { roleBadgeHtml } from './badge.js';
 import { codeOf, titleOf, companyWords } from './tickets.js';
 import { displayName } from './ceo-screen.js';
 import { instructionsBox, INSTRUCTIONS_MAX } from './instructions.js';
@@ -88,7 +89,7 @@ export function createTicketDetail({ el, app }) {
     } else if (mine && mine.stage !== 'dropped' && mine.stage !== 'built') {
       const bot = mine.turn?.bot ?? st.staff.find((b) => b.ticketId === id)?.id ?? null; const who = bot ? st.staff.find((b) => b.id === bot) : null;
       btn = `<button class="pri" data-follow="${esc(id)}" title="See it through the eyes of the bot that works on it. Your view goes with it to the next bot.">Follow it</button>${bot ? `<button data-bot="${esc(bot)}">Show its bot</button>` : ''}`;
-      lines.push(`The company has ${esc(mine.code)}: ${esc(says?.[0] ?? mine.stage)}${who && mine.turn ? `, ${esc(displayName(who))} is on it` : ''}.${mine.why ? ` ${esc(mine.why)}.` : ''}`);
+      lines.push(`The company has ${esc(mine.code)}: ${esc(says?.[0] ?? mine.stage)}${who && mine.turn ? `, ${esc(displayName(who))}${roleBadgeHtml(who)} is on it` : ''}.${mine.why ? ` ${esc(mine.why)}.` : ''}`);
     } else {
       if (!rowOf()) lines.push('Only a ticket of your own list can be given to a bot.');
       else if (asked) { btn = ''; lines.push(`${esc(asked.why)} Which repository is it for?`); }
