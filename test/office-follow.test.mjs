@@ -85,3 +85,10 @@ test('a built ticket whose conflicts are being solved is followed to the Develop
   assert.match(betweenWords(list({ solve: { files: 5, checking: true } })[0]).join(' '), /checks the solved files/); assert.match(betweenWords(list({ why: 'the PC has no room now' })[0]).join(' '), /the PC has no room now/);
   assert.equal(inTheWorks({ staff: [dev()], queue: [], tickets: { t1: ticket({ stage: 'built', land: { state: 'ask' } }) } }).length, 0);
 });
+
+test('a merged ticket on its way to QA is followed: its Senior while it writes, the desk while it asks, and over once it is there', () => {
+  const t = (qa) => ticket({ stage: 'built', kept: 1, land: { state: 'done' }, qa: { state: 'read', card: null, why: null, ...qa } }); const jc = (more) => ({ id: 'senior-1', role: 'senior', team: 1, status: 'idle', step: null, ticketId: null, ...more }); const busy = jc({ status: 'working', step: 'write', ticketId: 't1' });
+  assert.deepEqual(followTarget(t({ state: 'write' }), [busy], 'dev-branch'), { bot: 'senior-1', state: 'working', over: false }); assert.deepEqual(followTarget(t({ state: 'open' }), [jc()], 'senior-1'), { bot: 'senior-1', state: 'between', over: false }); assert.equal(followTarget(t({ state: 'ask', card: 'd1' }), [jc()], 'senior-1').state, 'door');
+  for (const state of ['done', 'mine']) assert.equal(followTarget(t({ state }), [jc()], 'senior-1').over, true, state); const list = (qa, staff = [jc()]) => inTheWorks({ staff, queue: [], tickets: { t1: t(qa) } });
+  assert.deepEqual([list({ state: 'write' }, [busy])[0].bot, list({ state: 'write' }, [busy])[0].step], ['senior-1', 'write']); assert.equal(list({ state: 'post' })[0].next, 'the company posts the QA brief'); assert.match(betweenWords(list({ state: 'open', why: 'gh is not signed in' })[0])[0], /waits: gh is not signed in/); assert.equal(list({ state: 'done' }).length, 0);
+});

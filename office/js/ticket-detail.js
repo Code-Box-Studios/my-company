@@ -88,7 +88,7 @@ export function createTicketDetail({ el, app }) {
   function foot(t) {
     const st = app.state; const mine = st?.tickets?.[id]; const says = companyWords(mine); const url = clickup(data?.ticket, id); let btn = ''; const lines = [];
     // While a finished ticket waits for JB or is being merged, nothing here would take his words: "Send it back" does.
-    const land = landWords(mine, { paused: Boolean(st?.paused) }); const onItsWay = Boolean(land) && mine.land.state !== 'done'; const b = onItsWay ? null : box();
+    const land = landWords(mine, { paused: Boolean(st?.paused) }); const onItsWay = Boolean(land) && (mine.land.state !== 'done' || (Boolean(land.qa) && !['done', 'mine'].includes(mine.qa.state))); const b = onItsWay ? null : box();
     let rooms = '';
     const open = `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open in ClickUp</a>`;
     // The company is asked and has not answered: the button says so and cannot be pressed twice.
@@ -108,8 +108,9 @@ export function createTicketDetail({ el, app }) {
         btn = '<button class="pri" data-queue>Put a bot on it</button>'; const all = roomsHere(); const to = picked();
         if (all.length > 1) rooms = `<div class="where"><span id="td-where">Office</span><div class="choose" role="group" aria-labelledby="td-where"${botsDecide() ? ' aria-describedby="td-where-hint"' : ''}>${botsDecide() ? `<button data-room="" aria-pressed="${!to}">Bots decide</button>` : ''}${all.map((r) => `<button data-room="${esc(r.id)}" aria-pressed="${r === to}">${esc(r.name)}</button>`).join('')}</div></div>${botsDecide() ? `<p class="hint" id="td-where-hint">${to ? `It stays in ${esc(to.name)}. If the Senior finds that the code is in another office, you are asked first.` : 'The Senior looks for the code first and takes the ticket to the office where the change belongs.'}</p>` : ''}`;
       }
-      if (onItsWay) { btn = land.card ? `<button class="pri" data-review="${esc(land.card)}" title="Your desk opens with what it changes and the ways to answer.">Review it</button>` : ''; asked = null; }
+      if (onItsWay) { btn = land.card ? `<button class="pri" data-review="${esc(land.card)}" title="Your desk opens with ${land.qa ? 'the question' : 'what it changes'} and the ways to answer.">${land.qa ? 'Answer it' : 'Review it'}</button>` : ''; asked = null; }
       if (land) lines.push(`${esc(mine.code)}: ${esc(land.line)}`);
+      const q = land?.qa; if (q) { lines.push(`${esc(q.line)}${q.pr ? ` <a href="${esc(q.pr.url)}" target="_blank" rel="noopener noreferrer">Pull request #${esc(q.pr.number)}</a>.` : ''}`, ...q.notes.map(esc)); if (q.card && !onItsWay) btn = `<button class="pri" data-review="${esc(q.card)}" title="Your desk opens with the question and the ways to answer.">Answer it</button>${btn.replace('class="pri" ', '')}`; }
       else if (mine?.stage === 'built') {
         // Its bots stay its bots until it is merged into development and ready for qa: they know the ticket.
         const bots = mine.kept == null ? [] : st.staff.filter((x) => x.team === mine.kept && /^(senior|junior|taqa)-/.test(x.id));

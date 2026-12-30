@@ -148,7 +148,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     const got = s?.solved ?? null; const kind = got ? 'solved' : v.kind; const commits = based ? await work.ownLine(at, { base: t.base, tip }) : []; const gain = based && kind !== 'conflict' ? await work.gainOf(at, { base: t.base, against: f.development, tip, tree: got?.tree ?? null }) : null;
     const known = proof.proofOf(t.id, tip) ?? dispatcher.prove?.(t.id) ?? null; // a ticket from before the company kept proofs gets it now, while its files are there
     const of = { repo: at.repo, url: at.url, branch: t.branch, work: tip, commits, gen: t.land.gen, base: t.base, against: f.development, trunk: f.trunk, ...(solver ? { solver: true } : {}), ...(got ? { solution: got.solution, sid: got.sid, tree: got.tree, checks: got.checks.list, policy: got.policy, report: got.report } : {}) };
-    return ask(t, landCard(kind, { of, problems: v.problems, conflicts: v.conflicts, gain, proof: known, commits: commits.length, doubt: Boolean(t.land.doubt), why: s?.why ?? '', retry: Boolean(s?.retry), full: Boolean(s?.full), solved: got }), got || s?.retry ? told : { ...told, solve: null, solution: null }); // nothing for the bot to do any more
+    return ask(t, landCard(kind, { of, problems: v.problems, conflicts: v.conflicts, gain, proof: known, commits: commits.length, doubt: Boolean(t.land.doubt), why: s?.why ?? '', retry: Boolean(s?.retry), full: Boolean(s?.full), solved: got, pr: Boolean(repo.land.pr) }), got || s?.retry ? told : { ...told, solve: null, solution: null }); // nothing for the bot to do any more
   }
 
   async function answered(t, card) {

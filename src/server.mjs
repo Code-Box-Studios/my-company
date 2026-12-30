@@ -72,8 +72,8 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     if (engine === 'codex') { let at = 0; try { at = fs.statSync(codexList.file).mtimeMs; } catch { at = 0; } if (at !== codexList.at) { codexList.at = at; try { codexList.data = at ? JSON.parse(fs.readFileSync(codexList.file, 'utf8')) : null; } catch { codexList.data = null; } } }
     return modelsOf(engine, cfg, engine === 'codex' ? codexList.data : null, state?.ranAs ?? {});
   }
-  // A finished ticket whose card about the merge is open at JB's desk.
-  const asksJb = (state, t) => t.stage === 'built' && t.land?.state === 'ask' && (state.door ?? []).some((d) => d.id === t.land.card && !d.answer);
+  // A finished ticket whose card about the merge, or about its way to QA, is open at JB's desk.
+  const asksJb = (state, t) => t.stage === 'built' && [t.land?.state === 'ask' ? t.land.card : null, t.qa?.card].some((id) => id && (state.door ?? []).some((d) => d.id === id && !d.answer));
   function staffOf(state) {
     const held = (b) => (b.team == null ? null : Object.values(state.tickets ?? {}).find((t) => t.team === b.team) ?? null);
     // The finished tickets a bot's team keeps until they are merged into development and ready for qa: it works on none of
@@ -81,7 +81,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     const keeps = (b) => (b.team == null ? [] : Object.values(state.tickets ?? {}).filter((t) => t.kept === b.team && t.team == null && t.stage === 'built' && t.code).map((t) => ({ id: t.id, code: t.code })));
     const brings = (b) => (b.role !== 'senior' || b.team == null ? null : Object.values(state.tickets ?? {}).find((t) => t.kept === b.team && t.team == null && asksJb(state, t)) ?? null);
     return STAFF.map((b) => {
-      const s = settings(state, cfg, b.id); const on = held(b); const cur = dispatcher.working(b.id); const job = cur && b.team == null && cur.ticket ? state.tickets?.[cur.ticket] ?? null : null; const t = on ?? (cur ? job : brings(b)); // a bot of no team has a ticket for as long as its job takes
+      const s = settings(state, cfg, b.id); const on = held(b); const cur = dispatcher.working(b.id); const t = (cur?.ticket ? state.tickets?.[cur.ticket] : null) ?? on ?? (cur ? null : brings(b)); // the ticket it works on now: a bot of no team has one for as long as its job takes, and a Senior may write for QA about one while its team has the next
       const status = cur ? 'working' : !t ? 'idle' : (t !== on || t.waiting?.door || t.waiting?.jb || t.waiting?.hold) ? 'door' : 'waiting';
       return {
         id: b.id, title: b.title, role: b.role, engine: b.engine, team: b.team ?? null, keeps: keeps(b), phase: b.phase ?? 1, chat: writable(b), model: s.model, effort: s.effort, efforts: EFFORTS[b.engine] ?? [], models: modelsFor(b.engine, state), own: { model: state.bots?.[b.id]?.model ?? null, effort: state.bots?.[b.id]?.effort ?? null }, defaults: { model: cfg.staffDefaults?.[b.id]?.model ?? null, effort: cfg.staffDefaults?.[b.id]?.effort ?? null }, nickname: nameOf(state, b.id),
@@ -90,13 +90,18 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     });
   }
 
+  // How far a merged ticket is on its way to QA. The texts and the folder they are written in stay here.
+  function qaView(t) {
+    const q = t.qa; const named = (id) => ({ id, name: q.tasks.find((x) => x.id === id)?.name ?? id }); const once = (list) => [...new Set(list)];
+    return { state: q.state, why: q.why ?? null, nextAt: q.nextAt ?? null, card: q.card ?? null, sending: q.writing?.what ?? null, writes: Boolean(q.attempt), pr: q.pr ? { number: q.pr.number, url: q.pr.url } : null, posted: Object.keys(q.posted).map(named), moved: once(q.moved.map((m) => m.id)).map(named), left: q.left.map(({ id, name, status, why }) => ({ id, name, status, why })), unseen: Boolean(q.pictures && q.draft && Object.keys(q.posted).length) };
+  }
   // A ticket the bots have, without its text: the description is other people's writing and is read on its own.
   function ticketView(t, all) {
     const room = all.companies.flatMap((c) => c.repos).find((r) => r.fromConfig && r.config === t.repo) ?? null;
     return {
       id: t.id, code: t.code, title: t.title, repo: t.repo, office: { company: room?.company ?? null, repo: room?.id ?? null }, stage: t.stage, step: t.step ?? null, team: t.team ?? null, kept: t.kept ?? null,
       waiting: t.waiting ?? null, pending: t.pending ?? null, why: t.why ?? null, moved: t.moved ? { from: t.moved.from, by: t.moved.by, why: t.moved.why ?? null, at: t.moved.at } : null, instructions: t.instructions ?? null, returning: t.returning ?? null, failures: t.failures ?? 0, rounds: t.rounds ?? {}, branch: t.branch ?? null, worktree: t.worktree ?? null,
-      land: t.land ? { state: t.land.state, why: t.land.why ?? null, nextAt: t.land.nextAt ?? null, card: t.land.card ?? null, sending: Boolean(t.land.writing), ...(t.land.state === 'ask' && isFull(t.land.solve) ? { full: true } : {}), ...(t.land.state === 'solve' && t.land.solve ? { solve: { files: t.land.solve.files.length, checking: Boolean(t.land.solve.want) } } : {}) } : null, merged: t.merged ? { at: t.merged.at, by: t.merged.by, solved: t.merged.solved ?? 0 } : null,
+      land: t.land ? { state: t.land.state, why: t.land.why ?? null, nextAt: t.land.nextAt ?? null, card: t.land.card ?? null, sending: Boolean(t.land.writing), ...(t.land.state === 'ask' && isFull(t.land.solve) ? { full: true } : {}), ...(t.land.state === 'solve' && t.land.solve ? { solve: { files: t.land.solve.files.length, checking: Boolean(t.land.solve.want) } } : {}) } : null, merged: t.merged ? { at: t.merged.at, by: t.merged.by, solved: t.merged.solved ?? 0 } : null, qa: t.qa ? qaView(t) : null,
       turn: t.turn ? { bot: t.turn.bot, step: t.turn.step, startedAt: t.turn.startedAt ?? null } : null, queuedAt: t.queuedAt ?? null, builtAt: t.builtAt ?? null, costUsd: t.costUsd ?? 0,
     };
   }

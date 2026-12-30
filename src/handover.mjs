@@ -14,7 +14,6 @@ import { checkDraft, commentOf, isBrief, isSame, layPapers, readDraft } from './
 import { rmNoFollow } from './git.mjs';
 import { repoGit } from './gitrun.mjs';
 import { FILES, readCapped, ticketDir } from './handoff.mjs';
-import { slugOf as realSlugOf } from './pulls.mjs';
 import { SOLVER } from './solver.mjs';
 import { team } from './staff.mjs';
 import { family, mayGo, mayWrite, needsQa, toQa, withQa } from './status.mjs';
@@ -24,12 +23,13 @@ const READS = [1, 5, 15, 60].map(min); // when a comment nobody heard the end of
 const TRIES = 3; const PLAN_MAX = 200_000; const BRIEF_MAX = 15_000;
 const norm = (s) => String(s ?? '').trim().toLowerCase(); const short = (sha) => String(sha ?? '').slice(0, 9);
 const clip = (s, n) => { const v = String(s ?? '').trim(); return v.length > n ? `${v.slice(0, n - 1)}…` : v; };
+const called = (t, task) => (task.id === t.id ? task.name.replace(/^\[[^\]]*\]\s*/, '') : task.name); // the card of a ticket names its code already
 const clear = (q) => Object.assign(q, { why: null, nextAt: null, waits: 0 });
 const saidBy = (a) => [a?.choice ? `${a.choice}.` : '', a?.text ?? ''].filter(Boolean).join(' ');
 // In development, at rest, and nobody works on it: only then is anything sent about a ticket.
 const rests = (x) => x?.stage === 'built' && x.team == null && !x.waiting && x.land?.state === 'done' && Boolean(x.merged?.tip);
 
-export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, proof, now = Date.now, log = () => {}, poke = () => {}, emit = () => {}, slugOf = realSlugOf }) {
+export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, proof, now = Date.now, log = () => {}, poke = () => {}, emit = () => {} }) {
   let stopped = false; let running = null; const root = path.join(cfg.stateDir, 'handover'); const dirOf = (id) => path.join(root, id);
   const tk = (id) => store.get().tickets[id] ?? null; const home = (t) => cfg.repos.find((r) => r.name === t?.repo) ?? null; const prOf = (t) => home(t)?.land?.pr ?? null;
   const record = (type, more) => store.log({ type, ...more }).catch(() => {}); const github = (t) => ({ slug: t.qa.at.slug, as: prOf(t)?.as ?? t.qa.at.as });
@@ -92,7 +92,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
     }
     return unsure ? { ask: unsure } : r.whole ? {} : { wait: `Not all comments of "${task.name}" came back, so the company cannot see whether its brief is there.` };
   }
-  const askBrief = (t, task, c) => ask(t, qaCard('qa-question', { of: { id: t.qa.id, comment: c.id, task: task.id, text: clip(c.text, BRIEF_MAX) }, brief: { name: task.name, text: clip(c.text, 700) } }));
+  const askBrief = (t, task, c) => ask(t, qaCard('qa-question', { of: { id: t.qa.id, comment: c.id, task: task.id, text: clip(c.text, BRIEF_MAX) }, brief: { name: called(t, task), text: clip(c.text, 700) } }));
 
   // ---------- the states ----------
 
@@ -113,7 +113,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
     const need = wanted(plain(known.qa.pr)); const usable = q.draft && !checkDraft({ ...q.draft, briefs: Object.fromEntries(need.map((x) => [x.id, q.draft.briefs?.[x.id]])) }, { code: t.code, labels: names.names, tasks: need, pr: !pull }).length;
     const write = !usable && (!pull || need.length > 0); if (write) papers = lay(t, ticket);
     return next(t, write ? 'write' : 'open', (y, x) => {
-      Object.assign(y, { tasks: f.tasks.map(({ why, ...task }) => task), labels: names.names, pr: known.qa.pr, left: [], tries: 0, ...(papers ? { papers, draft: null } : {}) });
+      Object.assign(y, { pictures: proof.proofOf(t.id, q.tip)?.pictures === 'taken', tasks: f.tasks.map(({ why, ...task }) => task), labels: names.names, pr: known.qa.pr, left: [], tries: 0, ...(papers ? { papers, draft: null } : {}) });
       for (const task of f.tasks) if (!task.own && !withQa(task.status, task.closed)) leave(y, task, task.why);
       for (const id of f.missing) leave(y, { id, name: id, status: null }, 'ClickUp did not give it back'); for (const [id, c] of briefs) count(y, x, id, c.id, c.text);
     });
@@ -237,7 +237,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
     const who = await clickup.me(); const r = who.ok ? await clickup.commentsSince(w.task, { since: w.at - min(5), by: who.me.id }, t.id) : who; if (!r.ok) return later(t, `ClickUp could not be read: ${r.why}`);
     const c = r.comments.find((x) => isSame(w.text, x.text)); if (c) return end(t, 'found', (y, x) => count(y, x, w.task, c.id)); const reads = (w.reads ?? 0) + 1;
     if (reads <= READS.length) { await patch(t, (y) => { if (!y.writing) return false; y.writing.reads = reads; y.why = 'It is not known yet whether the QA brief arrived on ClickUp. The company looks for it again.'; y.nextAt = now() + READS[reads - 1]; }); return 'wait'; }
-    if (!about) return end(t, 'never found'); const task = q.tasks.find((x) => x.id === w.task); return ask(t, qaCard('qa-held', { of: { id: q.id }, lost: { name: task?.name ?? w.task }, done: q.pr ? [`Pull request #${q.pr.number} is there.`] : [] }));
+    if (!about) return end(t, 'never found'); const task = q.tasks.find((x) => x.id === w.task); return ask(t, qaCard('qa-held', { of: { id: q.id }, lost: { name: task ? called(t, task) : w.task }, done: q.pr ? [`Pull request #${q.pr.number} is there.`] : [] }));
   }
 
   // ---------- JB's answers, and what comes after ----------
@@ -265,12 +265,12 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
       if (!r.ok || withQa(r.task.status, r.task.closedStatuses)) { await patch(t, (y) => { y.redo = null; clear(y); if (!r.ok) leave(y, task ?? { id: q.redo, name: q.redo, status: null }, r.why); }); return 'again'; }
       if (!(await begin(t, 'status', { task: q.redo, from: r.task.status }))) return 'wait'; const s = await toQa(r.task, clickup, t.id); if (s.ok && s.moved) return end(t, 'moved', (y, x, w, st) => moved(y, w, s.moved.to, st)); if (s.ok) return end(t, 'left', (y) => { y.redo = null; if (s.left) leave(y, { ...task, status: r.task.status }, s.left); }); if (s.busy) return later(t, s.why); const tries = q.tries + 1;
       if (tries < TRIES) { await end(t, 'not known', (y) => { y.tries = tries; }); return later(tk(t.id), s.why); }
-      await end(t, 'not known', (y) => { y.tries = 0; y.redo = null; }); return ask(tk(t.id), qaCard('qa-back', { of: { id: q.id, task: q.redo }, back: { name: task?.name ?? q.redo, why: `The status could not be set. ${s.why}.` } }));
+      await end(t, 'not known', (y) => { y.tries = 0; y.redo = null; }); return ask(tk(t.id), qaCard('qa-back', { of: { id: q.id, task: q.redo }, back: { name: task ? called(t, task) : q.redo, why: `The status could not be set. ${s.why}.` } }));
     }
     const m = [...q.moved].reverse().find((x, i, all) => all.findIndex((y) => y.id === x.id) === i && !x.asked && read > Math.max(x.at, x.seen ?? 0) && norm(l.rows?.find((r) => r.id === x.id)?.status) === 'dev review'); if (!m) return 'wait';
     const same = (y) => y.moved.find((x) => x.id === m.id && x.at === m.at); const r = await clickup.ticket(m.id, t.id); if (!r.ok) return later(t, `ClickUp could not be read: ${r.why}`); // the list may be older than the move
     if (norm(r.ticket.status) !== 'dev review') { await patch(t, (y) => { same(y).seen = read; clear(y); }); return 'again'; } const me = store.get().me; const [c] = (r.ticket.comments ?? []).filter((x) => x.at > m.at && x.by !== me?.username && x.text.trim()).sort((x, y) => y.at - x.at);
-    return ask(t, qaCard('qa-back', { of: { id: q.id, task: m.id }, back: { name: m.name, comment: c ? { by: c.by, text: clip(c.text, 700) } : null } }), (y) => { same(y).asked = true; });
+    return ask(t, qaCard('qa-back', { of: { id: q.id, task: m.id }, back: { name: called(t, m), comment: c ? { by: c.by, text: clip(c.text, 700) } : null } }), (y) => { same(y).asked = true; });
   }
 
   // The merged commit is a new one: a new round. What is on record about the rounds before stays, and their briefs are told
@@ -280,7 +280,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
     const told = old ? Object.entries(old.posted).map(([id, p]) => ({ name: old.tasks.find((x) => x.id === id)?.name ?? id, text: p.text ?? old.draft?.briefs?.[id] })).filter((b) => b.text) : []; const id = crypto.randomUUID(); let made = false;
     await store.update((st) => {
       const x = st.tickets[t.id]; if ((x?.qa?.id ?? null) !== (old?.id ?? null) || x.qa?.writing || !rests(x) || x.merged.tip !== tip) return; if (x.qa) gone(st, x.qa, 'there is a newer merge'); made = true;
-      x.qa = { id, tip, follow: (x.briefed ?? []).some((b) => b.tip !== tip), state: 'read', then: null, tries: 0, attempt: null, papers: null, words: [], wrong: [], why: null, nextAt: null, waits: 0, card: null, part: false, at: { url: land.url, repo, slug: slugOf(land.url), branch: x.branch, as: land.pr.as },
+      x.qa = { id, tip, follow: (x.briefed ?? []).some((b) => b.tip !== tip), state: 'read', then: null, tries: 0, attempt: null, papers: null, words: [], wrong: [], why: null, nextAt: null, waits: 0, card: null, part: false, at: { url: land.url, repo, slug: land.pr.slug, branch: x.branch, as: land.pr.as },
         tasks: [], labels: [], pr: null, draft: null, writing: null, posted: {}, said: Object.fromEntries(Object.entries(old?.said ?? {}).filter(([, v]) => v === 'other')), moved: [], left: [], redo: null, last: told.length ? { tip: old.tip, briefs: told } : old?.last ?? null, doneAt: null };
     });
     if (made && old) rmNoFollow(dirOf(old.id)); if (made) { record('handover', { ticket: t.id, qa: id, tip }); emit({ type: 'ticket', id: t.id }); } return made ? 'again' : 'wait';

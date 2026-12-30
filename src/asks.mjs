@@ -176,7 +176,7 @@ export function askFor({ kind, question, step = null, facts = null, turn = null,
 // The card of a finished ticket. facts: { of, problems, conflicts, gain, proof, commits, why }. lines: why, one fact each.
 // → { kind, question, choices, ask }
 const some = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
-export function landCard(kind, { of = null, problems = [], conflicts = [], gain = null, proof = null, commits = 0, why = '', doubt = false, retry = false, full = false, solved = null, question = '', bot = null } = {}) {
+export function landCard(kind, { of = null, problems = [], conflicts = [], gain = null, proof = null, commits = 0, why = '', doubt = false, retry = false, full = false, solved = null, question = '', bot = null, pr = false } = {}) {
   const back = { ...own(SEND_BACK, 'Write below what has to change. The same bots change it, check it again, and then ask you again.'), words: true };
   const mine = own(MERGE_MINE, ALONE);
   const card = (type, question, lines, options, recommended, because, more = {}) => ({ kind, question, choices: options.map((o) => o.label), ask: { v: CARD, type, need: question, why: lines.join(' '), lines, options, recommended, because, box: 'note', of, ...more } });
@@ -199,7 +199,7 @@ export function landCard(kind, { of = null, problems = [], conflicts = [], gain 
     ...(gain ? [`It changes ${some(gain.files.length, 'file')} in development: ${gain.added} lines added, ${gain.removed} removed.${gain.more ? ` It also brings ${some(gain.more, 'commit')} from main that development does not have yet.` : ''}`] : []),
     unseen ? 'There are no screenshots, so nobody has seen it on a screen yet.' : proof?.pictures === 'taken' ? `There ${proof.names.length === 1 ? 'is' : 'are'} ${some(proof.names.length, 'screenshot')}.` : proof ? 'Nothing changes on screen.' : '',
     solved ? '' : 'It merges without conflicts.'].filter(Boolean);
-  const merge = own(MERGE, `The branch${commits ? ` (${some(commits, 'commit')})` : ''} and the merge go to GitHub, which then updates the development site. Its bots stay on the ticket until ClickUp shows it as ready for qa.`);
+  const merge = own(MERGE, `The branch${commits ? ` (${some(commits, 'commit')})` : ''} and the merge go to GitHub, which then updates the development site. ${pr ? 'Then the company opens the pull request, posts the QA brief and sets ready for qa.' : 'Its bots stay on the ticket until ClickUp shows it as ready for qa.'}`);
   if (solved) {
     // The company's own checks of the very files that would be sent. "ok" is said of nothing else.
     const list = solved.checks?.list ?? []; const good = list.length > 0 && list.every((c) => c.ok === true); const said = list.map((c) => `${c.name}: ${c.ok ? 'ok' : c.ok === false ? 'failed' : 'could not be run'}.`).join(' ');

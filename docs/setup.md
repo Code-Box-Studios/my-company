@@ -161,7 +161,36 @@ sudo btrfs balance start -dusage=75,limit=10 /home
 A ticket is also held when its branch has a commit that came in from another branch, or a file that looks private
 (`.env*`, `id_*`, keys). When there is a newer commit by the time of the merge, you are asked again about that one.
 
-Take `land` out of the config file to switch this off. Nothing new is sent then. A merge that was on its way is still
+### And on to QA
+
+With `pr` in `land` the company goes on after the merge, without a further question:
+
+```json
+"land": { "url": "git@github.com:your-org/your-repo.git", "pr": { "as": "your-github-name", "cc": [{ "name": "Their Name", "id": "12345678" }] } }
+```
+
+- `as`: the account the pull request is opened with. `gh auth login` must have signed it in on this PC. The company
+  reads its token from `gh` for each call and keeps it nowhere.
+- `cc` (may be left out): who a QA brief names at its end, with the name and the number of the ClickUp user.
+
+The Senior of the ticket writes the pull request and the QA brief, in the conversation it built the ticket in. It
+follows "Pull requests" in your `CLAUDE.md` and your skill `feature-qa-brief`. The company looks through the texts and
+sends them itself: one pull request into `main`, assigned to you, with labels the repository has; one comment on the
+ticket and on each of its subtasks that is yours; then `ready for qa` for the same tasks. A subtask of somebody else is
+left alone, and the ticket in the office says so. The team is free after that.
+
+What you did by hand counts: an open pull request is used, a brief of yours is not posted a second time, and a status
+that is further on is never moved back. You are asked in "Needs you" when something is in the way: another commit on
+the branch than the one you approved, a pull request that was closed, a brief whose arrival nobody can confirm, texts
+that were not right after three tries, or a task that came back to `dev review`.
+
+GitHub opens a pull request for a branch and not for a commit. When somebody pushes to the ticket's branch in the
+second between the company's look and the opening, the pull request shows that commit. The company sees it, posts and
+moves nothing, and asks you.
+
+A brief has no link to the screenshots yet: the page for them is not built.
+
+Take `land` out of the config file to switch this off, or only `pr` to keep the merge. Nothing new is sent then. A merge that was on its way is still
 looked up, so the ticket does not stay stuck.
 
 The company uses the key your own `git fetch` uses, without asking for a passphrase. Your own `origin/development`

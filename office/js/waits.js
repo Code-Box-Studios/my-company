@@ -7,7 +7,7 @@ const STEP = {
   plan: ['senior', 'writes the plan'], 'review-plan': ['taqa', 'checks the plan'], 'revise-plan': ['senior', 'changes the plan'],
   implement: ['junior', 'writes the code'], 'review-code': ['senior', 'reviews the code'], correct: ['junior', 'corrects the code'], takeover: ['senior', 'finishes the code'],
   'double-check': ['taqa', 'checks the finished work'], 'fix-instructions': ['senior', 'writes down how to fix what the check found'], fix: ['junior', 'fixes what the check found'],
-  'answer-junior': ['senior', "answers the Junior's question"], chat: [null, 'reads what you wrote'], solve: [null, 'solves the conflicts with development'],
+  'answer-junior': ['senior', "answers the Junior's question"], chat: [null, 'reads what you wrote'], solve: [null, 'solves the conflicts with development'], write: [null, 'writes the pull request and the QA brief'],
 };
 export const doesOf = (step) => STEP[step]?.[1] ?? (step ? `does the step ${step}` : 'goes on');
 const STAGE = { queued: 'It is in the queue until a team is free.', setup: 'The company sets the ticket up: its branch, its folder and its papers.', finish: 'The company finishes the ticket: it moves to dev review in ClickUp.' };
@@ -25,7 +25,7 @@ export function heldBack(t, state) {
 export function waitsFor(bot, t, state) {
   if (!bot || !t || bot.status === 'working') return null;
   const staff = state?.staff ?? []; const code = t.code ?? 'the ticket';
-  if (t.stage === 'built' && t.land?.card) { const d = (state?.door ?? []).find((x) => x.id === t.land.card); return { chip: 'Waits for you', text: d?.ask?.need || `${code} waits for your review.`, door: t.land.card }; }
+  const card = t.stage === 'built' ? t.land?.card ?? t.qa?.card ?? null : null; if (card) { const d = (state?.door ?? []).find((x) => x.id === card); return { chip: 'Waits for you', text: d?.ask?.need || `${code} waits for your ${t.land?.card ? 'review' : 'answer'}.`, door: card }; }
   if (t.waiting?.jb) return { chip: 'You have it', text: `You took ${code} yourself. The bots go on when you give it back.` };
   if (t.waiting?.door || t.waiting?.hold) { const d = (state?.door ?? []).find((x) => x.id === t.waiting.door); return { chip: 'Waits for you', text: d?.ask?.need || d?.question || `${code} needs your answer.`, door: t.waiting.door ?? null }; }
   const cur = t.turn ? staff.find((b) => b.id === t.turn.bot) : null;

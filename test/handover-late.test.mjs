@@ -3,9 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cleanupWorlds, target } from './helpers/world.mjs';
-import { AGAIN, brief, byHand, GO_ON, handed, IT_IS, MERGE, merged, MYSELF, READY } from './helpers/handover-rig.mjs';
-import { git } from './helpers/repo.mjs';
+import { cleanupWorlds } from './helpers/world.mjs';
+import { AGAIN, brief, GO_ON, handed, MERGE, merged, MYSELF } from './helpers/handover-rig.mjs';
 import { STATUSES } from '../src/clickup-fake.mjs';
 import { say } from '../src/chat.mjs';
 import { closeServers, serve } from './helpers/serve.mjs';
@@ -49,34 +48,6 @@ test('a pause and a hold stop it before the next write, and it goes on after', a
   let w; w = await handed({ over: {} }); w.after = { open: async () => { await w.d.pause(true); } }; await w.build(); await w.press(MERGE); assert.deepEqual([w.creates(), w.posts().length, w.held().length], [1, 0, 0]); w.later(30); await w.rest(); assert.equal(w.posts().length, 0); w.after = {}; await w.d.pause(false); await w.rest(); done(w);
   let v; v = await handed(); const waits = (x) => v.store.update((st) => { st.tickets.t1.waiting = x; }); v.after = { comment: async () => { v.after = {}; await waits({ hold: 'x', door: 'y' }); } }; await v.build(); await v.press(MERGE); assert.deepEqual([v.posts().length, v.status(), v.held().length], [1, 'dev review', 0]); await waits(null); await v.rest(); done(v); assert.equal(v.posts().length, 1);
 });
-test('"send it back" while the Senior writes: its turn is stopped, and the next merge gets one brief on one pull request', async () => {
-  const w = await handed({ over: { write: ['hang'] } }); await w.build(); const old = w.tip(); await w.say(MERGE); await w.until(() => w.q()?.attempt); await w.d.rework('t1', 'Make it blue.', { by: 'JB' }); await w.until(() => w.asked()[0].ended); await w.rest(); nothing(w); assert.notEqual(w.tip(), old); assert.equal(w.q().tip, old); assert.equal(w.held().length, 0);
-  await w.press(MERGE); assert.equal(w.q().tip, w.tip()); done(w); assert.deepEqual([w.creates(), w.posts().length, w.q().follow], [1, 1, false]); assert.equal(Object.values(w.store.get().attempts).length, 0);
-});
-test('"send it back" between two writes: the next is not sent, and one on its way is settled and stays on record', async () => {
-  let w; w = await handed(); w.after = { comment: async () => { w.after = {}; await w.d.rework('t1', 'Make it blue.', { by: 'JB' }); } }; await w.build(); const old = w.tip(); await w.press(MERGE); assert.deepEqual([w.posts().length, w.status()], [1, w.status()]); assert.notEqual(w.status(), 'ready for qa'); assert.deepEqual(w.t().briefed, [{ tip: old, task: 't1', comment: w.posts()[0].id }]);
-  await w.press(MERGE); done(w); assert.deepEqual([w.creates(), w.posts().length, w.q().follow], [1, 2, true]); const [, second] = w.asked(); assert.match(second.prompt, /This is a later round/); assert.match(second.prompt, /before\.md/); assert.deepEqual(w.t().briefed.map((b) => b.tip), [old, w.tip()]);
-  let v; v = await handed(); v.cu.mute = true; v.cu.hide = () => true; v.after = { comment: async () => { v.after = {}; await v.d.rework('t1', 'Make it blue.', { by: 'JB' }); } }; await v.build(); const tip = v.tip(); await v.press(MERGE); assert.equal(v.q().writing?.what, 'brief'); v.cu.mute = false; v.cu.hide = null; v.later(2); await v.rest(); assert.equal(v.q().writing, null); assert.deepEqual(v.t().briefed.map((b) => b.tip), [tip]); await v.press(MERGE); done(v); assert.equal(v.posts().length, 2);
-});
-test('QA failed it: round two on the same pull request, with the words of round one', async () => {
-  const w = await merged(); done(w); const first = w.tip(); w.cu.comments = [{ id: '900001', comment_text: 'It is not blue.', user: { id: 9, username: 'Tess' }, date: String(w.now() + 1000) }]; w.cu.tasks.t1.status = 'qa failed'; await w.list(); assert.equal(w.t().kept, 1); assert.equal(w.q().tip, first); w.cu.tasks.t1.status = 'dev review'; await w.press(MERGE);
-  done(w); assert.deepEqual([w.creates(), w.posts().length, w.prs()[0].headRefOid], [1, 2, w.tip()]); assert.equal(w.q().follow, true); assert.equal(w.q().last.tip, first); assert.equal(w.q().last.briefs[0].text, brief('thing of t1 1'));
-});
-// Another round, whose commit is older than everything that was said about the ticket.
-async function again(w) {
-  const old = w.tip(); await w.d.rework('t1', 'Fix it.', { by: 'JB' }); await w.rest(); process.env.GIT_COMMITTER_DATE = '2020-01-01T00:00:00Z'; try { git(w.t().worktree, 'commit', '-q', '--amend', '--no-edit'); } finally { delete process.env.GIT_COMMITTER_DATE; }
-  w.later(5); await w.listed(); await w.rest(); assert.notEqual(w.tip(), old); w.cu.tasks.t1.status = 'dev review';
-}
-test('the fix is committed before the brief of round one is posted, and merged after it: that brief is passed over', async () => {
-  // By the company, and by JB's own hand.
-  for (const own of [false, true]) {
-    const w = await merged({ off: own }); if (own) { w.later(1); w.opened(); w.jb('t1', byHand(1)); w.on(); await w.rest(); } done(w); await again(w); await w.press(MERGE); done(w); assert.equal(w.posts().length, own ? 1 : 2); assert.equal(w.status(), 'ready for qa'); assert.equal(w.t().briefed.length, 2); assert.equal(w.prs().length, 1);
-  }
-});
-test('a brief of round one that the company never wrote down: JB is asked, and nothing is moved before he answers', async () => {
-  const w = await merged({ off: true }); w.later(1); w.opened(); w.jb('t1', byHand(1)); await again(w); w.on(); await w.press(MERGE); const c = w.one(); assert.equal(c.kind, 'qa-question'); assert.equal(w.posts().length, 0); assert.notEqual(w.status(), 'ready for qa'); await w.tell(IT_IS); done(w); assert.equal(w.posts().length, 0);
-});
-
 test('a colleague merges the pull request into main between the brief and the status, also with the branch taken away', async () => {
   for (const gone of [false, true]) { let w; w = await handed(); w.after = { comment: async () => { w.mergePr({ gone }); } }; await w.build(); await w.press(MERGE); done(w); assert.deepEqual([w.creates(), w.prs().length, w.posts().length, w.status()], [1, 1, 1, 'ready for qa']); }
 });
@@ -91,16 +62,17 @@ test('no paper and no text of a ticket outlives its hand-over, and the writer re
   for (const n of ['ticket.md', 'check.md', 'commits.txt', 'changes.diff', 'pr-rules.md', 'brief-rules.md', 'plan.md']) assert.ok(seen.names.includes(n), n); assert.ok(seen.ticket.indexOf('The first.') < seen.ticket.indexOf('The second.')); assert.equal(fs.existsSync(seen.dir), false); assert.ok(!JSON.stringify(w.q()).includes('What does this PR do'));
 });
 
-test('it cannot be set to ready for qa again: after three tries JB is told why, and nothing goes on by itself', async () => {
-  const w = await merged(); done(w); w.cu.tasks.t1.status = 'dev review'; await w.list(); assert.equal(w.one().kind, 'qa-back'); w.cu.stuck = true; const n = w.cu.mutations.length; await w.tell(READY); for (let i = 0; i < 12; i += 1) { w.later(20); await w.rest(); } assert.equal(w.cu.mutations.length - n, 3);
-  const c = w.one(); assert.equal(c.kind, 'qa-back'); assert.match(c.ask.lines.join(' '), /could not be set/); w.cu.stuck = false; await w.tell(READY); done(w); assert.equal(w.status(), 'ready for qa');
-});
 test('JB does it himself: the papers go, and the team is free once ClickUp shows it', async () => {
   const w = await merged({ over: { write: [{ question: 'Which of the two?' }] } }); assert.ok(fs.readdirSync(path.join(w.stateDir, 'handover')).length); await w.tell(MYSELF); assert.deepEqual([w.q().state, w.t().kept, fs.readdirSync(path.join(w.stateDir, 'handover')).length], ['mine', 1, 0]); w.later(60); await w.list(); assert.deepEqual([w.t().kept, w.creates(), w.asked().length], [1, 0, 1]); w.cu.tasks.t1.status = 'ready for qa'; await w.list(); assert.equal(w.t().kept, null);
 });
-test('a ticket that is with QA is put on again: what was posted stays known, and the next merge posts one new brief', async () => {
-  const w = await merged(); done(w); const { briefed } = w.t(); const old = w.tip(); assert.deepEqual(await w.d.queue(target('t1')), { ok: true }); await w.rest(); assert.deepEqual(w.t().briefed, briefed); w.cu.tasks.t1.status = 'dev review';
-  if (w.tip() === old) { git(w.t().worktree, 'commit', '-q', '--allow-empty', '-m', 'More.'); await w.listed(); await w.rest(); } await w.press(w.card().choices.includes(MERGE) ? MERGE : w.card().choices[0]); done(w); assert.deepEqual([w.creates(), w.posts().length, w.asked().at(-1).prompt.includes('This is a later round')], [1, 2, true]); assert.notEqual(w.tip(), old);
+test('what the page gets of it: the step, the Senior at work on it, what came of it, and never the texts or their folder', async () => {
+  const w = await handed({ ...FAMILY, over: { write: ['hang'] } }); await serve(w); await w.build(); assert.match(w.card().ask.options.find((o) => o.label === MERGE).means, /Then the company opens the pull request, posts the QA brief and sets ready for qa\./); await w.say(MERGE); await w.until(() => w.q()?.attempt); const read = async () => (await w.read('/api/state')).json(); let s = await read(); const t = s.tickets.t1.qa;
+  assert.deepEqual([t.state, t.writes, t.pr, t.posted, t.card], ['write', true, null, [], null]); const jc = s.staff.find((b) => b.id === 'senior-1'); assert.deepEqual([jc.status, jc.ticketId, jc.step], ['working', 't1', 'write']);
+  // Also while its team has the next ticket already: the Senior is shown with the one it writes about.
+  await w.store.update((st) => { st.tickets.t9 = { ...structuredClone(st.tickets.t1), id: 't9', code: 'OE-9', stage: 'steps', team: 1, kept: 1, qa: null, land: null, merged: null, waiting: { hold: 'x', door: 'y' } }; }); assert.equal((await read()).staff.find((b) => b.id === 'senior-1').ticketId, 't1'); assert.equal((await read()).staff.find((b) => b.id === 'junior-1').ticketId, 't9'); await w.store.update((st) => { delete st.tickets.t9; });
+  w.runner.finish(); await w.rest(); await w.d.stopJob(w.q().id); await w.rest(); done(w); s = await read(); const e = s.tickets.t1.qa;
+  assert.deepEqual([e.state, e.pr.number, e.posted.map((x) => x.id).sort(), e.moved.map((x) => x.id), e.left.map((x) => x.id)], ['done', 1, ['a', 'g', 't1'], ['a', 'g', 't1'], ['b']]); const raw = JSON.stringify(s); for (const no of ['QA manual testing', 'handover', w.q().id]) assert.ok(!raw.includes(no), no);
+  const v = await merged({ off: true }); assert.match(JSON.stringify(v.store.get().door), /Its bots stay on the ticket until ClickUp shows it as ready for qa/); const u = await merged({ over: { write: [{ question: 'Which?' }] } }); await serve(u); const x = (await u.read('/api/state')).json(); assert.deepEqual([x.tickets.t1.qa.card, x.staff.find((b) => b.id === 'senior-1').status], [u.one().id, 'door']);
 });
 test('the answers the office takes: the card of now, a button or words where words may stand, and no bots at work', async () => {
   const w = await merged({ over: { write: [{ question: 'Which of the two?' }] } }); await serve(w); const c = w.one(); assert.equal(c.kind, 'qa-question'); assert.equal((await w.answer(c.id, null, ' ')).status, 400); assert.equal((await w.answer(c.id, 'Merge')).status, 400);

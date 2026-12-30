@@ -27,5 +27,6 @@ test('JB is what it waits for', () => {
 
 test('the Senior who holds a finished ticket says what JB is asked', () => {
   const t = T({ stage: 'built', step: null, team: null, kept: 1, land: { state: 'ask', card: 'd1' } }); assert.deepEqual(waitsFor({ ...dust, status: 'door' }, t, S({ door: [{ id: 'd1', ask: { need: 'Who merges it?' } }] })), { chip: 'Waits for you', text: 'Who merges it?', door: 'd1' });
+  const u = T({ stage: 'built', step: null, team: null, kept: 1, land: { state: 'done', card: null }, qa: { state: 'ask', card: 'd2' } }); assert.deepEqual(waitsFor({ ...dust, status: 'door' }, u, S({ door: [{ id: 'd2', ask: { need: 'Is it the brief?' } }] })), { chip: 'Waits for you', text: 'Is it the brief?', door: 'd2' });
   assert.deepEqual(waitsFor({ ...dust, status: 'door' }, t, S()), { chip: 'Waits for you', text: 'DM-1 waits for your review.', door: 'd1' });
 });

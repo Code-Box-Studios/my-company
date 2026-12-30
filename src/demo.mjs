@@ -104,6 +104,7 @@ const STORY = {
   fix: { think: 'Fix exactly what the instructions say.', acts: [['Read', 'instructions.md']], after: [['Bash', 'Run the tests', 'npm test']], say: 'Fixed.' },
   'answer-junior': { think: 'The Junior is stuck on one point.', acts: [['Read', 'plan.md'], ['Write', 'answers.md']], say: 'Answered.' },
   solve: { think: 'What did the ticket want here, and what did the others want on development? Both have a reason, so both stay.', acts: [['Read', 'ticket.diff'], ['Read', 'development.diff'], ['Grep', 'the places that use it']], after: [['Bash', 'Run the tests of these files', 'npm test -- related']], say: 'The conflict is solved. Both changes are in the result.' },
+  write: { think: 'It is in development. What does a reviewer have to know, and what does QA have to try?', acts: [['Read', 'check.md'], ['Read', 'changes.diff'], ['Read', 'brief-rules.md'], ['Write', 'pr.md'], ['Write', 'the QA brief']], say: 'The pull request and the QA brief are written. The company looks through them and sends them.' },
   chat: { think: 'JB wrote to me.', acts: [], say: 'I read your message. This is the demo, so I only play my part here: in the real company I would answer you from my own session and act on it.' },
 };
 const CODING = new Set(['implement', 'correct', 'takeover', 'fix']);
@@ -178,7 +179,7 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
       { name: 'demo-scheduling', office: 'browns', path: sched, worktreeDir: path.join(root, 'worktrees', 'demo-scheduling'), clickupLists: ['D2', 'SHARED'], land: { url: path.join(root, 'remotes', 'demo-scheduling.git') } },
     ],
   }));
-  const cfg = loadConfig(file);
+  const cfg = loadConfig(file); cfg.repos[0].land.pr = { as: 'demo-account', cc: [{ name: 'QA Dana', id: '9' }], slug: 'demo-company/demo-frontend' }; // a made-up GitHub: the address above is a folder of the demo
   const store = await openState(stateDir);
 
   // A PC that always has room: a made-up turn uses none, and the demo must not stall because the real PC is busy.
@@ -257,6 +258,14 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
     if (o.step !== 'chat') put(dir, `${o.step}.json`, { result: 'done', summary: STORY[o.step]?.say ?? 'done' });
   }
 
+  // What the Senior writes for QA: the files its brief asks for.
+  function writeForQa(o) {
+    const code = codeOf(o); const title = TICKETS[o.ticket]?.name.replace(/^\[[^\]]+\]\s*/, '') ?? code; const files = (EDITS[o.ticket] ?? []).map((e) => `- \`${e.file}\` has the change.`).join('\n') || '- The files of the ticket have the change.'; const pr = /pr\.md`: the description/.test(o.prompt);
+    for (const [, task] of o.prompt.matchAll(/\/brief-([\w-]+)\.md` for/g)) put(o.ctx.out, `brief-${task}.md`, `## New Feature/Enhancement\n\n${title}. People see it the next time they open the page.\n\n## QA manual testing steps\n\n1. Open the page the ticket names. The change is there.\n2. Make the window as narrow as a phone. Nothing is cut off.\n`);
+    if (pr) put(o.ctx.out, 'pr.md', `## What does this PR do?\n\n${title}.\n\n## Why?\n\nThe ticket asks for it, and people ran into it every day.\n\n## Changes\n\n${files}\n\n## Screenshots\n\nBefore/after to be attached.\n\n## Test Plan\n\n1. Open the page. The change is there.\n`);
+    put(o.ctx.out, 'draft.json', { outcome: 'done', ...(pr ? { title: `${code}: feat(demo): ${title.charAt(0).toLowerCase()}${title.slice(1)}`, labels: ['enhancement'] } : {}) });
+  }
+
   // The files of a merge that hold both sides of a conflict, with what they look like solved.
   const solving = (o) => git(o.cwd, 'grep', '-l', '-e', '^<<<<<<< ', '--').split('\n').filter(Boolean).map((file) => { const both = fs.readFileSync(path.join(o.cwd, file), 'utf8'); return { file, both, ...(SOLVED[file] ?? { text: both.replace(/^(<{7}|={7}|>{7}).*\n/gm, ''), how: 'Both sides are in, one after the other.' }) }; });
 
@@ -291,7 +300,7 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
     const events = parts.map((p) => async (opts) => { if (typeof p === 'function' || !['code', 'result'].includes(p.kind)) await sleep(gap); return typeof p === 'function' ? p(opts) : p; });
     return {
       events, costUsd: COST[role] ?? 0.1,
-      effect: async () => { await sleep(gap); if (o.step === 'solve') put(ticketDirOf(o), `solve-${o.attempt}.json`, { outcome: 'solved', summary: 'The ticket and development changed the same lines for different reasons. The result keeps both.', files: both.map(({ file, how }) => ({ file, how })), extra: [] }); else if (o.ticket != null && !empty) await leave(o, { verdict, blocked }); },
+      effect: async () => { await sleep(gap); if (o.step === 'write') writeForQa(o); else if (o.step === 'solve') put(ticketDirOf(o), `solve-${o.attempt}.json`, { outcome: 'solved', summary: 'The ticket and development changed the same lines for different reasons. The result keeps both.', files: both.map(({ file, how }) => ({ file, how })), extra: [] }); else if (o.ticket != null && !empty) await leave(o, { verdict, blocked }); },
     };
   }
   const fake = fakeRunner(play);
@@ -299,6 +308,12 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
     ...fake,
     // The environment a real turn would get, kept beside each call: it is what the bot would see.
     startTurn: (opts) => fake.startTurn({ ...opts, env: botEnv(plainEnv(process.env), { stateDir, attempt: opts.attempt }) }),
+  };
+
+  // GitHub, made up: the pull requests of the demo's one address. Nothing of it leaves the PC.
+  const opened = []; const pulls = {
+    labels: async () => ({ ok: true, names: ['bug', 'documentation', 'enhancement'] }), find: async (at, branch) => ({ ok: true, pulls: opened.filter((p) => p.branch === branch) }),
+    open: async (at, { branch, tip, title }) => { await sleep(Math.min(800, turnMs)); const number = opened.length + 41; const pull = { number, url: `https://github.invalid/${at.slug}/pull/${number}`, state: 'OPEN', head: tip, branch, title }; opened.unshift(pull); return { ok: true, pull }; },
   };
 
   // ---------- limits, the hand-run session, the door ----------
@@ -318,7 +333,7 @@ export async function demoParts({ turnMs = 2000, port = 4518 } = {}) {
   await raise(store, { ticket: null, bot: 'listener', kind: 'note', key: 'demo', question: 'Demo: this is a note', choices: ['OK'], blocking: false });
 
   return {
-    demo: true, cfg, store, admission, runner, sandboxed, clickup, memory, home, hand, readPc, lists, stateDir, root, port,
+    demo: true, cfg, store, admission, runner, sandboxed, clickup, pulls, memory, home, hand, readPc, lists, stateDir, root, port,
     acmeDir: path.join(home, 'Clients', 'acme'),
     makeLimits: (onChange) => { onLimits = onChange; return limits; },
     // The one attachment of the demo is made up here: the demo opens no connection. `fetched` lists what was asked

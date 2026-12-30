@@ -15,7 +15,7 @@ import { HANDOVER } from '../../src/asks.mjs';
 
 export { MERGE }; export const AGAIN = 'Try again'; export const MYSELF = 'I do it myself'; export const GO_ON = 'Go on with these'; export const THERE = 'It is there'; export const RESEND = 'Post it again';
 export const IT_IS = 'Yes, it is'; export const IT_IS_NOT = "No, post the company's"; export const READY = 'Set it to ready for qa again'; export const LEAVE = 'Leave it';
-export const PR = { as: 'made-up-account', cc: [{ name: 'Tess Ter', id: '11' }] }; const SLUG = 'made-up/office-app';
+export const PR = { as: 'made-up-account', cc: [{ name: 'Tess Ter', id: '11' }], slug: 'made-up/office-app' };
 export const body = (word = 'thing') => ['## What does this PR do?', '', `Adds the ${word}.`, '', '## Why?', '', 'It was missing.', '', '## Changes', '', '- `thing.mjs` has it.', '', '## Screenshots', '', 'N/A — no UI change.', '', '## Test Plan', '', '1. Open the page.'].join('\n');
 export const brief = (word = 'thing') => `## New Feature/Enhancement\n\nThe page has the ${word}.\n\n## QA manual testing steps\n\n1. Open the page. It shows the ${word}.`;
 // The brief as JB posts it by hand, and as ClickUp gives it back.
@@ -50,7 +50,7 @@ export async function handed(o = {}) {
     // GitHub's own side knows the branches of the made-up address, and an open pull request shows what its branch is at.
     const sync = () => { const branches = Object.fromEntries(git(x.r.remote, 'for-each-ref', '--format=%(refname:strip=2) %(objectname)', 'refs/heads').split('\n').map((l) => l.split(' '))); x.fake.set({ branches, pulls: x.fake.read().pulls.map((p) => (p.state === 'OPEN' && branches[p.headRefName] ? { ...p, headRefOid: branches[p.headRefName] } : p)) }); };
     const pulls = { labels: heard('labels', real.labels), find: heard('find', (...a) => { sync(); return real.find(...a); }), open: heard('open', (...a) => { sync(); return real.open(...a); }) };
-    const hand = createHandover({ cfg: x.cfg, store: x.store, dispatcher: x.d, clickup: { ...c, comment: heard('comment', c.comment), update: heard('update', c.update), commentsSince: heard('commentsSince', c.commentsSince), tasks: heard('tasks', c.tasks) }, pulls, merge: x.parts.merge, proof: x.parts.proof, slugOf: () => SLUG, now, log: (e) => { x.errors.push(e); } });
+    const hand = createHandover({ cfg: x.cfg, store: x.store, dispatcher: x.d, clickup: { ...c, comment: heard('comment', c.comment), update: heard('update', c.update), commentsSince: heard('commentsSince', c.commentsSince), tasks: heard('tasks', c.tasks) }, pulls, merge: x.parts.merge, proof: x.parts.proof, now, log: (e) => { x.errors.push(e); } });
     x.hand = hand; return { tick: () => { land.tick(); hand.tick(); }, idle: async () => { await land.idle(); await hand.idle(); }, stop: async () => { await Promise.all([land.stop(), hand.stop()]); } };
   } });
   if (!o.off) w.cfg.repos[0].land.pr = PR; w.on = () => { w.cfg.repos[0].land.pr = PR; };

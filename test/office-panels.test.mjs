@@ -4,7 +4,7 @@ import { sidebarFor, officeRows, placeChoices, placeLabel, shownOffices, hiddenC
 import { limitRows, limitsAfter } from '../office/js/limits.js';
 import { codeHtml } from '../office/js/code.js';
 import { companyWords, teamsTaken } from '../office/js/tickets.js';
-import { landWords, diffLines, pictureWords } from '../office/js/land.js';
+import { landWords, qaWords, diffLines, pictureWords } from '../office/js/land.js';
 import { ceoScreen, displayName, shortName, dutyOf, roleOf, nameWithRole, saysRole, answerWays, wordsFor, kindOf, lastSaid, sidesOf } from '../office/js/ceo-screen.js';
 
 // added in v7: test/office-panels.test.mjs
@@ -241,4 +241,14 @@ test('a ticket whose conflicts are being solved says how many, who does it, and 
 test('a merge that waits for room on the disk says so, with the command beside the words', () => {
   const l = landWords({ stage: 'built', land: { state: 'ask', card: 'd1', full: true } }); assert.deepEqual([l.short, l.card], ['waits for disk room', 'd1']); assert.match(l.line, /starts by itself/);
   const w = answerWays({ kind: 'conflict', blocking: true, choices: ['Try again'], ask: { v: 3, type: 'room', need: 'x', lines: ['y'], run: 'sudo x', first: 'Delete.', options: [{ label: 'Try again', means: 'z' }], box: 'note' } }); assert.deepEqual([w.word, w.run, w.first], ['Make room', 'sudo x', 'Delete.']); assert.equal(answerWays({ kind: 'conflict', blocking: true, choices: ['A'], ask: { v: 3, type: 'choose', need: 'x', options: [] } }).run, undefined);
+});
+
+test('a merged ticket on its way to QA: which step it is at, what waits for JB, and what came of it', () => {
+  const at = new Date(2026, 11, 30, 14, 20).getTime(); const t = (qa, more) => ({ id: 'b', stage: 'built', land: { state: 'done' }, merged: { at, by: 'company' }, kept: 1, qa: { state: 'read', why: null, nextAt: null, card: null, sending: null, writes: false, pr: null, posted: [], moved: [], left: [], unseen: false, ...qa }, ...more }); const of = (qa, o) => qaWords(t(qa), o);
+  assert.equal(of({ state: 'write', writes: true }).line, 'Its Senior writes the pull request and the QA brief.'); assert.equal(of({ state: 'write', writes: true }).tone, 'green'); assert.match(of({ state: 'write', why: 'its Senior is busy with something else', nextAt: at }).line, /next\. its Senior is busy with something else\. Tried again at 14:20\.$/);
+  assert.equal(of({ state: 'open' }).line, 'Opening the pull request.'); assert.equal(of({ state: 'post' }).line, 'Posting the QA brief.'); assert.equal(of({ state: 'move' }).line, 'Moving it to ready for qa.'); assert.match(of({ state: 'post' }, { paused: true }).line, /it is paused now\.$/); assert.ok(!/paused/.test(of({ state: 'post', sending: 'brief' }, { paused: true }).line)); assert.ok(!/paused/.test(of({ state: 'done' }, { paused: true }).line));
+  const end = of({ state: 'done', pr: { number: 7, url: 'https://github.com/a/b/pull/7' }, posted: [{ id: 'a', name: 'One' }], moved: [{ id: 'a', name: 'One' }, { id: 'b', name: 'Two' }], left: [{ id: 'c', name: 'Three', status: 'backlog', why: 'it is not assigned to JB' }, { id: 'e', name: 'Five', status: 'backlog', why: 'ClickUp did not give it back' }, { id: 'd', name: 'Four', status: 'backlog', why: 'it is not assigned to JB' }], unseen: true });
+  assert.deepEqual([end.short, end.tone, end.pr.number, end.card], ['with QA', 'green', 7, null]); assert.deepEqual(end.notes.slice(0, 4), ['The QA brief is on "One".', 'Set to ready for qa: "One", the ticket.', 'Left as they are: "Three", "Four". Not assigned to you.', 'Left as it is: "Five". ClickUp did not give it back.']); assert.match(end.notes[4], /no link to the screenshots/);
+  assert.deepEqual([of({ state: 'ask', card: 'd1' }).short, of({ state: 'ask', card: 'd1' }).card, of({ state: 'done', card: 'd2' }).card], ['asks you', 'd1', 'd2']); assert.match(of({ state: 'mine' }).line, /sends nothing more/);
+  assert.equal(qaWords({ stage: 'built', land: { state: 'done' } }), null); assert.equal(qaWords({ stage: 'queued', land: { state: 'done' }, qa: { state: 'read' } }), null); const l = landWords(t({ state: 'ask', card: 'd1' })); assert.deepEqual([l.short, l.tone, l.card, l.qa.line], ['asks you', 'red', 'd1', 'It waits for your answer before it goes to QA.']); assert.match(l.line, /^In development since 14:20/); assert.equal(landWords({ stage: 'built', land: { state: 'done' }, kept: null }).qa, null);
 });
