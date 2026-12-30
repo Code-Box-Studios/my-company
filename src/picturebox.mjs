@@ -12,14 +12,15 @@ export const NODE = '/usr/bin/node'; const FILES = 2 * 1024 ** 3; const SHM = 51
 const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]); const STUCK = /^stuck-[A-Za-z0-9._-]{1,120}\.png$/; const BYTES = 20_000_000; const MOST = 24;
 
 // files: how many bytes the box may write to its folder, which is in memory.
-export function boxArgs({ tool, browsers, modules, scenes, files = FILES }) {
+// env: made-up settings of the app, for a page that complains without them. No other name than VITE_… gets in.
+export function boxArgs({ tool, browsers, modules, scenes, files = FILES, env = {} }) {
   const ro = (from, to = from) => ['--ro-bind', from, to]; const maybe = (p) => ['--ro-bind-try', p, p];
   return ['--unshare-all', '--die-with-parent', '--new-session', '--clearenv',
     ...ro('/usr'), '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64', '--symlink', 'usr/sbin', '/sbin',
     ...ro('/etc/fonts'), ...ro('/etc/ld.so.cache'), ...maybe('/etc/alternatives'), ...maybe('/etc/localtime'), ...maybe('/var/cache/fontconfig'), ...ro(path.join(ETC, 'hosts'), '/etc/hosts'), ...ro(path.join(ETC, 'nsswitch.conf'), '/etc/nsswitch.conf'),
     '--proc', '/proc', '--dev', '/dev', '--size', String(SHM), '--tmpfs', '/dev/shm', '--size', String(files), '--tmpfs', '/box', '--symlink', 'box/tmp', '/tmp',
     ...ro(tool, '/tool'), ...ro(browsers, '/box/home/.cache/ms-playwright'), ...ro(modules, '/deps/node_modules'), ...ro(scenes, '/scenes.mjs'), ...ro(INSIDE, '/pictures-box.mjs'),
-    '--remount-ro', '/dev', '--remount-ro', '/', '--chdir', '/box', '--setenv', 'HOME', '/box/home', '--setenv', 'TMPDIR', '/box/tmp', '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'LANG', 'C.UTF-8'];
+    '--remount-ro', '/dev', '--remount-ro', '/', '--chdir', '/box', '--setenv', 'HOME', '/box/home', '--setenv', 'TMPDIR', '/box/tmp', '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'LANG', 'C.UTF-8', ...Object.entries(env).filter(([k]) => /^VITE_[A-Z0-9_]+$/.test(k)).flatMap(([k, v]) => ['--setenv', k, v])];
 }
 
 // A scope of its own, so that one limit holds for every process of the box and for what lies in its memory folders.
@@ -35,11 +36,11 @@ export function canBox() {
 
 // head: the commit to show. only: the ids to take, or null for all. maxBytes: how much may come out of the box.
 // onStart: is given a function that ends the box at once. → { ok, why, said, scenes, pictures: [{ name, kind: 'sheet'|'stuck', data }] }
-export function runBox({ repo, head, tool, browsers, modules, scenes, only = null, attempt = null, limitMs = 600_000, maxBytes = 90_000_000, memory = '6G', files = FILES, onStart = null }) {
+export function runBox({ repo, head, tool, browsers, modules, scenes, only = null, attempt = null, limitMs = 600_000, maxBytes = 90_000_000, memory = '6G', files = FILES, env = {}, onStart = null }) {
   return new Promise((resolve) => {
     let ended = null; let size = 0; let words = ''; let clock = null; const parts = [];
     const git = spawn('git', ['-c', 'core.hooksPath=/dev/null', 'archive', '--format=tar', head], { cwd: repo, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1' }, stdio: ['ignore', 'pipe', 'ignore'] });
-    const argv = [...scope(memory), 'bwrap', ...boxArgs({ tool, browsers, modules, scenes, files }), '--', NODE, '/pictures-box.mjs', 'lay', (only ?? []).join(',')];
+    const argv = [...scope(memory), 'bwrap', ...boxArgs({ tool, browsers, modules, scenes, files, env }), '--', NODE, '/pictures-box.mjs', 'lay', (only ?? []).join(',')];
     const box = spawn(argv[0], argv.slice(1), { env: envOf(attempt), stdio: ['pipe', 'pipe', 'pipe'] });
     const end = (why) => { ended ??= why; git.kill('SIGKILL'); box.kill('SIGKILL'); };
     let archived; const read = new Promise((r) => { archived = r; }); git.on('error', () => archived(false)); git.on('close', (code) => archived(code === 0));

@@ -44,10 +44,11 @@ function repo(entry, i) {
   // modules: the node_modules folders of the packages in a workspace, beside the one at the top.
   const modules = setup.modules ?? []; if (!Array.isArray(modules) || !modules.every((m) => typeof m === 'string' && /^[^/].*\/node_modules$/.test(m) && !m.split('/').includes('..'))) throw new Error(`${at}: setup.modules must be a list of folders such as packages/ui/node_modules`);
   // pictures: the company takes the screenshots of a double check itself, with this tool. Without it the TA/QA is told to.
-  const pictures = entry.pictures ?? null; const tool = pictures && typeof pictures === 'object' && !Array.isArray(pictures) && Object.keys(pictures).join() === 'tool' ? expand(pictures.tool) : null;
-  if (pictures !== null && !(typeof tool === 'string' && path.isAbsolute(tool))) throw new Error(`${at}: pictures must be { "tool": the folder of the double-check-and-show skill }`);
+  // env: made-up settings for the app in the box, which has none of its own.
+  const pictures = entry.pictures ?? null; const tool = pictures && typeof pictures === 'object' && !Array.isArray(pictures) && Object.keys(pictures).every((k) => ['tool', 'env'].includes(k)) ? expand(pictures.tool) : null; const shown = pictures?.env === undefined ? {} : pictures.env;
+  if (pictures !== null && !(typeof tool === 'string' && path.isAbsolute(tool) && shown && typeof shown === 'object' && !Array.isArray(shown) && Object.entries(shown).every(([k, v]) => /^VITE_[A-Z0-9_]{1,60}$/.test(k) && typeof v === 'string' && v.length <= 300 && !v.includes('\0')))) throw new Error(`${at}: pictures must be { "tool": the folder of the double-check-and-show skill, "env": made-up VITE_ settings, may be left out }`);
   return {
-    ...REPO_DEFAULTS, ...entry, about, pictures: pictures && { tool: path.normalize(tool) },
+    ...REPO_DEFAULTS, ...entry, about, pictures: pictures && { tool: path.normalize(tool), env: { ...shown } },
     path: expand(entry.path), worktreeDir: expand(entry.worktreeDir),
     setup: { ...SETUP_DEFAULTS, ...setup, env: { ...SETUP_DEFAULTS.env, ...(setup.env ?? {}), from: from && path.posix.normalize(from) } },
     run: { ...RUN_DEFAULTS, ...(entry.run ?? {}) },

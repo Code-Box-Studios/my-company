@@ -222,6 +222,13 @@ A TA/QA has no browser that works inside its limits. So the company takes the sc
 "pictures": { "tool": "~/.claude/skills/double-check-and-show" }
 ```
 
+The box has no settings file of the app. When a page logs an error without one of its `VITE_` settings, every picture of
+it would count as faulty. Give the app a made-up value then, never a real key:
+
+```json
+"pictures": { "tool": "~/.claude/skills/double-check-and-show", "env": { "VITE_BOT_API_URL": "http://localhost:9", "VITE_BOT_API_KEY": "made-up" } }
+```
+
 The TA/QA writes the scenes with made-up data and asks. The company then starts the app of exactly that commit in a
 closed box: no network, none of your files, at most 6 GB of memory, and nothing is left on the disk but the pictures.
 They are on the card of the finished ticket. A picture a bot drew or copied itself does not count.

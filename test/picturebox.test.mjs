@@ -43,6 +43,10 @@ test('nothing of the PC is in there: no key, no settings, no ticket, no socket, 
     assert.match(x.said, /ROOT bin box deps dev etc lib lib64 pictures-box.mjs proc sbin scenes.mjs tmp tool usr( var)?\n/); assert.match(x.said, /APP \.gitignore node_modules src\n/); assert.ok(!/ENV .*(TOKEN|COMPANY|DBUS|XDG)/.test(x.said), x.said);
   } finally { for (const s of servers) s.close(); fs.rmSync(home, { force: true }); fs.rmSync(path.join(wt, '.env.local')); fs.rmSync(path.join(wt, '.superpowers'), { recursive: true }); }
 });
+test('the app gets the made-up settings it is given, and no others', { skip }, async () => {
+  const x = await box(scenes({ one: "() => ({ bad: JSON.stringify([process.env.VITE_BOT_API_URL, Object.keys(process.env).filter((k) => k.startsWith('VITE_') || /TOKEN|KEY|DBUS|XDG/.test(k))]) })" }), { env: { VITE_BOT_API_URL: 'http://made-up.invalid/a b' } });
+  assert.ok(x.said.includes('["http://made-up.invalid/a b",["VITE_BOT_API_URL"]]'), x.said);
+});
 test('it can write to its own memory folder, and to nothing else', { skip }, async () => {
   const x = await box(scenes({ write: `({ fs, app }) => { const could = []; for (const d of ['/', '/dev', '/usr', '/etc', '/tool', '/tool/scripts', '/deps', '/deps/node_modules/pkg', '/var', '/box', app, app + '/node_modules', app + '/node_modules/pkg']) { try { fs.writeFileSync(d + '/made', 'x'); could.push(d); } catch { /* refused */ } }
     console.log('COULD ' + could.join(' ')); console.log('PKG ' + fs.readFileSync(app + '/node_modules/pkg/index.js', 'utf8')); return {}; }` }));

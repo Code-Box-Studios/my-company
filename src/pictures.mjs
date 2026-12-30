@@ -69,7 +69,7 @@ export function createPictures({ cfg, runBox = realBox, can = canBox, headOf, mo
       const modules = modulesOf(repo, head); if (!modules) return no('The packages of this commit are not in the company\'s cache, so the app cannot be started. Nothing is installed for a picture.');
       const pc = await readPc(); if (closed) return null; const fits = room(pc, cfg.floors, { load: false }); if (!fits.ok) return no(`The PC has no room for it now: ${fits.why.join(', ')}. Ask again in some minutes.`);
       const scenes = path.join(dirOf(attempt), 'scenes.mjs'); fs.writeFileSync(scenes, f.data, { mode: 0o600 }); runs += 1;
-      const x = await runBox({ repo: repo.path, head, tool: repo.pictures.tool, browsers, modules, scenes, only, attempt, onStart: (fn) => { kill = fn; } }); kill = null; if (closed) return null;
+      const x = await runBox({ repo: repo.path, head, tool: repo.pictures.tool, browsers, modules, scenes, only, attempt, env: repo.pictures.env ?? {}, onStart: (fn) => { kill = fn; } }); kill = null; if (closed) return null;
       if (headOf(worktree) !== head) { drop(r.sheets); show('out/contact', []); return no('A commit was made while the pictures were taken, so they are not of this one.', { said: x.said.slice(-SAID) }); }
       const sheets = x.pictures.filter((p) => p.kind === 'sheet').map((p) => ({ id: p.name.slice(0, -4), ...p })); let failed = [];
       if (x.ok) { for (const p of sheets) fs.writeFileSync(sheetOf(attempt, p.id), p.data, { mode: 0o600 }); r = { ...r, sheets: [...new Set([...r.sheets, ...sheets.map((p) => p.id)])].sort() }; save(r); show('out/failed', []); }
