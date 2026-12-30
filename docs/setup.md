@@ -181,7 +181,7 @@ left alone, and the ticket in the office says so. The team is free after that.
 
 What you did by hand counts: an open pull request is used, a brief of yours is not posted a second time, and a status
 that is further on is never moved back. You are asked in "Needs you" when something is in the way: another commit on
-the branch than the one you approved, a pull request that was closed, a brief whose arrival nobody can confirm, texts
+the branch than the one you approved, a pull request that was closed or replaced by another one after the brief went out, a brief whose arrival nobody can confirm, texts
 that were not right after three tries, or a task that came back to `dev review`.
 
 GitHub opens a pull request for a branch and not for a commit. When somebody pushes to the ticket's branch in the

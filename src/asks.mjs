@@ -20,7 +20,7 @@ export const SOLVE_AGAIN = 'Solve it differently';
 export const LANDING = new Set(['review', 'conflict', 'solved', 'merge-question', 'merge-held']);
 // The cards of a merged ticket on its way to QA (src/handover.mjs). The same holds for them.
 export const HANDOVER = new Set(['qa-held', 'qa-question', 'qa-back']);
-const QA = { AGAIN: 'Try again', MINE: 'I do it myself', PART: 'Go on with these', THERE: 'It is there', RESEND: 'Post it again', YES: 'Yes, it is', NO: "No, post the company's", READY: 'Set it to ready for qa again', LEAVE: 'Leave it' };
+const QA = { SWAP: 'Go on with the new one', AGAIN: 'Try again', MINE: 'I do it myself', PART: 'Go on with these', THERE: 'It is there', RESEND: 'Post it again', YES: 'Yes, it is', NO: "No, post the company's", READY: 'Set it to ready for qa again', LEAVE: 'Leave it' };
 
 // What the company does by itself when JB picks one of its own options. The option carries it as `act`; an option a
 // bot wrote never does, so what a bot calls its option decides nothing.
@@ -212,12 +212,13 @@ export function landCard(kind, { of = null, problems = [], conflicts = [], gain 
 
 // The card of a merged ticket that cannot go to QA by itself. of: { id: which hand-over, ... what the answer is about }.
 // done: what is out already, a sentence each.
-export function qaCard(kind, { of, why = '', done = [], partial = false, lost = null, brief = null, back = null, question = '', bot = null } = {}) {
+export function qaCard(kind, { of, why = '', done = [], partial = false, lost = null, brief = null, back = null, swap = null, question = '', bot = null } = {}) {
   const opt = (label, means, act, more = {}) => ({ label, means, act, ...more }); const mine = opt(QA.MINE, 'The company sends nothing more for it. Its bots are free once ClickUp shows it as ready for qa.', 'qa-mine'); const again = opt(QA.AGAIN, 'The company looks at everything once more and goes on from there. What you write below goes to its Senior.', 'qa-again', { words: 'may' });
   const card = (type, need, lines, options, recommended, because = '', more = {}) => ({ kind, question: need, choices: options.map((o) => o.label), ask: { v: CARD, type, need, why: lines.filter(Boolean).join(' '), lines: lines.filter(Boolean), options, recommended, because, box: 'note', of, ...more } });
   if (back) return card('approve', `"${back.name}" is back at dev review. Set it to ready for qa again?`, [back.why ?? (back.comment ? `The newest comment there is by ${back.comment.by || 'somebody'}: "${back.comment.text}"` : 'There is no new comment that says why.')], [opt(QA.READY, 'The company moves it once more. The pull request and the brief stay as they are.', 'qa-ready'), opt(QA.LEAVE, 'It stays at dev review, and the company does nothing more for it.', 'qa-leave')], null);
   if (brief) return card('choose', `Is this the QA brief of "${brief.name}"?`, ['It is a comment of yours, and the company cannot tell whether it belongs to this merge:', `"${brief.text}"`], [opt(QA.YES, 'It counts as the brief, and the company posts none.', 'qa-brief'), opt(QA.NO, 'Your comment stays as it is, and the company posts its brief beside it.', 'qa-other')], null);
   if (lost) return card('choose', `Is the QA brief of "${lost.name}" on ClickUp?`, ['The company sent it and never heard whether it arrived. It looked for it for more than an hour and did not find it.', ...done], [opt(QA.THERE, 'It counts as posted, and the ticket goes on.', 'qa-there'), opt(QA.RESEND, 'The company looks once more and posts it a second time when it is not there.', 'qa-resend'), mine], null, 'look at the comments of the task first: a second brief there would confuse QA.');
+  if (swap) return card('choose', 'The pull request was replaced after the QA brief went out. Go on with the new one?', [`The QA brief on ${swap.on.map((n) => `"${n}"`).join(', ')} names pull request #${swap.from}. Now #${swap.to} is there for the same commit.`, ...done], [opt(QA.SWAP, `What is still to come names #${swap.to}. A brief that is out keeps its link to #${swap.from}: change it by hand if QA needs it.`, 'qa-swap'), again, mine], QA.SWAP, 'both are about the commit you approved.');
   if (kind === 'qa-question') return card('choose', question, [bot?.why ?? ''], [...(bot?.options ?? []), mine], bot?.recommended ?? null, bot?.because ?? '', { box: 'answer' });
   if (partial) return card('choose', 'Not every subtask could be read. Go on without the others?', [why, ...done], [again, opt(QA.PART, 'The others stay as they are, and the ticket says which.', 'qa-part'), mine], QA.AGAIN, 'nothing was sent yet.');
   return card('choose', 'This cannot go to QA yet. What happens with it?', [why, ...done], [again, mine], QA.AGAIN);

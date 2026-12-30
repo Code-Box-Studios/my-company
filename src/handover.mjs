@@ -43,7 +43,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
   // Which tasks still need a brief. One JB must not be asked about, or that is left alone, is in `left`.
   const mine = (q) => { const out = new Set(q.left.map((x) => x.id)); return q.tasks.filter((x) => !out.has(x.id)); };
   const wanted = (q) => mine(q).filter((x) => needsQa(x) && !q.posted[x.id]); const inOrder = (list) => [...list.filter((x) => x.line.length), ...list.filter((x) => !x.line.length)]; // the ticket itself comes last
-  const count = (q, x, task, comment, text = null) => { q.posted[task] = { comment, at: now(), ...(text ? { text: clip(text, BRIEF_MAX) } : {}) }; x.briefed = [...(x.briefed ?? []).filter((b) => !(b.tip === q.tip && b.task === task)), { tip: q.tip, task, comment }]; };
+  const count = (q, x, task, comment, text = null) => { q.posted[task] = { comment, at: now(), pr: q.pr?.number ?? null, ...(text ? { text: clip(text, BRIEF_MAX) } : {}) }; x.briefed = [...(x.briefed ?? []).filter((b) => !(b.tip === q.tip && b.task === task)), { tip: q.tip, task, comment }]; };
   const leave = (q, task, why) => { q.left = [...q.left.filter((x) => x.id !== task.id), { id: task.id, name: task.name, status: task.status, why }]; };
   const isOut = (q) => [q.pr ? `Pull request #${q.pr.number} is there.` : 'There is no pull request yet.', ...(Object.keys(q.posted).length ? [`The QA brief is posted on ${q.tasks.filter((x) => q.posted[x.id]).map((x) => `"${x.name}"`).join(', ')}.`] : ['No QA brief is posted yet.'])];
 
@@ -58,15 +58,16 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
     if (id) { record('qa-asked', { ticket: t.id, kind: card.kind, door: id }); emit({ type: 'door', id, ticket: t.id }); }
     return 'wait';
   }
-  const held = (t, why, also = null) => ask(t, qaCard('qa-held', { of: { id: t.qa.id }, why, done: isOut(t.qa) }), also);
-  const stood = (t, s, also = null) => (s.again ? 'again' : s.held ? held(t, s.held, also) : later(t, s.wait));
+  const held = (t, why, { done = isOut(t.qa), also = null } = {}) => ask(t, qaCard('qa-held', { of: { id: t.qa.id }, why, done }), also);
+  const stood = (t, s) => (s.again ? 'again' : s.card ? ask(t, s.card) : s.held ? held(t, s.held, { done: s.done }) : later(t, s.wait));
   const next = async (t, state, fn = null) => { await patch(t, (q, x, st) => { if (q.state !== t.qa.state) return false; clear(q); q.state = state; fn?.(q, x, st); }); return 'again'; };
 
   // ---------- how things stand, read now ----------
 
   // Is the commit JB approved still what this is about? → { ok, at, merged } | { held: why } | { wait: why }
   // merged: the pull request for this very commit, when a colleague has merged it into main already.
-  // Once a pull request is on record it has to be open still, at this commit. { again }: another one took its place.
+  // Once a pull request is on record it has to be open still, at this commit. Another one may have taken its place:
+  // { again } when no brief names the first one, or { card }. done: what the card of a `held` says is out.
   async function standing(t) {
     const q = t.qa; const repo = home(t); const p = await merge.place(repo.path, repo.land); if (!p.ok) return { held: `${p.why}.` };
     if (p.at.repo !== q.at.repo || p.at.url !== q.at.url || t.branch !== q.at.branch) return { held: 'The settings name another address, folder or branch for it than when it was merged.' };
@@ -75,11 +76,11 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
     if (!(await inside(f.development))) return { held: 'development on GitHub does not have the commit you approved any more: somebody put it back.' };
     const main = Boolean(f.trunk) && await inside(f.trunk); const known = q.pr && ['post', 'move', 'done'].includes(q.state) ? q.pr.number : null; const same = f.remote === q.tip && !main; if (same && !known) return { ok: true, at: p.at, merged: null };
     const l = await pulls.find(github(t), q.at.branch); if (!l.ok) return l.refused ? { held: l.why } : { wait: l.why };
-    const done = l.pulls.find((x) => x.state === 'MERGED' && x.head === q.tip); if (done) return { ok: true, at: p.at, merged: done };
-    const there = l.pulls.find((x) => x.state === 'OPEN');
+    const done = l.pulls.find((x) => x.state === 'MERGED' && x.head === q.tip); const there = l.pulls.find((x) => x.state === 'OPEN'); const counts = done ?? (same && there?.head === q.tip ? there : null);
+    if (known && counts && counts.number !== known) { const card = replaced(t, counts); if (card) return { card }; await patch(t, (y) => has(y, counts)); return { again: true }; }
+    if (counts) return { ok: true, at: p.at, merged: done ?? null };
     if (same) {
-      if (there?.head === q.tip) { if (there.number === known) return { ok: true, at: p.at, merged: null }; await patch(t, (y) => has(y, there)); return { again: true }; }
-      if (there) return { wait: `GitHub shows pull request #${there.number} at another commit than its branch.` }; const shut = l.pulls.find((x) => x.number === known && x.state === 'CLOSED'); return shut ? { held: closedWhy(shut) } : { wait: `GitHub does not show pull request #${known} right now.` };
+      if (there) return { wait: `GitHub shows pull request #${there.number} at another commit than its branch.` }; const shut = l.pulls.find((x) => x.number === known && x.state === 'CLOSED'); return shut ? { held: closedWhy(shut), done: isOut(q).slice(1) } : { wait: `GitHub does not show pull request #${known} right now.` };
     }
     const shows = there ? ` Pull request #${there.number} shows it.` : ' There is no pull request for it yet.';
     return { held: main ? 'main has this commit already, and there is no merged pull request for it.' : !f.remote ? `Its branch ${q.at.branch} is not on GitHub any more, and the pull request needs it.`
@@ -107,7 +108,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
     const q = t.qa; const repo = home(t); const who = await clickup.me(); if (!who.ok) return later(t, `ClickUp could not be read: ${who.why}`);
     const s = await standing(t); if (!s.ok) return stood(t, s);
     const l = await pulls.find(github(t), q.at.branch); if (!l.ok) return l.refused ? held(t, l.why) : later(t, l.why);
-    const pull = l.pulls.find((x) => x.state === 'OPEN') ?? s.merged; if (!pull && l.pulls[0]?.state === 'CLOSED') return closed(t, l.pulls[0]);
+    const pull = l.pulls.find((x) => x.state === 'OPEN') ?? s.merged; if (!pull && l.pulls[0]?.state === 'CLOSED') return closed(t, l.pulls[0]); const other = pull ? replaced(t, pull) : null; if (other) return ask(t, other);
     const f = await family(t.id, clickup, who.me, cfg); if (!f.ok) return later(t, `ClickUp could not be read: ${f.why}`); const [first] = f.tasks; const { ticket } = f;
     if (!first.own) return held(t, `The company does not write on this ticket: ${first.why}.`); if (!(repo.clickupLists ?? []).map(String).includes(String(ticket.listId))) return held(t, `The ticket is on a ClickUp list that does not belong to ${repo.name}.`);
     if (norm(first.status) === 'qa failed') return later(t, 'ClickUp shows the ticket as qa failed');
@@ -124,7 +125,12 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
       for (const id of f.missing) leave(y, { id, name: id, status: null }, 'ClickUp did not give it back'); for (const [id, c] of briefs) count(y, x, id, c.id, c.text);
     });
   }
-  const closedWhy = (p) => `Pull request #${p.number} for this branch was closed without a merge. To go on with it, open it again on GitHub first.`; const closed = (t, p) => held(t, closedWhy(p));
+  const closedWhy = (p) => `Pull request #${p.number} for this branch was closed without a merge. To go on with it, open it again on GitHub first.`; const closed = (t, p) => held(t, closedWhy(p), { done: isOut(t.qa).slice(1) });
+  // A brief that is out names another pull request than this one, and JB has not said that it may. → the card that asks, or null
+  function replaced(t, p) {
+    const q = t.qa; const on = q.swap === p.number ? [] : q.tasks.filter((x) => q.posted[x.id]?.pr && q.posted[x.id].pr !== p.number); if (!on.length) return null;
+    return qaCard('qa-held', { of: { id: q.id, pr: { number: p.number, url: p.url }, redo: q.redo ?? null }, swap: { from: q.posted[on[0].id].pr, to: p.number, on: on.map((x) => called(t, x)) } });
+  }
 
   // The papers of the one who writes, in a folder of this hand-over. → their names
   function lay(t, ticket) {
@@ -154,7 +160,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
   // The turn has ended. Its record goes in the update that changes something because of it.
   async function took(t, receipt) {
     const q = t.qa; const close = (y, x, st) => { if (y.attempt !== q.attempt || !st.attempts[q.attempt]) return false; delete st.attempts[q.attempt]; y.attempt = null; return true; }; const end = async (fn) => { await patch(t, (y, x, st) => { if (!close(y, x, st)) return false; clear(y); fn?.(y, x, st); }); return 'again'; };
-    const tried = (wrong, wait = false) => { if (q.tries + 1 >= TRIES) return held(t, `The texts were not right after three tries. The last time: ${clip(wrong.join(' '), 1200)}`, (y, x, st) => { if (!close(y, x, st)) return false; y.tries = 0; y.wrong = wrong; }); return end((y) => { y.tries += 1; y.wrong = wrong; if (wait) y.nextAt = now() + WAITS[y.tries - 1]; }); };
+    const tried = (wrong, wait = false) => { if (q.tries + 1 >= TRIES) return held(t, `The texts were not right after three tries. The last time: ${clip(wrong.join(' '), 1200)}`, { also: (y, x, st) => { if (!close(y, x, st)) return false; y.tries = 0; y.wrong = wrong; } }); return end((y) => { y.tries += 1; y.wrong = wrong; if (wait) y.nextAt = now() + WAITS[y.tries - 1]; }); };
     if (!receipt.ok && ['stopped', 'busy'].includes(receipt.error)) return end(); if (!receipt.ok) return tried([`The turn ended with an error: ${clip(receipt.error, 400)}`], true); // stopped is no try, and nothing it left is read
     const what = { tasks: wanted(q), pr: !q.pr }; const got = readDraft(dirOf(q.id), q.attempt, what); if (got.question) return ask(t, qaCard('qa-question', { of: { id: q.id }, question: got.question, bot: got.ask }), close);
     const wrong = got.wrong ?? checkDraft(got.draft, { code: t.code, labels: q.labels, ...what }); if (wrong.length) return tried(wrong);
@@ -178,9 +184,9 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
 
   async function publish(t) {
     const q = t.qa; if (!q.pr && q.draft?.title) { const no = await stillHis(t); if (no) return no; } // before the branch is looked at: that has to be as short before the opening as it can
-    const s = await standing(t); if (!s.ok) return stood(t, s); if (s.merged) return next(t, 'post', (y) => has(y, s.merged));
+    const s = await standing(t); if (!s.ok) return stood(t, s); if (s.merged) return replaced(t, s.merged) ? next(t, 'read') : next(t, 'post', (y) => has(y, s.merged));
     const l = await pulls.find(github(t), q.at.branch); if (!l.ok) return l.refused ? held(t, l.why) : later(t, l.why); const there = l.pulls.find((x) => x.state === 'OPEN');
-    if (there) return there.head === q.tip ? next(t, 'post', (y) => has(y, there)) : another(t, there); if (l.pulls[0]?.state === 'CLOSED') return closed(t, l.pulls[0]);
+    if (there) return there.head !== q.tip ? another(t, there) : replaced(t, there) ? next(t, 'read') : next(t, 'post', (y) => has(y, there)); if (l.pulls[0]?.state === 'CLOSED') return closed(t, l.pulls[0]);
     if (!q.draft?.title) return next(t, 'read'); if (!(await begin(t, 'pr'))) return 'wait';
     const r = await pulls.open(github(t), { branch: q.at.branch, tip: q.tip, title: q.draft.title, body: q.draft.body, labels: q.draft.labels });
     if (r.ok) return end(t, 'opened', (y) => { has(y, r.pull); y.state = 'post'; });
@@ -207,6 +213,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
     const s = await standing(t); if (!s.ok) return stood(t, s); const f = await fresh(t, task, who.me); if (f.out) return f.out;
     const b = await ownBrief(t, who.me, s.at, task); if (b.wait) return later(t, b.wait); if (b.ask) return askBrief(t, task, b.ask); if (b.brief) { await patch(t, (y, x) => { count(y, x, task.id, b.brief.id, b.brief.text); clear(y); }); return 'again'; }
     const brief = q.draft?.briefs?.[task.id]; if (!brief || !q.pr) return next(t, 'read'); const text = commentOf({ pr: q.pr, slug: q.at.slug, brief, cc: prOf(t).cc ?? [] });
+    const last = await standing(t); if (!last.ok) return stood(t, last); // ClickUp took its time: the branch and the pull request are what is looked at last
     if (!(await begin(t, 'brief', { task: task.id, text }))) return 'wait'; const r = await clickup.comment(task.id, text, t.id);
     if (r.ok) return end(t, 'posted', (y, x) => count(y, x, task.id, r.id)); if (!r.sent) { await end(t, 'not sent'); return later(tk(t.id), r.why); } return 'again'; // nobody knows: settle() looks right away
   }
@@ -219,6 +226,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
       const there = withQa(r.task.status, r.task.closedStatuses); return next(t, there ? 'move' : 'read', (y) => { if (there) Object.assign(y.tasks[0], { status: r.task.status, seen: now() }); });
     }
     if (!q.posted[task.id]) return next(t, 'post'); const f = await fresh(t, task, who.me); if (f.out) return f.out;
+    const last = await standing(t); if (!last.ok) return stood(t, last);
     if (!(await begin(t, 'status', { task: task.id, from: f.task.status }))) return 'wait'; const r = await toQa(f.task, clickup, t.id); if (r.ok && r.moved) return end(t, 'moved', (y, x, w, st) => moved(y, w, r.moved.to, st));
     if (r.ok && r.left == null) return end(t, 'there', (y, x, w, st) => moved(y, w, 'ready for qa', st)); // somebody was quicker
     if (r.ok) { await end(t, 'left', (y) => { if (task.line.length) leave(y, { ...task, status: f.task.status }, r.left); }); return task.line.length ? 'again' : held(tk(t.id), `The ticket cannot be set to ready for qa: ${r.left}.`); }
@@ -264,7 +272,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
       if (act === 'qa-there' || act === 'qa-resend') { if (act === 'qa-there' && y.writing) count(y, x, y.writing.task, null); y.writing = null; return go('post'); }
       if (act === 'qa-brief') { y.said[of.comment] = 'brief'; count(y, x, of.task, of.comment, of.text); return go(then); } if (act === 'qa-other') { y.said[of.comment] = 'other'; return go(then); }
       if (act === 'qa-ready') { y.redo = of.task; return; } if (act === 'qa-leave') return; if (act === 'qa-part') y.part = true;
-      if (act === 'qa-again' && y.state === 'done') { y.redo = of.redo ?? null; y.tries = 0; return; } if (act === 'qa-again' || act === 'qa-part') { if (a.text) word(y, a.text); y.tries = 0; return go('read'); }
+      if (act === 'qa-swap') { has(y, of.pr); y.swap = of.pr.number; } if ((act === 'qa-again' || act === 'qa-swap') && y.state === 'done') { y.redo = of.redo ?? null; y.tries = 0; return; } if (act === 'qa-swap') return go(then); if (act === 'qa-again' || act === 'qa-part') { if (a.text) word(y, a.text); y.tries = 0; return go('read'); }
       word(y, `You asked: "${card.ask?.need}" My answer: ${saidBy(a)}`); go('write');
     });
     record('qa-answered', { ticket: t.id, kind: card?.kind ?? null, act }); if (free) { record('released', { ticket: t.id, why: 'JB does the rest himself, and it is with QA' }); poke(); } return 'again';
@@ -276,7 +284,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
     if (q.redo) {
       const task = q.tasks.find((x) => x.id === q.redo); const who = await clickup.me(); if (!who.ok) return later(t, `ClickUp could not be read: ${who.why}`); const r = await mayWrite(q.redo, { line: task?.line ?? [], clickup, me: who.me, cfg, repo: home(t), forTicket: t.id }); if (r.unread) return later(t, `ClickUp could not be read: ${r.why}`);
       if (!r.ok || withQa(r.task.status, r.task.closedStatuses)) { await patch(t, (y) => { y.redo = null; clear(y); if (!r.ok) leave(y, task ?? { id: q.redo, name: q.redo, status: null }, r.why); }); return 'again'; }
-      const at = await standing(t); if (!at.ok) return at.held ? ask(t, qaCard('qa-held', { of: { id: q.id, redo: q.redo }, why: at.held, done: isOut(q) }), (y) => { y.redo = null; }) : stood(t, at);
+      const at = await standing(t); const card = at.card ?? (at.held ? qaCard('qa-held', { of: { id: q.id, redo: q.redo }, why: at.held, done: at.done ?? isOut(q) }) : null); if (card) return ask(t, card, (y) => { y.redo = null; }); if (!at.ok) return stood(t, at);
       if (!(await begin(t, 'status', { task: q.redo, from: r.task.status }))) return 'wait'; const s = await toQa(r.task, clickup, t.id); if (s.ok && s.moved) return end(t, 'moved', (y, x, w, st) => moved(y, w, s.moved.to, st)); if (s.ok) return end(t, 'left', (y) => { y.redo = null; if (s.left) leave(y, { ...task, status: r.task.status }, s.left); }); if (s.busy) return later(t, s.why); const tries = q.tries + 1;
       if (tries < TRIES) { await end(t, 'not known', (y) => { y.tries = tries; }); return later(tk(t.id), s.why); }
       await end(t, 'not known', (y) => { y.tries = 0; y.redo = null; }); return ask(tk(t.id), qaCard('qa-back', { of: { id: q.id, task: q.redo }, back: { name: task ? called(t, task) : q.redo, why: `The status could not be set. ${s.why}.` } }));
