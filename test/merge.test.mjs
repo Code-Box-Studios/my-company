@@ -138,3 +138,9 @@ test('development gets the merge only while the branch at the address is the com
   const w = await world(t); const { m, at } = w; await m.fetchTips(at, BRANCH); const made = await m.makeMerge(at, { development: w.development, tip: w.work, branch: BRANCH }); const r = await m.write(at, w.toDev(made.sha)); assert.deepEqual([r.outcome, w.there('development'), w.there(BRANCH)], ['not written', w.development, null], 'a branch that is not there is not made on the way');
   await m.write(at, w.toBranch()); const more = other(w, 'more.txt', 'x\n', BRANCH); const r2 = await m.write(at, w.toDev(made.sha)); assert.deepEqual([r2.outcome, w.there('development'), w.there(BRANCH)], ['not written', w.development, more], 'and one that went on is not put back');
 });
+test('two of them open it at once for the first time: it is made once', async (t) => {
+  const w = await world(t); const dir = path.dirname(w.at.dir); for (let i = 0; i < 4; i += 1) {
+    fs.rmSync(dir, { recursive: true }); const two = createMerge({ stateDir: w.stateDir }); const all = await Promise.all([w.m, two, w.m, two].map((m) => m.reach({ repo: w.at.repo, url: w.remote })));
+    assert.ok(all.every((r) => r.ok), JSON.stringify(all.filter((r) => !r.ok))); assert.deepEqual(fs.readdirSync(dir), [path.basename(w.at.dir)]); assert.equal((await two.git(w.at, ['cat-file', '-t', w.work])).out.trim(), 'commit');
+  }
+});

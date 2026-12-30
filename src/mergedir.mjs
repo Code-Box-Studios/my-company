@@ -11,8 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { smallRoom, tooSmall } from './disk.mjs';
-import { copyModules, depsDir, installed, rmNoFollow, safeSettings, settingsOf, withFlock } from './git.mjs';
+import { PACKAGES, smallRoom, tooSmall } from './disk.mjs';
+import { copyModules, depsDir, installed, packagesOf, rmNoFollow, safeSettings, settingsOf, withFlock } from './git.mjs';
 import { botEnv, plainEnv } from './runner/env.mjs';
 import { sandboxed as realSandboxed } from './sandbox.mjs';
 import { DEPS, MANIFESTS, called, isPrivate } from './work.mjs';
@@ -26,8 +26,6 @@ const gb = (bytes) => `${(bytes / GB).toFixed(1).replace(/\.0$/, '')} GB`;
 // size: how many signs a marker has in that file.
 const isMarker = (line, size) => { const n = /^(?:<+|\|+|>+|=+)/.exec(line)?.[0].length ?? 0; return line[0] === '=' ? n === size && line.length === n : n >= size; };
 const entry = (mode, blob) => (NONE.test(mode) ? null : { mode, blob });
-
-const PACKAGES = 70_000; // entries in the packages of a big frontend
 
 // What the disk says about the folder the merges lie in.
 function diskOf(dir) {
@@ -48,14 +46,16 @@ function diskOf(dir) {
 
 // cfg: { stateDir, heavyLock, tools }. merge: createMerge(). `at` is what merge.place() gives.
 export function createMergeDir({ cfg, merge, sandboxed = realSandboxed, env: given = process.env, free = null, limitMs = 15 * 60_000 }) {
-  const { stateDir } = cfg; const tools = cfg.tools ?? { path: [], ro: [] }; const all = path.join(stateDir, 'merges'); const disk = free ?? diskOf(all);
+  const { stateDir } = cfg; const tools = cfg.tools ?? { path: [], ro: [] }; const all = path.join(stateDir, 'merges'); const disk = free ?? diskOf(all); const small = () => disk.small?.() ?? null;
   const home = (solve) => { if (typeof solve !== 'string' || !NAME.test(solve)) throw new Error(`"${solve}" is not a name of a merge folder`); return path.join(all, solve); };
 
+  // git, base: the commit whose packages are needed. When they are not on this PC yet they have to be installed first.
   // → null | why there is not enough room for a folder and its packages
-  function room(repoCfg) {
+  function room(repoCfg, { git = null, base = null } = {}) {
     const has = disk.bytes(); const wants = disk.shares() ? 3 * GB : 2 * disk.size(depsDir(stateDir, repoCfg.name)) + GB;
     if (has < wants) return `The disk has ${gb(has)} free, and solving a merge needs ${gb(wants)}.`;
-    return repoCfg.setup?.install?.length ? tooSmall(2 * PACKAGES, disk.small?.() ?? null, 'two copies') : null; // one to work in, one to check in
+    if (!repoCfg.setup?.install?.length) return null; const p = base ? packagesOf({ repoCfg, git, base, stateDir }) : { entries: PACKAGES, install: 0 };
+    return tooSmall(p.install + 2 * p.entries, small(), p.install ? 'an install and two copies' : 'two copies'); // one to work in, one to check in
   }
 
   // git with the company's bare repository and a folder as its work tree. It takes attributes from `attrs`, a commit, and
@@ -88,8 +88,8 @@ export function createMergeDir({ cfg, merge, sandboxed = realSandboxed, env: giv
     const { install } = repoCfg.setup; const own = settingsFor(repoCfg); if (own.bad) return own.bad;
     if (own.from) { const settings = path.join(dir, own.from); fs.mkdirSync(path.dirname(settings), { recursive: true }); fs.writeFileSync(settings, own.text, { mode: 0o600, flag: 'wx' }); }
     if (!install.length) return null;
-    const r = await installed({ repoCfg, repo: repoCfg.path, git: at.dir, base: development, deps: { stateDir, tools, sandboxed, env: given, attempt } }, async (cache) => {
-      for (const [rel, entries] of cache.folders) { const bad = await copyModules({ cache: cache.dir, rel, entries, worktree: dir, staging: path.join(path.dirname(dir), 'node_modules.staging') }); if (bad) return bad; }
+    const r = await installed({ repoCfg, repo: repoCfg.path, git: at.dir, base: development, deps: { stateDir, tools, sandboxed, env: given, attempt, small } }, async (cache) => {
+      for (const [rel, entries] of cache.folders) { const bad = await copyModules({ cache: cache.dir, rel, entries, worktree: dir, staging: path.join(path.dirname(dir), 'node_modules.staging'), small }); if (bad) return bad; }
       return { ok: true };
     });
     return r.ok ? null : r.why;

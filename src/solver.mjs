@@ -33,6 +33,8 @@ export const asGood = (now, then) => (then ?? []).every((c) => c.ok !== true || 
 export function createSolver({ cfg, store, dispatcher, merge, work, dir, ask, now = Date.now, log = () => {}, poke = () => {}, emit = () => {}, record = () => {} }) {
   let stopped = false; const busy = new Map(); // solve id → what runs for it beside the rounds
   const repoOf = (t) => cfg.repos.find((r) => r.name === t?.repo) ?? null; const checksOf = (repo) => repo?.land?.checks ?? [];
+  // What the settings ask to be run. Checks are worth something only for the settings they were run for.
+  const policyOf = (repo) => JSON.stringify(checksOf(repo).map(({ name, run }) => [name, run])); const fits = (checks, tree, repo) => checks?.tree === tree && checks.policy === policyOf(repo);
   const mine = (st, t, id) => { const l = st.tickets[t.id]?.land; return l?.solve?.id === id ? l : null; };
   // Changes the landing while it is still about this solve. fn says false when it is not what it was. → whether it did
   async function change(t, id, fn) {
@@ -46,7 +48,7 @@ export function createSolver({ cfg, store, dispatcher, merge, work, dir, ask, no
   // Looked at once more, unless a card of another kind is open meanwhile.
   const again = (l) => { if (l.state === 'solve') Object.assign(l, { state: 'look', why: null, nextAt: null }); };
   // Is it still about the two commits its folder was laid for? A check that is red on newer ones may be red because of what
-  // is new in them, and the bot has to see that: `print` null makes look() begin with them.
+  // is new in them, and the bot has to see that: `stale` makes look() begin with them.
   const current = (l, development) => l.solve.development === development && l.solve.tip === l.tip;
   // A turn that brought no solution. After the third one the last solution that only failed a check is shown, else JB
   // gets the conflict with the reason.
@@ -61,34 +63,37 @@ export function createSolver({ cfg, store, dispatcher, merge, work, dir, ask, no
   // A conflict, and what was made of it so far. v: merge.preview() with `sides`, what the two sides are, and `problems`.
   // → { solved: { solution, sid, tree, checks, report } }, for JB | { why }, it is his to merge | { go: true }, this works on it
   async function look(t, at, { development, tip, v }) {
-    const repo = repoOf(t); const l = t.land; const s = l.solve; let same = Boolean(s) && s.tip === tip && s.print === v.sides; const published = repo.land.published ?? [];
+    const repo = repoOf(t); const l = t.land; const s = l.solve; const still = Boolean(s) && s.print === v.sides; let same = still && !s.stale && s.tip === tip; const published = repo.land.published ?? [];
     if (v.problems.length) return { why: null }; const not = await work.unsolvable(at, { preview: v, development, depFiles: repo.setup.depFiles ?? [] }); if (not) return { why: not };
     if (same && s.gaveUp) return { why: s.gaveUp, retry: true };
     if (l.solution && s) {
       const a = await merge.applied(at, { development, tip, solution: l.solution }); if (!a.ok && !a.stale) throw new Error(a.why);
       if (a.ok) {
         const bad = await work.candidate(at, { development, tree: a.tree, solution: l.solution, published }); if (bad.length) return { why: bad.join(' '), retry: true };
-        if (s.checks?.tree === a.tree) return { solved: { solution: l.solution, sid: solutionId(l.solution), tree: a.tree, checks: s.checks, report: s.report } };
+        if (fits(s.checks, a.tree, repo)) return { solved: { solution: l.solution, sid: solutionId(l.solution), tree: a.tree, checks: s.checks, policy: s.checks.policy, report: s.report } };
         await change(t, s.id, (x) => { x.state = 'solve'; want(x, repo, { development, tree: a.tree, solution: x.solution }); }); return { go: true };
       }
       same = false; // it was made for something else than what is there now
     }
     await store.update((st) => {
-      const x = st.tickets[t.id]?.land; if (x?.gen !== l.gen) return; const fresh = { id: crypto.randomUUID(), round: s?.round ?? 0, development, tip, print: v.sides, files: v.conflicts, types: v.types.filter((y) => y.type.startsWith('CONFLICT')).map((y) => `${y.type}: ${y.paths.join(', ')}`), attempt: null, session: null, said: s?.said ?? [], wrong: s && s.print === null ? s.wrong : [] };
+      const x = st.tickets[t.id]?.land; if (x?.gen !== l.gen) return;
+      // An answer to a bot's question was about the two sides as they were. Once they are others it is history.
+      const said = s?.said ?? []; const old = still ? [] : said.filter((y) => y.asked).map((y) => y.text);
+      const fresh = { id: crypto.randomUUID(), round: s?.round ?? 0, development, tip, print: v.sides, files: v.conflicts, types: v.types.filter((y) => y.type.startsWith('CONFLICT')).map((y) => `${y.type}: ${y.paths.join(', ')}`), attempt: null, session: null, said: said.filter((y) => still || !y.asked), past: [...(s?.past ?? []), ...old].slice(-20), wrong: s?.stale ? s.wrong : [] };
       Object.assign(x, { state: 'solve', card: null, solution: null, why: null, nextAt: null, solve: same ? { ...x.solve, want: null } : { ...fresh, tries: 0, fails: 0, report: null, checks: null, want: null, spare: null, gaveUp: null } });
     });
     emit({ type: 'ticket', id: t.id }); return { go: true };
   }
   // The tree that has to be checked, or its record right away when the settings name no check.
   function want(l, repo, { development, tree, solution }) {
-    if (!checksOf(repo).length) { l.solve.checks = { tree, list: [] }; l.solve.want = null; if (l.state === 'solve') again(l); return; }
+    if (!checksOf(repo).length) { l.solve.checks = { tree, list: [], policy: policyOf(repo) }; l.solve.want = null; if (l.state === 'solve') again(l); return; }
     l.solve.want = { development, tree, files: [...Object.keys(solution.files), ...Object.keys(solution.extra ?? {})] };
   }
   // JB pressed, and the merge is `tree` now. → its checks | null: they are not there yet, and run beside the round
   async function checked(t, at, { development, tree }) {
-    const s = t.land.solve; if (s?.checks?.tree === tree) return s.checks; if (!s) return { tree, list: [] };
-    if (s.want?.tree !== tree && !busy.has(s.id)) await change(t, s.id, (l) => want(l, repoOf(t), { development, tree, solution: l.approved.solution }));
-    const n = store.get().tickets[t.id]?.land; if (n?.solve?.checks?.tree === tree) return n.solve.checks; if (n?.solve?.want) aside(t, () => check(t, at)); return null;
+    const s = t.land.solve; const repo = repoOf(t); if (fits(s?.checks, tree, repo)) return s.checks; if (!s) return { tree, list: [] };
+    if (s.want?.tree !== tree && !busy.has(s.id)) await change(t, s.id, (l) => want(l, repo, { development, tree, solution: l.approved.solution }));
+    const n = store.get().tickets[t.id]?.land; if (fits(n?.solve?.checks, tree, repo)) return n.solve.checks; if (n?.solve?.want) aside(t, () => check(t, at)); return null;
   }
   // The next piece of work for a ticket in the state `solve`. It never waits for it.
   function step(t, where) {
@@ -96,11 +101,12 @@ export function createSolver({ cfg, store, dispatcher, merge, work, dir, ask, no
     aside(t, async () => { const at = await where(); if (!at) return change(t, s.id, again); return rec ? read(t, at, rec) : s.want ? check(t, at) : start(t, at); }); return 'wait';
   }
 
-  // JB's words on a card of this merge. question: what he was asked, when a bot asked him.
+  // JB's words on a card of this merge. question: what he was asked, when a bot asked him. The next round looks whether
+  // the two sides are still the ones he was asked about, before a bot reads his answer.
   function told(l, answer, { question = null, anew = false } = {}) {
-    const s = l.solve; const words = question ? `You asked: "${question}" My answer: ${wordsOf(answer)}` : answer?.text; if (words) s.said = [...s.said, words].slice(-20);
-    if (anew) { if (s.checks?.list.some((c) => c.ok === false) && !current(l, l.seen)) s.print = null; Object.assign(s, { round: s.round + 1, tries: 0, fails: 0, wrong: [], spare: null, gaveUp: null, want: null, checks: null }); l.solution = null; }
-    Object.assign(l, { state: anew ? 'look' : 'solve', card: null, approved: null, why: null, nextAt: null });
+    const s = l.solve; const words = question ? `You asked: "${question}" My answer: ${wordsOf(answer)}` : answer?.text; if (words) s.said = [...s.said, { text: words, asked: Boolean(question) }].slice(-20);
+    if (anew) { if (s.checks?.list.some((c) => c.ok === false) && !current(l, l.seen)) s.stale = true; Object.assign(s, { round: s.round + 1, tries: 0, fails: 0, wrong: [], spare: null, gaveUp: null, want: null, checks: null }); l.solution = null; }
+    Object.assign(l, { state: 'look', card: null, approved: null, why: null, nextAt: null });
   }
 
   // ---------- beside the rounds ----------
@@ -119,11 +125,11 @@ export function createSolver({ cfg, store, dispatcher, merge, work, dir, ask, no
       mark: (st, attempt) => { const l = mine(st, t, id); if (l?.state === 'solve') { l.solve.attempt = attempt; l.why = null; l.nextAt = null; } },
       prepare: async (attempt) => {
         if (mine(store.get(), t, id)?.solve.attempt !== attempt) return { ok: false, why: 'JB decided something else', gone: true };
-        full = fs.existsSync(dir.dirOf(id)) ? null : dir.room(repo); return full ? { ok: false, why: full } : dir.lay(at, { solve: id, code: t.code, development: s.development, tip: s.tip, repoCfg: repo, attempt });
+        full = fs.existsSync(dir.dirOf(id)) ? null : dir.room(repo, { git: at.dir, base: s.development }); return full ? { ok: false, why: full } : dir.lay(at, { solve: id, code: t.code, development: s.development, tip: s.tip, repoCfg: repo, attempt });
       },
       prompt: ({ attempt, messages, preamble, nickname }) => solveBrief({
         code: t.code, title: t.title, ticketText: clean20(t.text), repoName: repo.name, conflicts: s.files, types: s.types, development: s.development, tip: s.tip, run: repo.run, preamble, nickname, messages,
-        result: result(attempt), said: [...(t.instructions?.text ? [t.instructions.text] : []), ...s.said], wrong: s.wrong, checks: checksOf(repo).map((c) => c.name),
+        result: result(attempt), said: [...(t.instructions?.text ? [t.instructions.text] : []), ...s.said.map((x) => x.text)], past: s.past, wrong: s.wrong, checks: checksOf(repo).map((c) => c.name),
       }),
       onSession: (session, attempt) => change(t, id, (l) => { if (l.solve.attempt !== attempt) return false; l.solve.session = { id: session, live: true }; }),
     });
@@ -165,11 +171,11 @@ export function createSolver({ cfg, store, dispatcher, merge, work, dir, ask, no
     const r = await dispatcher.slot(SOLVER, { ticket: t.id, solve: id }, (attempt) => dir.check(at, { solve: id, tree: w.tree, files: w.files, repoCfg: repo, development: w.development, attempt }));
     if (!r.ok) return waits(t, id, r.why); if (r.stopped) return false; const red = r.value.list.filter((c) => c.ok === false); record('merge-checked', { ticket: t.id, solve: id, tree: w.tree, list: r.value.list.map(({ name, ok }) => ({ name, ok })) });
     return change(t, id, (l) => {
-      if (l.solve.want?.tree !== w.tree) return false; l.solve.want = null; l.solve.checks = r.value; l.why = null; l.nextAt = null; if (l.state !== 'solve') return;
+      if (l.solve.want?.tree !== w.tree) return false; l.solve.want = null; l.solve.checks = { ...r.value, policy: policyOf(repo) }; l.why = null; l.nextAt = null; if (l.state !== 'solve') return;
       // A check that could not be run is nothing the bot can put right: JB sees it. So does he what is red to the end.
       if (!red.length || l.solve.tries + 1 >= TRIES) { again(l); return; }
       const wrong = red.map((c) => `The company ran its check "${c.name}" on the merged files, and it failed. If it fails without your change too, say so in the summary and leave the files as they are. The end of what it said:\n${c.said}`);
-      if (!current(l, w.development)) { l.solution = null; l.solve.print = null; l.solve.wrong = wrong; again(l); return; }
+      if (!current(l, w.development)) { l.solution = null; l.solve.stale = true; l.solve.wrong = wrong; again(l); return; }
       l.solve.spare = { solution: l.solution, report: l.solve.report }; l.solution = null; tried(l, wrong);
     });
   }
@@ -185,6 +191,6 @@ export function createSolver({ cfg, store, dispatcher, merge, work, dir, ask, no
   const idle = async () => { while (busy.size) await Promise.all(busy.values()); };
   // What the company runs itself is ended. A turn of the bot ends with the company, and starts again with it.
   async function stop() { stopped = true; for (const id of [...busy.keys()]) await dispatcher.stopJob(id); await idle(); }
-  return { look, checked, step, told, tidy, idle, stop, busy: () => busy.size > 0 };
+  return { policyOf, look, checked, step, told, tidy, idle, stop, busy: () => busy.size > 0 };
 }
 const clean20 = (v) => { const s = String(v ?? ''); return s.length > 20_000 ? `${s.slice(0, 20_000)}\n[cut]` : s; };

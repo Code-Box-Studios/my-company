@@ -94,3 +94,8 @@ test('a conversation is gone on with when it is there', async () => {
   const w = await built(); const j = asks(w); await j.go({ session: { id: 'made-up-session', live: true } }); await w.d.idle(); await j.go({ session: { id: 'never-named', live: false } }); await w.d.idle(); const [a, b] = jobs(w); assert.deepEqual([a.resume, a.sessionId], [true, 'made-up-session']); assert.equal(b.resume, false); assert.notEqual(b.sessionId, 'never-named');
 });
 test('the bot is never given a ticket', async () => { const w = await world(); for (const id of ['t1', 't2', 't3', 't4']) await w.d.queue(target(id)); await w.drain(); assert.ok(w.runner.calls.every((c) => c.bot.team != null)); });
+test('a turn that takes no words any more: what JB wrote is for its merge all the same', async () => {
+  const w = await built({ script: plays({ solve: [{ hang: true, deaf: true }, 'hang'], chat: [says('Hello.')] }) }); const solving = (id) => w.store.update((st) => { st.tickets.t1.land = id ? { gen: 'g', state: 'solve', solve: { id } } : null; }); await solving('s1'); const j = asks(w); await j.go();
+  const r = await say(w.d, w.store, { bot: BOT, text: 'Keep the new table.' }); assert.equal(r.how, 'queued'); await interrupt(w.d, w.store, BOT); await w.d.tick(); await w.d.idle(); assert.equal(w.store.get().chat[0].state, 'waiting'); assert.equal(w.runner.calls.filter((c) => c.step === 'chat').length, 0, 'the seat does not take it');
+  assert.equal((await j.go()).ok, true); assert.match(jobs(w)[1].prompt, /Keep the new table\./); await w.d.stopJob('s1'); await solving(null); await w.drain(); assert.equal(w.store.get().chat[0].state, 'acked');
+});

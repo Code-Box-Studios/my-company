@@ -148,7 +148,7 @@ Some conflicts stay with you, and the card says why: a file that was renamed or 
 picture, and the files that say which packages are installed. So does one that the bot could not solve in three tries.
 
 Solving makes two folders with the packages in them. On a btrfs disk that needs about 200 MB of the room for small
-files, which `df` does not show. When there is less, the company does not begin and says so. This shows the room
+files, which `df` does not show, and up to 340 MB when the packages of `development` were not installed yet. When there is less, the company does not begin and says so. This shows the room
 (`Metadata`: `total` less `used`, less the `GlobalReserve`), and the second command makes more of it:
 
 ```sh

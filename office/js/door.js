@@ -38,21 +38,28 @@ export function createDoor({ el, app }) {
   function drawRow(m, d, kind) {
     const t = d.ticket ? app.state.tickets?.[d.ticket] : null; const [code, two, mark, chip] = m.row.children; const [name, sub] = two.children; const on = d.id === cur;
     const need = d.ask?.need || d.question; const title = t?.title || need; put(code, t?.code ?? ''); code.hidden = !t?.code; put(name, title); put(sub, need); sub.hidden = on || title === need; if (m.row.title !== title) m.row.title = title;
-    const begun = !on && [...m.node.querySelectorAll('textarea')].some((x) => x.value.trim()); const told = !on && (d.talk ?? []).at(-1)?.from !== 'JB' && (d.talk ?? []).length > 0; mark.hidden = !begun && !told; put(mark, begun ? 'your draft' : told ? 'answered you' : '');
+    const begun = !on && [...m.node.querySelectorAll('textarea')].some((x) => x.value.trim()) || (!on && drafts().waysOf(d).length > 0); const told = !on && (d.talk ?? []).at(-1)?.from !== 'JB' && (d.talk ?? []).length > 0; mark.hidden = !begun && !told; put(mark, begun ? 'your draft' : told ? 'answered you' : '');
     const cls = `kind ${kind}`; if (chip.className !== cls) chip.className = cls; put(chip, d.after?.text ? 'Asks again' : answerWays(d).word ?? KIND[kind]);
     if (m.row.getAttribute('aria-expanded') !== String(on)) m.row.setAttribute('aria-expanded', String(on)); m.wrap.classList.toggle('on', on);
   }
   // The card JB opened stands at the top when there is no room for all of it.
   const bring = (id) => { const w = made.get(id)?.wrap; if (!w) return; const a = w.getBoundingClientRect(); const b = items.getBoundingClientRect(); if (a.top < b.top || a.bottom > b.bottom) items.scrollTop += a.top - b.top; };
   // A box that belongs to one way to answer ("Send it back") is there once that way is chosen, or has words in it. When
-  // two ways take words, it goes under the one he chose, with what he wrote.
+  // two ways take words, it goes under the one he chose, and has what he wrote for that one.
   const aims = new Map(); // card → the way its box stands under
+  const wordWays = (node) => [...node.querySelectorAll('.opt[data-words]')].map((b) => b.dataset.choice);
+  // → the way what is in the box goes with | null: the card has one box for all of it
+  const wayOf = (node) => { const all = wordWays(node); const at = aims.get(node.dataset.id); return all.includes(at) ? at : all[0] ?? null; };
   const reply = (node, on = true, choice = aims.get(node.dataset.id)) => {
     const r = node.querySelector('.reply'); if (!r) return; r.hidden = !on; const all = [...node.querySelectorAll('.opt[data-words]')]; const at = all.find((b) => b.dataset.choice === choice) ?? all[0]; if (!at) return;
     if (on) aims.set(node.dataset.id, at.dataset.choice); if (at.nextSibling !== r) at.after(r); const o = { label: at.dataset.choice, words: at.dataset.words }; const send = r.querySelector('button[data-words]');
-    Object.assign(send.dataset, { choice: o.label, words: o.words }); send.textContent = o.label; r.querySelector('textarea').placeholder = wordsFor(o); for (const b of all) b.setAttribute('aria-expanded', String(on && b === at));
+    Object.assign(send.dataset, { choice: o.label, words: o.words }); send.textContent = o.label; const box = r.querySelector('textarea'); box.placeholder = wordsFor(o); const has = drafts().draftOf({ id: node.dataset.id }, o.label); if (box.value !== has) box.value = has; for (const b of all) b.setAttribute('aria-expanded', String(on && b === at));
   };
-  const fill = (node, words) => { const box = node.querySelector('textarea'); if (!box) return; box.value = words; if (words) reply(node); };
+  // Puts what he has begun back into the card's box. The way he was at comes first, then one that has words.
+  const fill = (node, d) => {
+    const box = node.querySelector('textarea'); if (!box) return; const ways = wordWays(node); if (!ways.length) { box.value = box.dataset.askbox ? box.value : drafts().ofCard(d); return; }
+    const begun = ways.filter((w, i) => drafts().ofCard(d, w, i === 0)); if (begun.length) reply(node, true, begun.includes(wayOf(node)) ? wayOf(node) : begun[0]); else box.value = '';
+  };
 
   function build(d, kind) {
     const st = app.state; const node = document.createElement('div'); node.className = 'item'; node.dataset.id = d.id; node.id = `door-item-${d.id}`;
@@ -210,7 +217,7 @@ export function createDoor({ el, app }) {
       const bot = d.bot ? st.staff.find((b) => b.id === d.bot) : null;
       const sig = JSON.stringify([d.question, d.choices, d.ask, d.blocking, d.kind, bot?.nickname, st.tickets?.[d.ticket]?.code]);
       let m = made.get(d.id);
-      if (!m || m.sig !== sig) { const node = build(d, kind); if (node.querySelector('textarea')) fill(node, drafts().ofCard(d)); if (m) m.node.replaceWith(node); m = { ...(m ?? cardOfItem(d.id)), node, sig, d }; if (!node.parentNode) m.wrap.append(node); made.set(d.id, m); }
+      if (!m || m.sig !== sig) { const node = build(d, kind); fill(node, d); if (m) m.node.replaceWith(node); m = { ...(m ?? cardOfItem(d.id)), node, sig, d }; if (!node.parentNode) m.wrap.append(node); made.set(d.id, m); }
       if (prev ? prev.wrap.nextSibling !== m.wrap : items.firstChild !== m.wrap) items.insertBefore(m.wrap, prev ? prev.wrap.nextSibling : items.firstChild);
       if (sending.has(d.id)) lock(m.node, true); if (m.node.hidden === (d.id === cur)) m.node.hidden = d.id !== cur;
       put(m.node.querySelector('.ago'), d.raisedAt ? ago(d.raisedAt) : ''); prev = m; drawRow(m, d, kind); drawAfter(m.node, d); drawTalk(m.node, d); drawInfo(m.node, d);
@@ -223,12 +230,12 @@ export function createDoor({ el, app }) {
   const sending = new Set(); // ids of cards
   const lock = (node, on) => { for (const x of node.querySelectorAll('.btns button, .opts button')) x.disabled = on; }; // the ways to the bot, the ticket and the details stay open
   const cardOf = (node) => (app.state?.door ?? []).find((x) => x.id === node?.closest('.item')?.dataset.id);
-  el.addEventListener('input', (e) => { const d = e.target.matches('.item textarea') ? cardOf(e.target) : null; if (d && e.target.dataset.askbox) drafts().set(`ask:${d.id}`, e.target.value); else if (d) drafts().setCard(d, e.target.value); });
+  el.addEventListener('input', (e) => { const d = e.target.matches('.item textarea') ? cardOf(e.target) : null; if (d && e.target.dataset.askbox) drafts().set(`ask:${d.id}`, e.target.value); else if (d) drafts().setCard(d, e.target.value, wayOf(e.target.closest('.item'))); });
   // His question about a card. The card stays; what he wrote comes back into the box when it could not be sent.
   const asking = new Set();
   async function askNow(node) {
     const d = cardOf(node); if (!d || asking.has(d.id) || sending.has(d.id)) return; const own = node.querySelector('[data-askbox]'); const box = own ?? node.querySelector('textarea'); const err = node.querySelector('.err'); const text = box?.value.trim(); if (!text) { err.textContent = 'Write your question first.'; box?.focus(); return; }
-    const keepIt = (words) => { box.value = words; if (own) drafts().set(`ask:${d.id}`, words); else drafts().setCard(d, words); };
+    const keepIt = (words) => { box.value = words; if (own) drafts().set(`ask:${d.id}`, words); else drafts().setCard(d, words, wayOf(node)); };
     asking.add(d.id); err.textContent = ''; const was = box.value; keepIt(''); let r; try { r = await post('/api/door/ask', { id: d.id, text }); } finally { asking.delete(d.id); }
     if (!r.ok) { keepIt(box.value.trim() ? `${was}\n${box.value}` : was); err.textContent = `Not sent: ${r.why}`; return; }
     await app.refresh(); box.focus();
@@ -244,21 +251,23 @@ export function createDoor({ el, app }) {
     const err = node.querySelector('.err'); const body = { id: node.dataset.id }; if (Date.now() - turned < CALM) return;
     const typed = node.querySelector('textarea')?.value.trim() ?? '';
     if (b.dataset.ask) return askNow(node);
-    if (b.dataset.unsay) { const d = cardOf(node); node.querySelector('textarea').value = ''; if (d) drafts().setCard(d, ''); err.textContent = ''; reply(node, false); return; }
+    if (b.dataset.unsay) { const d = cardOf(node); node.querySelector('textarea').value = ''; if (d) drafts().setCard(d, '', wayOf(node)); err.textContent = ''; reply(node, false); return; }
     const under = node.querySelector('.reply'); if (b.matches('.opt[data-words]') && (under?.hidden || b.nextSibling !== under)) { reply(node, true, b.dataset.choice); err.textContent = ''; node.querySelector('textarea').focus(); return; }
     if (b.dataset.words && b.dataset.words !== 'may' && !typed) { err.textContent = 'Write what has to change.'; node.querySelector('textarea')?.focus(); return; }
-    if (b.dataset.alone && typed) { err.textContent = `What you wrote goes only with "${b.dataset.alone}". Empty the box to press this one.`; return; }
+    const other = b.dataset.alone && !typed ? drafts().waysOf(cardOf(node) ?? {}).find((w) => w && wordWays(node).includes(w)) : null; if (other) reply(node, true, other); // the words he wrote for a way whose box is not open
+    if (b.dataset.alone && (typed || other)) { err.textContent = `What you wrote goes only with "${b.dataset.alone}". Empty the box to press this one.`; return; }
     if (b.dataset.choice != null) { body.choice = b.dataset.choice; if (b.dataset.withText) { const words = node.querySelector('textarea')?.value.trim(); if (words) body.text = words; } } // his words go with the button
     else if (b.dataset.send) { body.text = node.querySelector('textarea').value.trim(); if (!body.text) { err.textContent = 'Write your answer first.'; return; } }
     else if (b.dataset.seen) body.text = 'seen';
     else return;
-    const d = cardOf(node); if (!d || sending.has(d.id)) return; const box = node.querySelector('textarea'); const sent = box && body.text ? box.value : '';
-    sending.add(d.id); lock(node, true); err.textContent = ''; if (sent) { box.value = ''; drafts().setCard(d, ''); }
+    const d = cardOf(node); if (!d || sending.has(d.id)) return; const box = node.querySelector('textarea'); const sent = box && body.text ? box.value : ''; const way = wayOf(node); const others = drafts().waysOf(d).filter((w) => w !== way);
+    sending.add(d.id); lock(node, true); err.textContent = ''; if (sent) { box.value = ''; drafts().setCard(d, '', way); }
     let r; try { r = await post('/api/door/answer', body); } finally { sending.delete(d.id); }
-    if (r.ok) return void await app.refresh();
+    if (r.ok) { for (const w of others) drafts().setCard(d, '', w); return void await app.refresh(); } // he decided: what he had begun for another way is over
     // Not answered: his words come back to the card, or to the one that took its place while the answer was on its way.
-    const heir = drafts().refused(d, sent, [...made.values()].filter((m) => m.d.id === d.id || m.node.querySelector('textarea')).map((m) => m.d)); const now = heir ? made.get(heir.id).node : null; if (!now) return;
-    if (heir.id === d.id) lock(now, false); if (sent) fill(now, drafts().draftOf(heir)); now.querySelector('.err').textContent = `Not answered: ${r.why}`;
+    const wayOn = (x) => { const all = wordWays(made.get(x.id).node); return all.includes(way) ? way : way ? undefined : all[0] ?? null; };
+    const heir = drafts().refused(d, sent, [...made.values()].filter((m) => m.d.id === d.id || m.node.querySelector('textarea')).map((m) => m.d), way, wayOn); const now = heir ? made.get(heir.id).node : null; if (!now) return;
+    if (heir.id === d.id) lock(now, false); if (sent) { const w = heir.id === d.id ? way : wayOn(heir); if (w) reply(now, true, w); else fill(now, heir); } now.querySelector('.err').textContent = `Not answered: ${r.why}`;
   });
 
   // Enter sends the answer, Shift+Enter makes a new line, as in the chat with a bot. An Enter that only picks a word

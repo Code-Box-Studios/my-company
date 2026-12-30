@@ -146,3 +146,7 @@ test('too little room says so before anything is laid', async (t) => {
   const GB = 1024 ** 3; const of = async (bytes, shares) => (await world(t, { free: { bytes: () => bytes, shares: () => shares, size: () => 2 * GB } })).d.room({ name: 'made-up' });
   assert.equal(await of(3.1 * GB, true), null); assert.match(await of(2.9 * GB, true), /2\.9 GB.*3 GB/); assert.equal(await of(5.1 * GB, false), null); assert.match(await of(4.9 * GB, false), /4\.9 GB.*5 GB/); const w = await world(t); assert.ok([null].includes(w.d.room({ name: 'made-up' })) || /GB/.test(w.d.room({ name: 'made-up' })));
 });
+test('packages that are not on this PC yet need room too, beside the two copies', async (t) => {
+  const GB = 1024 ** 3; const MB = 1024 ** 2; let small = 210 * MB; const w = await world(t, { free: { bytes: () => 50 * GB, shares: () => true, size: () => 2 * GB, small: () => small } }); const room = () => w.d.room(w.repoCfg, { git: w.at.dir, base: w.development });
+  assert.match(room(), /For an install and two copies of the packages it needs 338 MB/); small = 340 * MB; assert.equal(room(), null); const dir = await w.lay(); assert.equal(dir.ok, true, dir.why); small = 66 * MB; assert.equal(room(), null, 'they are there now, and are small');
+});

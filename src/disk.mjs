@@ -8,6 +8,7 @@ import path from 'node:path';
 const MB = 1024 ** 2;
 const EACH = 1024;      // what one entry takes, both rounded up: about 750 bytes were measured
 const LEAVE = 64 * MB;  // stays free for everything else on the disk
+export const PACKAGES = 70_000; // entries in the packages of a big frontend, for a repository nothing was installed for yet
 
 // dir: a folder that is there. → bytes | null when the disk has no such limit, or does not say
 export function smallRoom(dir, { sys = '/sys/fs/btrfs', mounts = '/proc/self/mountinfo' } = {}) {

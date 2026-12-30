@@ -251,3 +251,9 @@ test('an idle terminal does not hold a folder; a program does, and is named', as
   assert.deepEqual(of({ 10: [['bash'], 1, dir, 'pipe:[123]'], 11: [['sh', '-s'], 1, dir, '/tmp/build.sh'], 12: [['zsh'], 1, dir, '/dev/null'], 13: [['bash'], 1, dir, null], 14: [['bash', '-ic', 'make']], 15: [['fish', '--command=make']], 16: [['bash', '--norc', 'x.sh']], 17: [['sh', '-c', '-x']] }).map((u) => u[0]), [10, 11, 12, 13, 14, 15, 16, 17], 'a shell that reads its commands from somewhere else is at work'); assert.deepEqual(of({ 10: [['node'], 1, `${dir}-2`] }), []);
   w.deps.procRoot = proc({ 10: [['/bin/zsh']], 20: [['claude'], 10] }); const r = await w.setup('OE-3', 'a'); assert.match(r.why, /in use/); assert.deepEqual(r.used, { folder: dir, by: [{ pid: 10, name: 'zsh' }, { pid: 20, name: 'claude' }], count: 2 }); w.deps.procRoot = proc({ 10: [['/bin/zsh']] }); assert.equal((await w.setup('OE-3', 'a')).ok, true);
 });
+const MB = 1024 ** 2;
+test('an install that would fill the disk with small files is not begun; the room is known from earlier ones', async () => {
+  const w = world(); let left = 150 * MB; w.deps.small = () => left; const no = await w.setup('OE-90', 'x'); assert.equal(no.ok, false); assert.match(no.why, /room for small files: 150 MB left\. For an install of the packages it needs 201 MB/); assert.equal(w.installs().length, 0); assert.deepEqual(w.stagingLeft(), []);
+  left = 210 * MB; const yes = await w.setup('OE-90', 'x'); assert.equal(yes.ok, true, yes.why); assert.equal(w.installs().length, 1);
+  w.commitOn('main', 'pnpm-lock.yaml', 'lockfileVersion: 9\n# newer\n'); git(w.repo, 'push', '-q', 'origin', 'main'); left = 70 * MB; const next = await w.setup('OE-91', 'y'); assert.equal(next.ok, true, next.why); assert.equal(w.installs().length, 2, 'the earlier ones were small');
+});

@@ -1,6 +1,7 @@
 // A runner for tests and for the demo: turns that play a script and start no process.
 // The script is a list of entries used in order, or a function (opts, n) → entry. An entry is
-// { events?, afterHang?, effect?: (opts) => Promise<void>, ok?: boolean, hang?: boolean, error?, sessionId?, silent?, throw? }.
+// { events?, afterHang?, effect?: (opts) => Promise<void>, ok?: boolean, hang?: boolean, error?, sessionId?, silent?, deaf?, throw? }.
+// deaf: words sent into the running turn are not taken.
 // `silent`: the CLI ends before it has named its conversation.
 // An event can be a function (opts) → event | nothing: it runs in its place, so a test can change a file between
 // two events.
@@ -35,7 +36,7 @@ export function fakeRunner(script = []) {
     const turn = {
       pid: null, attempt: opts.attempt, done, ticket: opts.ticket ?? null,
       on: (fn) => { listeners.push(fn); },
-      send: (text) => { if (stopped || call.ended) return false; sent.push(text); return true; },
+      send: (text) => { if (stopped || call.ended || entry.deaf) return false; sent.push(text); return true; },
       stop: async () => { stopped = true; release(); await done; },
       finish: () => { call.hanging = false; release(); },
     };

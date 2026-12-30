@@ -17,7 +17,7 @@ const OPEN_FOR = ['dev review', 'ready for qa']; // the statuses in which a tick
 const norm = (s) => String(s ?? '').trim().toLowerCase();
 const same = (a, b) => ['repo', 'url', 'branch', 'work'].every((k) => a?.[k] != null && a[k] === b?.[k]) && JSON.stringify(a.commits) === JSON.stringify(b.commits)
   && [a, b].every((x) => solutionId(x.solution) === (x.sid ?? null)) && (a.sid ?? null) === (b.sid ?? null) && JSON.stringify(a.checks ?? null) === JSON.stringify(b.checks ?? null);
-const approvedOf = (of) => (of ? { repo: of.repo, url: of.url, branch: of.branch, work: of.work, commits: of.commits, against: of.against, trunk: of.trunk, solution: of.solution ?? null, sid: of.sid ?? null, checks: of.checks?.map(({ name, ok }) => ({ name, ok })) ?? null } : null);
+const approvedOf = (of) => (of ? { repo: of.repo, url: of.url, branch: of.branch, work: of.work, commits: of.commits, against: of.against, trunk: of.trunk, solution: of.solution ?? null, sid: of.sid ?? null, checks: of.checks?.map(({ name, ok }) => ({ name, ok })) ?? null, policy: of.policy ?? null } : null);
 
 const sameAt = (a, b) => Boolean(a && b) && a.repo === b.repo && a.url === b.url; const atOf = (at) => ({ repo: at.repo, url: at.url });
 export const landOf = (cfg, t) => cfg.repos.find((r) => r.name === t?.repo)?.land ?? null;
@@ -146,7 +146,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     if (s?.go) { await patch(t.id, t.land.gen, (x, st, l) => { Object.assign(l, told, { readAt: readAt() }); }); return 'again'; }
     const got = s?.solved ?? null; const kind = got ? 'solved' : v.kind; const commits = based ? await work.ownLine(at, { base: t.base, tip }) : []; const gain = based && kind !== 'conflict' ? await work.gainOf(at, { base: t.base, against: f.development, tip, tree: got?.tree ?? null }) : null;
     const known = proof.proofOf(t.id, tip) ?? dispatcher.prove?.(t.id) ?? null; // a ticket from before the company kept proofs gets it now, while its files are there
-    const of = { repo: at.repo, url: at.url, branch: t.branch, work: tip, commits, gen: t.land.gen, base: t.base, against: f.development, trunk: f.trunk, ...(solver ? { solver: true } : {}), ...(got ? { solution: got.solution, sid: got.sid, tree: got.tree, checks: got.checks.list, report: got.report } : {}) };
+    const of = { repo: at.repo, url: at.url, branch: t.branch, work: tip, commits, gen: t.land.gen, base: t.base, against: f.development, trunk: f.trunk, ...(solver ? { solver: true } : {}), ...(got ? { solution: got.solution, sid: got.sid, tree: got.tree, checks: got.checks.list, policy: got.policy, report: got.report } : {}) };
     return ask(t, landCard(kind, { of, problems: v.problems, conflicts: v.conflicts, gain, proof: known, commits: commits.length, doubt: Boolean(t.land.doubt), why: s?.why ?? '', retry: Boolean(s?.retry), solved: got }), got || s?.retry ? told : { ...told, solve: null, solution: null }); // nothing for the bot to do any more
   }
 
@@ -173,7 +173,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     if (tip && await inside(p.at, f.development, tip)) { const rest = l.state === 'mine' ? null : await more(t, p.at, f, tip); return rest && rest === card?.ask?.of?.rest && !card.answer ? seen() : done(t, tip, rest); } // he takes care of it himself, or has been told already
     if (card?.ask?.of?.rest && !card.answer) return undone(t, tip); // the card says that it is in development
     if (plain || f.development === l.seen) return seen();
-    const v = await view(p.at, t, f, l.tip); if (v.print !== l.print || (l.state === 'solve' && v.sides !== l.solve?.print)) return anew(t);
+    const v = await view(p.at, t, f, l.tip); if (v.print !== l.print || ((l.state === 'solve' || card?.kind === 'merge-question') && v.sides !== l.solve?.print)) return anew(t);
     if (card?.kind === 'solved' && !(await merge.applied(p.at, { development: f.development, tip: l.tip, solution: card.ask.of.solution })).ok) return anew(t);
     await patch(t.id, l.gen, (x, st, y) => { y.seen = f.development; }); return seen(); // it moved, and what JB was told still holds
   }
@@ -241,6 +241,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     if (git.head(t.worktree) !== ap.work) return anew(t);
     const v = await view(at, t, f, ap.work); if (v.problems.length) return anew(t);
     const a = await merge.applied(at, { development: f.development, tip: ap.work, solution: ap.solution }); if (!a.ok) return a.stale || a.conflicts ? anew(t) : later(t, a.why);
+    if (ap.solution && solver && ap.policy !== solver.policyOf(repo)) return anew(t); // the settings ask for other checks than the ones he saw
     if (ap.solution) { // these very files were never merged by git alone: looked through and checked as they are now, before anything is sent
       if ((await work.candidate(at, { development: f.development, tree: a.tree, solution: ap.solution, published: repo.land.published ?? [] })).length) return anew(t);
       const c = solver ? await solver.checked(t, at, { development: f.development, tree: a.tree }) : null; if (!c) return 'wait'; if (!asGood(c.list, ap.checks)) return anew(t);
@@ -269,6 +270,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     if (!l || l.state === 'away') { await store.update((st) => { const x = st.tickets[id]; if (x?.stage === 'built' && x.team == null) landed(st, x, null, now()); }); return 'again'; }
     if (l.state === 'done' || !due) return 'wait';
     if (l.state === 'ask') { const card = find(store.get(), l.card); if (!card) return anew(t); if (card.answer) return answered(t, card);
+      if (solver && card.kind === 'solved' && card.ask?.of?.policy !== solver.policyOf(repoOf(t))) return anew(t);
       if (solver && card.kind === 'conflict' && !card.ask?.of?.solver) return anew(t); } // from before there was a bot for it
     if (l.state === 'look') return look(t); if (l.state === 'go') return go(t); if (l.state === 'end') return finish(t);
     if (readAt() > (l.readAt ?? 0)) return recheck(t); if (l.state !== 'solve') return 'wait'; return solver && l.solve ? solver.step(t, () => where(tk(id))) : anew(t);

@@ -87,9 +87,13 @@ export function createMerge({ stateDir, limitMs = 120_000, before = null, env: g
   async function made(at, objects) {
     fs.mkdirSync(path.dirname(at.dir), { recursive: true, mode: 0o700 });
     if (!fs.existsSync(path.join(at.dir, 'HEAD'))) {
-      const fresh = `${at.dir}.${process.pid}.new`; rmNoFollow(fresh); rmNoFollow(at.dir);
-      const r = await run(path.dirname(at.dir), ['init', '--quiet', '--bare', '--template=', fresh]); if (!r.ok) return last(r.err);
-      fs.mkdirSync(path.join(fresh, 'objects', 'info'), { recursive: true }); fs.renameSync(fresh, at.dir);
+      const fresh = `${at.dir}.${crypto.randomUUID()}.new`; const there = () => fs.existsSync(path.join(at.dir, 'HEAD'));
+      try {
+        const r = await run(path.dirname(at.dir), ['init', '--quiet', '--bare', '--template=', fresh]); if (!r.ok) return last(r.err);
+        fs.mkdirSync(path.join(fresh, 'objects', 'info'), { recursive: true });
+        // Another one of these may have made it meanwhile: then that one is used. What has no HEAD is no repository.
+        if (!there()) { rmNoFollow(at.dir); try { fs.renameSync(fresh, at.dir); } catch (e) { if (!there()) throw e; } }
+      } finally { rmNoFollow(fresh); }
     }
     // Written only when it says something else, and put in its place whole: another git may be reading here right now, and
     // one that finds the file empty does not know the objects of JB's repository.

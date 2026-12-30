@@ -77,3 +77,30 @@ test('the state came from its copy: a press on a solved card counts no more, and
   const w = await clash(); await w.d.pause(true); await w.say(MERGE); await w.rest(); assert.equal(land(w).state, 'go'); await w.store.update((st) => { doubted(st); st.paused = false; }); await w.rest(); const card = w.card(); assert.equal(card.kind, 'solved'); assert.match(card.ask.lines[0], /You approved this before/); assert.equal(jobs(w).length, 1); assert.equal(w.merges(), 0);
 });
 test('ClickUp takes the ticket away after the press on a solved card: nothing is sent', async () => { const w = await clash(); w.cu.set?.('t1', { status: 'in progress' }); await listen(w, 'ready for qa'); assert.equal(w.merges(), 0); assert.equal(w.card().kind, 'solved'); });
+
+// The settings are read when the company starts.
+const settings = (w, checks) => { w.cfg.repos[0].land.checks = checks; };
+test('the settings name another check than the card shows: it runs first, and JB is asked anew', async () => {
+  const w = await clash(); const first = w.card(); assert.deepEqual(first.ask.of.checks, []); settings(w, TYPES); await w.again(plays({})); await w.rest(); const card = w.card();
+  assert.notEqual(card.id, first.id); assert.deepEqual(card.ask.of.checks.map((c) => [c.name, c.ok]), [['Types', true]]); assert.equal(card.ask.recommended, MERGE); await w.rest(); assert.equal(w.card().id, card.id, 'and once only'); await w.press(MERGE); assert.equal(w.merges(), 1);
+});
+test('a check of the same name runs something else now, and JB pressed before the company started again: nothing is sent', async () => {
+  const w = await clash([good()], { checks: TYPES }); await w.say(MERGE); settings(w, [{ name: 'Types', run: ['false'] }]); await w.again(plays({ solve: [good(), good(), good()] })); await w.rest();
+  const card = w.card(); assert.deepEqual(card.ask.of.checks.map((c) => [c.name, c.ok]), [['Types', false]]); assert.equal(card.ask.recommended, null); assert.equal(w.merges(), 0); assert.equal(w.ref(w.t().branch), null);
+});
+test('one more check stands in the settings after he pressed: he sees its result before anything is sent', async () => {
+  const w = await clash([good()], { checks: TYPES }); await w.say(MERGE); settings(w, [...TYPES, { name: 'Tests', run: ['false'] }]); await w.again(plays({ solve: [good(), good(), good()] })); await w.rest();
+  assert.deepEqual(w.card().ask.of.checks.map((c) => [c.name, c.ok]), [['Types', true], ['Tests', false]]); assert.equal(w.merges(), 0);
+});
+const ASKS = solves({}, { outcome: 'question', question: 'Which name stays?', why: 'Both renamed it.', options: [{ label: 'Ours', means: 'x' }, { label: 'Theirs', means: 'y' }], recommended: 'Ours', because: 'z' }); const past = /earlier state of the two sides[\s\S]*Which name stays\?[\s\S]*Ours/;
+test('what a bot asked about has changed: the question goes, and it begins with what is there now', async () => {
+  const w = await clash([ASKS, good()]); const card = w.card(); assert.equal(card.kind, 'merge-question'); w.theirs('other.txt', 'x\n'); await w.listed(); await w.rest(); assert.equal(w.card().id, card.id, 'elsewhere keeps it');
+  w.theirs(F, 'theirs again\n'); await w.listed(); await w.rest(); assert.equal(w.card().kind, 'solved'); assert.equal(jobs(w).length, 2); assert.notEqual(jobs(w)[1].cwd, jobs(w)[0].cwd); assert.ok(!jobs(w)[1].prompt.includes('Which name stays?'));
+});
+test('JB answers a question whose files have changed meanwhile: a new folder, and his answer is history there', async () => {
+  const w = await clash([ASKS, good()]); w.theirs(F, 'theirs again\n'); await w.press('Ours'); assert.equal(w.card().kind, 'solved'); assert.notEqual(jobs(w)[1].cwd, jobs(w)[0].cwd); const { prompt } = jobs(w)[1]; assert.match(prompt, past); assert.ok(!/What JB said about this merge\n/.test(prompt), 'it is no instruction for these files');
+});
+test('an answer that was followed is history once the files change; what he said about the merge itself stays', async () => {
+  const w = await clash([ASKS, good(), good(), good({ [F]: 'all\n' })]); await w.press('Ours'); assert.match(jobs(w)[1].prompt, /What JB said about this merge\n[\s\S]*My answer: Ours/); await w.press(AGAIN, 'Keep both lines.'); w.theirs(F, 'theirs again\n'); await w.listed(); await w.rest();
+  const { prompt } = jobs(w)[3]; assert.match(prompt, past); assert.match(prompt, /What JB said about this merge\n[\s\S]*Keep both lines\./); assert.ok(prompt.split('My answer: Ours').length === 2, 'once');
+});

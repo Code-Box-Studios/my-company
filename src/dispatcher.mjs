@@ -1257,7 +1257,11 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const cur = turns.get(botId); const m = msgs().find((x) => x.id === id);
     if (!cur || !m || m.state !== 'waiting' || cur.card) return false; // a turn that answers on a card takes no other message: this one waits for the next
     if (staffBot(botId)?.engine !== 'claude') return false; // a Codex turn takes nothing while it runs (proof P3 is Claude's)
-    if (!cur.turn.send(whileWorking(m.text))) return false;
+    if (!cur.turn.send(whileWorking(m.text))) {
+      // It takes no words any more, and they are for what it works on all the same: a job gets them when it goes on.
+      if (cur.solve) await store.update((st) => { const x = (st.chat ?? []).find((y) => y.id === id); if (x?.state === 'waiting') x.solve = cur.solve; });
+      return false;
+    }
     cur.injected.push({ id, events: cur.feed.events });
     await store.update((st) => {
       const a = st.attempts[cur.attempt]; const x = (st.chat ?? []).find((y) => y.id === id);

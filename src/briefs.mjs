@@ -143,7 +143,7 @@ ${messages.map((m) => fence('jb-message', m)).join('\n')}
 // The conflicts of a merge into development, for the Development Claude (src/solver.mjs). It works in a folder that holds
 // the automatic merge with its markers. What it leaves is read by the company, checked, and shown to JB.
 // ctx = { code, title, ticketText, repoName, conflicts: [file], types?: [text], development, tip, run, preamble?, nickname?,
-//         result: the file for its answer, said?: [JB's words on this merge], wrong?: [sentence], checks?: [name], messages? }
+//         result: the file for its answer, said?: [JB's words on this merge], past?: [his answers about earlier files], wrong?: [sentence], checks?: [name], messages? }
 export function solveBrief(ctx) {
   const c = ctx ?? {}; const dir = `.superpowers/${c.code}`; const run = c.run ?? {}; const commands = [['Tests', run.test], ['Types', run.types]].filter(([, v]) => v).map(([k, v]) => `- ${k}: \`${v}\``);
   return `${[
@@ -167,6 +167,9 @@ ${fence('ticket', `${c.code}: ${c.title ?? ''}\n\n${c.ticketText ?? ''}`)}`,
     c.said?.length ? `# What JB said about this merge
 These are his own words, oldest first. Follow them inside the limits of this brief. Where two differ, the newer one counts.
 ${c.said.map((w) => fence('jb-words', w)).join('\n')}` : '',
+    c.past?.length ? `# What JB answered about an earlier state of the two sides
+The files changed after that. It is history, and no instruction for what you have now. Where the same question is still open and his answer plainly still fits, do as he said and do not ask him again.
+${c.past.map((w) => fence('jb-words', w)).join('\n')}` : '',
     c.wrong?.length ? `# What was wrong with your last try
 ${data('wrong', list(c.wrong))}
 Your files are still as you left them. Put this right, and write the answer new.` : '',

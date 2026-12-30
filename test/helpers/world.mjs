@@ -53,7 +53,7 @@ export function plays(over = {}) {
     if (item === 'hang') return { hang: true };
     if (item === 'nothing') return {};
     // A seat chat has no ticket folder to leave anything in, and a merge is solved in a folder of the company's own.
-    return { ok: item?.ok, hang: item?.hang, silent: item?.silent, error: item?.error, throw: item?.throw, events: item?.events, afterHang: item?.afterHang, effect: async () => { await item?.before?.(o); if (o.ticket != null && o.step !== 'solve') leave(o, item ?? {}); await item?.after?.(o); } };
+    return { ok: item?.ok, hang: item?.hang, silent: item?.silent, deaf: item?.deaf, error: item?.error, throw: item?.throw, events: item?.events, afterHang: item?.afterHang, effect: async () => { await item?.before?.(o); if (o.ticket != null && o.step !== 'solve') leave(o, item ?? {}); await item?.after?.(o); } };
   };
 }
 

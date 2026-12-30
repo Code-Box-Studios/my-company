@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { botEnv, plainEnv } from './runner/env.mjs';
-import { smallRoom, tooSmall } from './disk.mjs';
+import { PACKAGES, smallRoom, tooSmall } from './disk.mjs';
 import { repoGit, worktreeGit, trust } from './gitrun.mjs';
 import { insideWorktree, safeRead, globToRegex } from './handoff.mjs';
 
@@ -175,6 +175,16 @@ export const depsDir = (stateDir, repoName) => path.join(stateDir, 'deps', repoN
 
 // The packages of a commit, installed once for each set of dependency files, in a folder no bot can reach. use(cache) runs
 // while the lock is held: cache = { dir, key, folders: [[path of a node_modules folder, how many entries it has]] }.
+// The packages of a commit, as small files on the disk. → { entries: in one folder of them, install: what installing them
+// would add, 0 when they are here already }. The first install of a repository fills the package manager's own store too.
+export function packagesOf({ repoCfg, git, base, stateDir }) {
+  const { depFiles, install, modules = [] } = repoCfg.setup; const root = depsDir(stateDir, repoCfg.name);
+  const count = (key) => { try { const v = JSON.parse(fs.readFileSync(path.join(root, key, 'installed.json'), 'utf8')); return v.entries + Object.values(v.own ?? {}).reduce((n, x) => n + x, 0); } catch { return null; } };
+  const here = count(depsKey(git, base, depFiles, install, modules)); if (here !== null) return { entries: here, install: 0 };
+  let names = []; try { names = fs.readdirSync(root); } catch { /* nothing was installed yet */ } const others = names.map(count).filter((n) => n !== null);
+  return others.length ? { entries: Math.max(...others), install: Math.max(...others) } : { entries: PACKAGES, install: 2 * PACKAGES };
+}
+
 // repo: JB's checkout, for the settings the install may see. git: the directory whose objects hold `base`; that is another
 // one for a merge. → what use() gives | { ok: false, why }
 export async function installed({ repoCfg, repo, git = repo, base, deps }, use) {
@@ -187,6 +197,7 @@ export async function installed({ repoCfg, repo, git = repo, base, deps }, use) 
     if (!fs.existsSync(path.join(cache, 'installed.json'))) {
       // Anything left under this key is from an install that did not finish.
       for (const name of fs.readdirSync(root)) if (name === key || name.startsWith(`${key}.staging-`)) rmNoFollow(path.join(root, name));
+      const full = tooSmall(packagesOf({ repoCfg, git, base, stateDir }).install, (deps.small ?? smallRoom)(root), 'an install'); if (full) return fail(full);
       const staging = path.join(root, `${key}.staging-${deps.attempt ?? crypto.randomUUID()}`);
       fs.mkdirSync(staging, { mode: 0o700 });
       // Only the dependency files, each from the object store at the trusted commit, never from a working tree.
@@ -256,7 +267,7 @@ async function dependencies({ repoCfg, repo, worktree, base, cdir, deps }) {
   return installed({ repoCfg, repo, base, deps }, async ({ dir, key, folders }) => {
     // The one at the top, and in a workspace those of its packages, whose links lead into the one at the top.
     const keep = deps.recorded(worktree)?.depsKey === key;
-    for (const [rel, entries] of folders) { const bad = await copyModules({ cache: dir, rel, entries, worktree, staging: path.join(cdir, 'node_modules.staging'), keep, cp: deps.cp }); if (bad) return bad; }
+    for (const [rel, entries] of folders) { const bad = await copyModules({ cache: dir, rel, entries, worktree, staging: path.join(cdir, 'node_modules.staging'), keep, cp: deps.cp, small: deps.small }); if (bad) return bad; }
     await deps.record(worktree, key);
     return { ok: true, key };
   });

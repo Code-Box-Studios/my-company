@@ -25,3 +25,11 @@ test('a browser that keeps nothing, or keeps rubbish, still has the drafts of th
   for (const store of [null, { getItem: () => { throw new Error('no'); }, setItem: () => { throw new Error('no'); }, removeItem() {} }, { ...shelf(), getItem: () => '{broken' }, { ...shelf(), getItem: () => '[1]' }]) { const a = createDrafts(store); assert.equal(a.get('x'), ''); a.set('x', 'words'); assert.equal(a.get('x'), 'words'); }
 });
 test('only the newest drafts are kept', () => { const a = createDrafts(shelf()); for (let i = 0; i < 60; i += 1) a.set(`k${i}`, 'w'); assert.equal(a.get('k0'), ''); assert.equal(a.get('k59'), 'w'); });
+test('a card with two ways that take words keeps a reply for each of them', () => {
+  const store = shelf(); const a = createDrafts(store); const d = { id: 'd1', ticket: 't1', bot: 'dev-branch', raisedAt: 1 }; const e = { ...d, id: 'd2', raisedAt: 2 }; const [again, back] = ['Solve it differently', 'Send it back'];
+  a.setCard(d, 'keep the name', again); assert.equal(a.ofCard(d, back), ''); assert.equal(a.draftOf(d, again), 'keep the name'); assert.equal(a.ofCard(d), ''); a.setCard(d, 'a new icon', back); assert.deepEqual(createDrafts(store).waysOf(d), [again, back]);
+  a.cardGone(d); assert.deepEqual(a.waysOf(d), []); assert.equal(a.ofCard(e, back), 'a new icon'); assert.equal(a.ofCard(e, again), 'keep the name'); assert.equal(a.ofCard({ ...d, id: 'd3' }, back), '', 'once');
+  assert.equal(a.refused(e, 'sent', [e], again).id, 'd2'); assert.equal(a.draftOf(e, again), 'sent\nkeep the name'); assert.equal(a.draftOf(e, back), 'a new icon');
+  const f = { ...d, id: 'd4', raisedAt: 3 }; assert.equal(a.refused(e, 'more', [f], again, () => undefined), null, 'the card that took its place has no such way'); assert.equal(a.ofCard(f, back), ''); assert.equal(a.ofCard({ ...f, id: 'd5' }, again), 'more');
+  const g = createDrafts(shelf()); g.setCard(d, 'my answer'); g.cardGone(d); assert.equal(g.ofCard(e, back), ''); assert.equal(g.ofCard(e, again, true), 'my answer', 'words of a card without ways go to the first way');
+});
