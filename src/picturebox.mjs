@@ -26,7 +26,7 @@ export function boxArgs({ tool, browsers, modules, scenes, files = FILES, env = 
 }
 
 // A scope of its own, so that one limit holds for every process of the box and for what lies in its memory folders.
-const scope = (memory, unit = null) => ['systemd-run', '--user', '--scope', '--quiet', '--collect', ...(unit ? [`--unit=${unit}`] : []), '-p', `MemoryMax=${memory}`, '-p', 'MemorySwapMax=0', '-p', `TasksMax=${TASKS}`, '--'];
+const scope = (memory, unit = null) => ['systemd-run', '--user', '--scope', '--quiet', '--collect', ...(unit ? [`--unit=${unit}`] : []), '-p', `MemoryMax=${memory}`, '-p', 'MemorySwapMax=0', '-p', `TasksMax=${TASKS}`, '-p', 'KillSignal=SIGKILL', '--'];
 const envOf = (attempt) => ({ PATH: '/usr/bin:/bin', ...Object.fromEntries(['HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'].filter((k) => process.env[k]).map((k) => [k, process.env[k]])), ...(attempt ? { COMPANY_ATTEMPT: attempt } : {}) });
 
 // Whether this PC can make such a box at all: a scope with a limit, and a view with an overlay.
@@ -53,8 +53,9 @@ export function runBox({ repo, head, tool, browsers, modules, scenes, only = nul
     onStart?.(() => end('It was stopped.'));
     let failed = null; box.on('error', (e) => { failed = e.message; });
     // Killed right after its fork, bwrap leaves the inner one behind: that one asks to die with it only a moment later. It
-    // would work on and hold the pipe, and 'close' would not come. So whatever is still in the scope is ended with it.
-    box.on('exit', (code, signal) => { if (ended || signal) spawn('systemctl', ['--user', 'kill', '--signal=SIGKILL', unit], { env: envOf(null), stdio: 'ignore' }).on('error', () => { /* 'close' comes when the box ends by itself */ }); });
+    // would work on and hold the pipe, and 'close' would not come. So the scope is stopped, which ends whatever is
+    // still in it, and takes it off systemd's list.
+    box.on('exit', (code, signal) => { if (ended || signal) spawn('systemctl', ['--user', 'stop', '--no-block', unit], { env: envOf(null), stdio: 'ignore' }).on('error', () => { /* 'close' comes when the box ends by itself */ }); });
     box.on('close', async (code, signal) => {
       clearTimeout(clock); git.kill('SIGKILL'); const no = (why, more = {}) => resolve({ ok: false, why, said: '', scenes: [], pictures: [], ...more });
       if (ended) return no(ended); if (failed) return no(`The box could not be started: ${failed}.`);

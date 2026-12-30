@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { boxArgs, canBox, runBox } from '../src/picturebox.mjs';
 import { tempRepo, git } from './helpers/repo.mjs';
 import { pictureTool, png, scenes } from './helpers/picture-tool.mjs';
@@ -90,10 +91,12 @@ test('a commit that is not there says so', { skip }, async () => { const x = awa
 // The outer bwrap forks the inner one, which only then asks to die with it. Killed in between, the inner one lived on, and held the pipe its end is read from.
 test('ended in the moment the box forks, it still ends, and nothing of it is left', { skip }, async () => {
   const children = (pid) => { try { return fs.readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').trim().split(' ').filter(Boolean); } catch { return []; } }; const nameOf = (pid) => { try { return fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim(); } catch { return ''; } };
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 12; i++) {
     const before = new Set(children(process.pid)); let stop; const done = box(scenes({ hang: '() => new Promise((r) => setTimeout(r, 20000))' }), { onStart: (s) => { stop = s; } }); let forked = null; const until = Date.now() + 8000;
     while (!forked && Date.now() < until) { const pid = children(process.pid).find((p) => !before.has(p) && nameOf(p) === 'bwrap'); if (pid && children(pid).length) forked = pid; else await new Promise((res) => setImmediate(res)); }
     assert.ok(forked, 'the box was seen to fork'); stop(); const x = await Promise.race([done, new Promise((res) => setTimeout(res, 5000, null))]); assert.ok(x, `it ended, at try ${i + 1}`); assert.match(x.why, /was stopped/);
   }
+  // Nor in systemd's own list: a scope that was ended before it held anything would stay there for good.
+  const scopes = () => spawnSync('systemctl', ['--user', 'show', 'my-company-pictures-*.scope', '-p', 'Description'], { encoding: 'utf8' }).stdout.split('\n').filter((l) => l.includes(root)); for (const end = Date.now() + 4000; Date.now() < end && scopes().length;) await new Promise((res) => setTimeout(res, 100)); assert.deepEqual(scopes(), []);
   const left = fs.readdirSync('/proc').filter((p) => /^\d+$/.test(p)).filter((p) => { try { const c = fs.readFileSync(`/proc/${p}/cmdline`, 'utf8'); return c.includes('/pictures-box.mjs') && c.includes(root); } catch { return false; } }); assert.deepEqual(left, []);
 });
