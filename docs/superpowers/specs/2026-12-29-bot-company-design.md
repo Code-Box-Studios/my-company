@@ -144,7 +144,7 @@ These would make the project a failure even if it runs:
 |---|---|---|
 | Dispatcher | One long-running Node process. Owns the queue, the stage of every ticket, capacity, pushes, chat delivery and escalations | None |
 | Runner | The only code that starts a model. Starts one turn, streams what the bot says and does, records the session id, enforces the run's limits | None |
-| Senior Software Engineer, three on tickets | Claude. Owns the ticket its team holds. Plans, writes the instructions for its Junior, reviews what the Junior wrote, opens the PR, posts the QA brief, and turns the TA/QA's analysis of PR issues into instructions | Yes |
+| Senior Software Engineer, three on tickets | Claude. Owns the ticket its team holds. Plans, writes the instructions for its Junior, reviews what the Junior wrote, and turns the TA/QA's analysis of PR issues into instructions | Yes |
 | Junior Software Engineer, three of them | Claude, one in each team, in the same worktree. Writes the code from its Senior's instructions. The Dispatcher commits it. Decides nothing about design | Yes |
 | TA/QA, three of them | Codex, one in each team, in the same worktree. As technical analyst it reviews the plan and analyses the issues the PR checker passes on. As QA it double checks and tests the finished work and takes the screenshots | Yes |
 | PR checker | Codex, reserved, on no team. Always checking the open pull requests for issues: CodeRabbit findings, failed checks, conflicts. Passes what it finds to a TA/QA | Yes |
@@ -156,7 +156,7 @@ These would make the project a failure even if it runs:
 
 The Dispatcher and the office are one process, started with one command, bound to `127.0.0.1`.
 
-Bots write files in their worktree and nothing else. Every write outside it is made by the Dispatcher: the commits, the ClickUp status moves, the shared notes, and from phase 2 the pushes and the QA brief the Senior wrote. A ClickUp status move goes through a short run that has no shell and no file tools and can call only the update tool. The Dispatcher decides the move in code by the rules of `clickup-task-status`. A guard in front of that tool lets through only the one task and the one status the Dispatcher expects, before the call is sent. The Dispatcher checks first that the ticket is still JB's, and reads the status back afterwards.
+Bots write files in their worktree and nothing else. Every write outside it is made by the Dispatcher: the commits, the ClickUp status moves, the shared notes, and from phase 2 the pushes and the pull request and the QA brief the Development Claude wrote. A ClickUp status move goes through a short run that has no shell and no file tools and can call only the update tool. The Dispatcher decides the move in code by the rules of `clickup-task-status`. A guard in front of that tool lets through only the one task and the one status the Dispatcher expects, before the call is sent. The Dispatcher checks first that the ticket is still JB's, and reads the status back afterwards.
 
 ### Staff
 
@@ -165,7 +165,7 @@ Thirteen bots, a number JB set, all working for Browns Office. The office shows 
 - **Titles.** Five Senior Software Engineers, three Junior Software Engineers and one Ticket listener (Claude), and three TA/QA bots and one PR checker (Codex). Below, "Senior" means one of the three seniors on tickets, "Junior" a Junior Software Engineer, "TA/QA" one of the Codex bots, and "branch engineer" one of the two seniors kept for `development` and `qa`. "QA" on its own always means the person who tests on the qa environment.
 - **Three teams.** A team is one Senior, one Junior and one TA/QA. A team holds one ticket at a time.
 - **Senior and Junior.** The Junior writes code only from its Senior's written instructions: the approved plan first, then corrections and fixes. When the instructions leave something open it stops and asks its Senior, never JB. The Senior reviews everything the Junior wrote. When the Junior has missed the same point twice, the Senior writes that part itself.
-- **Two branch engineers.** The Development branch engineer and the QA branch engineer are reserved. They never get ticket work, and nothing else uses their sessions.
+- **Two branch engineers.** The Development branch engineer and the QA branch engineer are reserved. They never get a ticket to build, and nothing else uses their sessions. After the merge JB confirmed, the Development branch engineer also writes the ticket's pull request and QA brief.
 - **One PR checker.** Reserved in the same way. It is on no team and never gets ticket work.
 - **One Ticket listener.** Reserved in the same way.
 - **A bot is a seat, a ticket is a file.** The conversation about a ticket (the Senior's and the Junior's Claude sessions and the TA/QA's Codex session) is kept with the ticket. Whichever team picks the ticket up continues those conversations. Each branch engineer keeps one conversation per repo.
@@ -197,7 +197,7 @@ Thirteen bots, a number JB set, all working for Browns Office. The office shows 
 | CEO review | JB | Double check clean. The ticket waits at the CEO door with its pictures, its summary and its diff | JB's confirmation is recorded with the commit he reviewed | unchanged |
 | Publish branch | Dispatcher | JB confirmed | `origin/<branch>` equals the local tip | unchanged |
 | Into development | Development branch engineer merges, Dispatcher pushes | Branch published | `origin/development` contains the branch tip | unchanged |
-| PR and brief | Senior | Development pushed. Never before JB's confirmation: the PR and the brief follow the merge he confirmed | PR exists into `main`, assigned to JB; brief comment exists on the task and on each subtask | `ready for qa` (set by `feature-qa-brief`). The team is released |
+| PR and brief | Development Claude writes them, the Dispatcher sends them (JB, 2026-12-30: "the dev bot should write it after i approve the merging") | Development pushed. Never before JB's confirmation: the PR and the brief follow the merge he confirmed | PR exists into `main`, assigned to JB; brief comment exists on the task and on each subtask | `ready for qa` (set by `feature-qa-brief`). The team is released |
 | With QA | Nobody | n/a | QA approves, or status becomes `qa failed` | set by QA |
 | Into qa | QA branch engineer merges, Dispatcher pushes | The Ticket listener sees QA's approval and queues the ticket to the QA branch engineer. No confirmation of JB's: QA's flag on the ticket is the ask | `origin/qa` contains the branch tip | `deployed on qa` (set by the QA branch engineer in a short turn right after the push; JB's qa hook gives it the instruction and keeps its record) |
 | PR check | PR checker finds the issues and passes them to the TA/QA of the next free team. The TA/QA analyses them, the Senior writes the instructions, the Junior writes the fix | PR has unresolved CodeRabbit threads or a failing required check | No unresolved threads, required checks green, no conflict with `main` | unchanged |
