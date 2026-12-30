@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-Version 2: the Development Claude writes the texts, as JB said; version 1 gave that to the ticket's Senior.
+Version 3: the ticket's Senior writes the texts, in the conversation it has about the ticket. Version 1 had the Senior in a new conversation, version 2 the Development Claude.
 
 **Goal:** After a ticket is in `development`, the company opens its pull request into `main`, posts the QA brief on ClickUp and sets `ready for qa`, without anybody asking for it.
 
-**Architecture:** A new module, `src/handover.mjs`, picks up a ticket where the landing (`src/landing.mjs`) leaves it: merged into `development`. The Development Claude (`dev-branch`), which does the merges, writes the texts in a folder of the company's own; the company checks them in code and makes every write itself: the pull request with four fixed `gh` calls, the comment and the status through small guarded ClickUp runs. What was sent is on record before and after it is sent, so a restart repeats nothing.
+**Architecture:** A new module, `src/handover.mjs`, picks up a ticket where the landing (`src/landing.mjs`) leaves it: merged into `development`. The Senior that built the ticket goes on in its conversation about it and writes the texts; the company checks them in code and makes every write itself: the pull request with four fixed `gh` calls, the comment and the status through small guarded ClickUp runs. What was sent is on record before and after it is sent, so a restart repeats nothing.
 
 **Tech Stack:** Node.js 24 ES modules, `node:test`, no npm dependency, `gh` 2.104, headless `claude` runs for ClickUp.
 
@@ -15,7 +15,7 @@ Version 2: the Development Claude writes the texts, as JB said; version 1 gave t
 ## What JB said
 
 - "once i confirmed the merging to development branch then thats the time you create PR and create QA brief"
-- On who writes the pull request and the brief (2026-12-30): "the dev bot should write it after i approve the merging"
+- On who writes the pull request and the brief (2026-12-30): "the dev bot should write it after i approve the merging", and then: "i think the ticket senior should right? since it knows everything about that ticket?"
 - "when claude is done create PR and QA brief the ticket status becomes ready for qa"
 - "They cant take another task right if this tickets havent been merge to development and the status of my tickets is ready for qa"
 - On the two tickets that are in `development` already (OE-284 and BR-345): "no let the company do it, just remember it so that after you the steps is built let the company do it"
@@ -125,21 +125,23 @@ state: 'read' → 'write' → 'open' → 'post' → 'move' → 'done';  'ask' (a
 - [ ] **Step 5: Proof on the real ClickUp, without a write.** A run of the new kind whose prompt asks for another text than the list of the guard holds: the call is refused, and reading the task afterwards shows no new comment. The task is one of JB's own; the result is written into this plan.
 - [ ] **Step 6:** Commit `feat: a guarded comment on ClickUp, and the move to ready for qa`.
 
-### Task 3: The Development Claude writes the texts
+### Task 3: The Senior writes the texts
 
 **Files:**
 - Create: `src/draft.mjs`, `test/draft.test.mjs`
-- Modify: `src/briefs.mjs` (`handoverBrief`), `test/briefs.test.mjs`
+- Modify: `src/briefs.mjs` (`handoverBrief`), `src/dispatcher.mjs` (`takeSlot`, `job`), `test/briefs.test.mjs`, `test/dispatcher-job.test.mjs`
 
 **Interfaces:**
-- Consumes: `dispatcher.job('dev-branch', …)` (`src/dispatcher.mjs`), unchanged: it is how that bot gets its conflicts today; `evidence(t, item)` and `papersOf`, `proof.proofOf(id, tip)`.
+- Consumes: `dispatcher.job(botId, …)` (`src/dispatcher.mjs`), `evidence(t, item)` and `papersOf`, `proof.proofOf(id, tip)`.
 - Produces:
   - `layPapers(dir, facts) → [file names]`
   - `readDraft(dir, attempt, { tasks }) → { draft } | { question, ask } | { wrong: [sentence] }`
   - `checkDraft(draft, { code, labels, tasks }) → [sentence]`, empty when it may go out
   - `commentOf({ pr, slug, page, brief, cc }) → text`
+  - `dispatcher.job()` also takes the Senior of a ticket's own team while the ticket is built and nobody works on it. Its team is kept for the ticket until `ready for qa`, so it is free then.
+  - `job({ …, inTicket: true })`: the turn runs in the ticket's worktree with the `ctx` a step of the ticket gets (`startStep`), and goes on in `ticket.sessions.senior`. Claude finds a conversation only from the folder it was held in. When the worktree or the conversation is gone, the turn begins a new one in the papers' folder.
 
-The Development Claude did not build the ticket, so all it needs is in the papers. They are in `<stateDir>/handover/<qa.id>/`: `ticket.md` (text, comments and JB's instructions, marked as data), `plan.md`, `check.md` (what the TA/QA reported, its points, which pictures there are or that JB took it without), `merge.md` (which conflicts there were and how they were solved, when there were any), `commits.txt`, `changes.diff` without the files that belong on this PC only (400 000 characters at most), `pr-rules.md` (the section "Pull requests" of JB's `CLAUDE.md`, as it is now) and `brief-rules.md` (his `feature-qa-brief` skill, as it is now). For a follow-up also `before.md`: the last brief and the commits since.
+The papers are what the Senior does not know yet, and all there is for one that begins anew. They are in `<worktree>/.superpowers/company/<CODE>/handover/<qa.id>/`, which git does not see, or in `<stateDir>/handover/<qa.id>/` without a worktree: `ticket.md` (text, comments and JB's instructions, marked as data), `plan.md`, `check.md` (what the TA/QA reported, its points, which pictures there are or that JB took it without), `merge.md` (which conflicts there were and how they were solved, when there were any), `commits.txt`, `changes.diff` without the files that belong on this PC only (400 000 characters at most), `pr-rules.md` (the section "Pull requests" of JB's `CLAUDE.md`, as it is now) and `brief-rules.md` (his `feature-qa-brief` skill, as it is now). For a follow-up also `before.md`: the last brief and the commits since.
 
 It leaves `out/<attempt>/pr.md`, `out/<attempt>/brief-<taskId>.md` for each task that needs one, and last `out/<attempt>/draft.json`: `{ "outcome": "done", "title", "labels": [] }` or `{ "outcome": "question", … }` in the form of `botAsk`.
 
@@ -157,11 +159,14 @@ It leaves `out/<attempt>/pr.md`, `out/<attempt>/brief-<taskId>.md` for each task
   - `readDraft` follows no link, reads 64 KB a file at most, and an unreadable JSON is a sentence and no error.
   - `layPapers` names no file of the kind `isPrivate` knows, and an absent rules file gives the built-in five headings and two headings.
   - The brief of the turn says that JB confirmed the merge and that the company sends what is written; it names the tasks that need a brief, the labels to choose from, what was wrong with the last try and what JB said; it tells the bot to claim no check that `check.md` does not name.
-  - The brief says that the bot did not build the ticket, that the papers are all it has, and that it asks (`question`) when they do not say what a tester has to know.
-- [ ] **Step 3:** Run `node --test test/draft.test.mjs test/briefs.test.mjs`. Expected: FAIL.
-- [ ] **Step 4: Implement.** The turn is a `worker` in the papers' folder with a new conversation; a second try goes on in the same one. It costs one short conversation for a ticket.
+  - The brief for a conversation that goes on names only what is new to it: the merge, `check.md`, the two rules files, the labels and the tasks. For a new conversation it names every paper.
+  - `job('senior-2', { ticket })` runs when `kept` or, without one, `lastTeam` is 2 and the ticket is built with no team; it is refused for another team's Senior, for a Junior and while the ticket is in work. A second process of the same bot is refused as before.
+  - With `inTicket` the runner is started in the worktree with the Senior's session id; without the worktree, or with a session that is not `live`, in the papers' folder with a new id. A conversation the runner cannot find any more is begun anew at the next try.
+  - A turn that changed a file of the project or moved HEAD: the draft does not count, the reason names the files, and nothing goes out until they are as they were.
+- [ ] **Step 3:** Run `node --test test/draft.test.mjs test/briefs.test.mjs test/dispatcher-job.test.mjs`. Expected: FAIL.
+- [ ] **Step 4: Implement.** The turn is a `worker`. A second try goes on in the same conversation. What it costs is on the ticket like every turn, so `npm run usage` shows it.
 - [ ] **Step 5:** Run the same command. Expected: PASS.
-- [ ] **Step 6:** Commit `feat: the Development Claude writes the pull request and the QA brief, and the company checks both`.
+- [ ] **Step 6:** Commit `feat: the Senior writes the pull request and the QA brief, and the company checks both`.
 
 ### Task 4: From merged to with QA
 
@@ -178,16 +183,16 @@ What each state does, one step a round:
 | State | Does | Goes on when |
 |---|---|---|
 | read | `family`, `labels`, `find`. JB must be an assignee and the list must be the repository's. A brief of JB's that is newer than the merge (its text has "QA manual testing steps") counts as posted. The branch at the address must be `tip` or hold it, and `main` must not have it yet | always. No pull request to open and nothing to post or move → done |
-| write | gives the Development Claude the job; reads and checks what it left. Three tries, then `qa-held` with what was wrong | the draft is good |
+| write | gives the Senior the job; reads and checks what it left. Three tries, then `qa-held` with what was wrong | the draft is good |
 | open | the pull request, unless one is open. One that was closed without a merge: `qa-held`, because JB or a colleague closed it | `pr` is on record |
 | post | one comment at a time: the subtasks first, the ticket last. `writing` is on the disk before it is sent. An unknown end is settled by reading the task's comments: there → posted; not there two minutes later → sent again | each task of `needsQa` has its brief |
 | move | `toQa`, one task at a time: the subtasks first, the ticket last | each is there or named in `left` |
 | done | frees the team in the same update (`kept = null`, `releasedAt`), so the next ticket starts | the end |
 
-- `qa-held`: "Try again" (his words go to the Development Claude), "I do it myself" (state `mine`: the team is freed when ClickUp shows `ready for qa`, as today).
-- `qa-question`: the Development Claude's question with its options; the answer goes into the next turn.
+- `qa-held`: "Try again" (his words go to the Senior), "I do it myself" (state `mine`: the team is freed when ClickUp shows `ready for qa`, as today).
+- `qa-question`: the Senior's question with its options; the answer goes into the next turn.
 - `qa-back`: after `done`, the list shows a moved task at `dev review` again. The card quotes the newest comment by somebody else and offers "Set it to ready for qa again" and "Leave it". It is raised once for each time it was moved.
-- A refusal of the gate (`busy`), a Development Claude that is at a conflict or at another ticket's texts, an address that does not answer, and `gh` signed out are no failed try: `why` says it, and the waits are those of the landing (1, 2, 5, 15 minutes).
+- A refusal of the gate (`busy`), a Senior that JB is chatting with, an address that does not answer, and `gh` signed out are no failed try: `why` says it, and the waits are those of the landing (1, 2, 5, 15 minutes).
 
 - [ ] **Step 1: Failing tests.** With the rig's real repositories, `fake-gh` and `clickup-fake`:
   - A ticket that is merged gets one pull request, one brief and `ready for qa`; its team is free; the queued ticket starts.
@@ -198,7 +203,7 @@ What each state does, one step a round:
   - "Send it back" during `write`: the turn is stopped, nothing goes out, and after the next merge there is a second brief and still one pull request.
   - Three bad drafts raise `qa-held` with the reasons; "Try again" with words begins again and the words are in the brief.
   - `gh` signed out: no card, `why` on the ticket, the team is still kept, and it goes on when `gh` answers.
-  - The Development Claude is at a conflict of another ticket: the texts wait, no try is counted, and they are written after it. The other way round the conflict waits, and a merge without a conflict goes on meanwhile.
+  - The Development Claude is at a conflict of another ticket: the texts are written meanwhile.
   - A pause and a hold stop it before the next write.
   - The gatekeeper moves it back: one card, and its answer moves it again.
   - `stop()` waits for a write that is on its way.
@@ -212,7 +217,7 @@ What each state does, one step a round:
 **Files:**
 - Modify: `src/server.mjs` (`qa` in the ticket's view), `office/js/ticket-detail.js`, `office/js/tickets.js`, `office/js/land.js`, `office/js/waits.js`, `office/js/follow.js`, `src/demo.mjs`, `docs/setup.md`, the spec's row, `test/server.test.mjs`, `test/office-*.test.mjs` that cover these files
 
-- [ ] **Step 1: Failing tests.** The ticket's view has `qa: { state, why, pr: { number, url }, posted, moved, left }` and never the draft's folder. The ticket in the office says which step it is at ("The Dev Branch Gatekeeper writes the pull request and the QA brief", "Opening the pull request", "Posting the QA brief", "Moving it to ready for qa"), and after that shows the link of the pull request, what was moved, and what was left with the reason. The card "Merge into development" says what follows from pressing it when `land.pr` is set: "Then the company opens the pull request, posts the QA brief and sets ready for qa."
+- [ ] **Step 1: Failing tests.** The ticket's view has `qa: { state, why, pr: { number, url }, posted, moved, left }` and never the draft's folder. The ticket in the office says which step it is at ("Its Senior writes the pull request and the QA brief", "Opening the pull request", "Posting the QA brief", "Moving it to ready for qa"), and after that shows the link of the pull request, what was moved, and what was left with the reason. The card "Merge into development" says what follows from pressing it when `land.pr` is set: "Then the company opens the pull request, posts the QA brief and sets ready for qa."
 - [ ] **Step 2:** Run them. Expected: FAIL.
 - [ ] **Step 3: Implement**, with the classes and the wording of the landing's part. The demo's merged ticket goes through it with played answers.
 - [ ] **Step 4:** The tests, the page checks of `.superpowers/tools/ins`, then the whole suite. Expected: PASS.
