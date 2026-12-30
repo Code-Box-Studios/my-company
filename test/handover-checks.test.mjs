@@ -84,13 +84,16 @@ test('a pull request that is closed is not said to be there', async () => {
 });
 
 test('JB says that his own comment is the brief, and the pull request it names is replaced meanwhile: he is asked about that too', async () => {
-  const w = await merged({ off: true }); w.opened(); w.jb('t1', byHand(1), w.t().merged.at - 1000); w.on(); await w.rest(); assert.equal(w.one().kind, 'qa-question'); swapped(w); await w.tell(IT_IS);
+  const w = await merged({ off: true }); w.opened(); w.jb('t1', byHand(1), w.t().merged.at); w.on(); await w.rest(); assert.equal(w.one().kind, 'qa-question'); swapped(w); await w.tell(IT_IS);
   const c = w.one(); assert.ok(c.choices.includes(SWAP)); assert.match(why(c), /#1.*#7/); assert.deepEqual([w.status(), w.t().kept, w.posts().length], ['dev review', 1, 0]); await w.tell(SWAP); done(w); assert.deepEqual([w.posts().length, w.q().pr.number], [0, 7]);
 });
-test('he says it of a comment that names another number, or none: that is his answer, and he is not asked again', async () => {
-  for (const text of [byHand(5), brief()]) {
-    const w = await merged({ off: true }); w.opened(); w.jb('t1', text); w.on(); await w.rest(); assert.equal(w.one().kind, 'qa-question'); await w.tell(IT_IS); done(w); assert.deepEqual([w.posts().length, w.q().pr.number], [0, 1]);
+test('his comment names another pull request than the one of now, or none: the card says so, his yes is about that, and he is not asked again', async () => {
+  for (const [text, number] of [[byHand(5), 1], [byHand(1), 7], [brief(), 1]]) {
+    const w = await merged({ off: true }); w.opened(number); w.jb('t1', text, w.t().merged.at); w.on(); await w.rest(); const c = w.one(); assert.equal(c.kind, 'qa-question'); const old = /#(\d)/.exec(text)?.[1]; const yes = c.ask.options.find((o) => o.label === IT_IS).means;
+    if (old) { assert.match(why(c), new RegExp(`It names pull request #${old}, and the one for this commit is #${number}\\.`)); assert.match(yes, new RegExp(`link to #${old}`)); } else { assert.doesNotMatch(why(c), /It names pull request/); assert.doesNotMatch(yes, /link/); }
+    await w.tell(IT_IS); done(w); assert.deepEqual([w.posts().length, w.q().pr.number], [0, number]);
   }
+  const w = await merged({ off: true }); w.opened(); w.jb('t1', byHand(1), w.t().merged.at); w.on(); await w.rest(); assert.doesNotMatch(why(w.one()), /It names pull request/); // the same one: nothing to say
 });
 test('it is replaced twice: the card says for each brief which pull request it names', async () => {
   const three = { statuses: { ...FAMILY.statuses, b: 'in progress' }, clickup: { parent: { a: 't1', b: 't1' } } }; const w = await handed(three); w.after = { comment: () => { w.after = {}; swapped(w); } }; await w.build(); await w.press(MERGE);

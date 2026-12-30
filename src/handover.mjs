@@ -102,7 +102,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
     }
     return unsure ? { ask: unsure } : r.whole ? {} : { wait: `Not all comments of "${task.name}" came back, so the company cannot see whether its brief is there.` };
   }
-  const askBrief = (t, task, c) => ask(t, qaCard('qa-question', { of: { id: t.qa.id, pr: t.qa.pr?.number ?? null, comment: c.id, task: task.id, text: clip(c.text, BRIEF_MAX) }, brief: { name: called(t, task), text: clip(c.text, 700) } }));
+  const askBrief = (t, task, c) => ask(t, qaCard('qa-question', { of: { id: t.qa.id, pr: t.qa.pr?.number ?? null, comment: c.id, task: task.id, text: clip(c.text, BRIEF_MAX) }, brief: { name: called(t, task), text: clip(c.text, 700), names: names(t.qa, c.text), now: t.qa.pr?.number ?? null } }));
 
   // ---------- the states ----------
 
