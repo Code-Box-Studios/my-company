@@ -144,6 +144,7 @@ state: 'read' → 'write' → 'open' → 'post' → 'move' → 'done';  'ask' (a
 - [ ] **Step 3: Implement.** The kind `clickup-comment` is the held read of `clickupRead` with this one tool in place of the reading ones. `guardedRun` takes the kind, and gives back which calls went through. The read right before a write is `clickup.ticket()` for the task, because only that gives the statuses of its list, and `clickup.tasks()` for its line of parents. In `status.mjs` the statuses become one ordered list; `FURTHER` of a target is what stands behind it.
 - [ ] **Step 4:** Run the same command. Expected: PASS.
 - [ ] **Step 5: Proof on the real ClickUp, without a write.** A run of the new kind whose prompt asks for another text than the list of the guard holds: the call is refused, and reading the task afterwards shows no new comment. The task is one of JB's own; the result is written into this plan.
+  Result, 2026-12-30: done on a task id that does not exist, so that a guard that fails could not reach a real ticket. Asked for another text, the real `claude` tried twice, the guard refused both, and the answer was `sent: false`. Asked for the listed text of nine lines with marks, quotes and a dash, it copied it exactly at the first try, the guard let it through once, ClickUp said "not found", and the answer was `sent: true`: not known.
 - [ ] **Step 6:** Commit `feat: a guarded comment on ClickUp, and the move to ready for qa`.
 
 ### Task 3: The Senior writes the texts
