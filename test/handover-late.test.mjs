@@ -26,7 +26,7 @@ test('a subtask goes to a colleague, or under another ticket, while the texts ar
 });
 test('the ticket itself goes to another list, or to a colleague: nothing more goes out, one card', async () => {
   for (const change of [(t) => { t.list = { id: 'L9', name: 'x' }; }, (t) => { t.assignees = [{ id: 9, username: 'Other' }]; }]) {
-    let w; w = await handed({ over: { write: [{ after: () => change(w.cu.tasks.t1) }] } }); await w.build(); await w.press(MERGE); assert.equal(w.one().kind, 'qa-held'); assert.deepEqual([w.cu.posted.length, w.status(), w.t().kept], [0, 'dev review', 1]); assert.match(w.one().ask.lines.join(' '), /Pull request #1 is there\. No QA brief is posted yet\./);
+    const w = await handed(); w.after = { open: () => change(w.cu.tasks.t1) }; await w.build(); await w.press(MERGE); assert.equal(w.one().kind, 'qa-held'); assert.deepEqual([w.cu.posted.length, w.status(), w.t().kept], [0, 'dev review', 1]); assert.match(w.one().ask.lines.join(' '), /Pull request #1 is there\. No QA brief is posted yet\./);
     const v = await merged({ off: true }); change(v.cu.tasks.t1); v.on(); await v.rest(); nothing(v); assert.equal(v.one().kind, 'qa-held'); assert.equal(v.asked().length, 0);
   }
 });

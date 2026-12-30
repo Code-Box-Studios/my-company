@@ -3,7 +3,7 @@
 import { get, post, del, q } from './api.js';
 import { esc, md, plain } from './md.js';
 import { roleBadgeHtml } from './badge.js';
-import { codeOf, titleOf, companyWords, teamsTaken } from './tickets.js';
+import { codeOf, titleOf, companyWords, statusNow, teamsTaken } from './tickets.js';
 import { displayName } from './ceo-screen.js';
 import { roomsFor, roomOf } from './sidebar.js';
 import { landWords } from './land.js';
@@ -135,14 +135,14 @@ export function createTicketDetail({ el, app }) {
     if (!id) return;
     if (composing && el.dataset.id === id) { later = true; return; }
     const row = rowOf(); const d = data?.ticket ?? null;
-    const name = d?.name ?? row?.name ?? hint?.name ?? ''; const status = d?.status ?? row?.status ?? hint?.status ?? ''; const priority = d?.priority ?? row?.priority ?? '';
+    const name = d?.name ?? row?.name ?? hint?.name ?? ''; const now = statusNow(d, data?.at, row, app.tickets?.at); const status = now.status || (hint?.status ?? ''); const priority = d?.priority ?? row?.priority ?? '';
     const code = codeOf(name); const urgent = priority === 'high' || priority === 'urgent';
     const cs = d?.comments ? [...d.comments].sort((x, y) => y.at - x.at) : [];
     const jump = d ? [['sec-facts', 'Details', 0], ['sec-desc', 'Description', 0], d.subtasks.length && ['sec-subs', 'Subtasks', d.subtasks.length], (cs.length || d.commentsWhy) && ['sec-cm', 'Comments', cs.length], pics.length && ['sec-pics', 'Pictures', pics.length]].filter(Boolean) : pics.length ? [['sec-pics', 'Pictures', pics.length]] : [];
 
-    const head = `<div class="td-head"${d && hex(d.statusColor) ? ` style="--st:${d.statusColor}"` : ''}>
+    const head = `<div class="td-head"${hex(now.color) ? ` style="--st:${now.color}"` : ''}>
       <button class="x" data-close aria-label="Close this ticket">×</button>
-      <div class="th">${code ? `<span class="code">${esc(code)}</span>` : ''}<span class="pill"${d && hex(d.statusColor) ? ` style="background:${d.statusColor}"` : ''}>${esc(status || 'ticket')}</span>${priority ? `<span class="pill ${urgent ? 'hi' : 'quiet'}">${esc(priority)} priority</span>` : ''}</div>
+      <div class="th">${code ? `<span class="code">${esc(code)}</span>` : ''}<span class="pill"${hex(now.color) ? ` style="background:${now.color}"` : ''}>${esc(status || 'ticket')}</span>${priority ? `<span class="pill ${urgent ? 'hi' : 'quiet'}">${esc(priority)} priority</span>` : ''}</div>
       <h3>${esc(titleOf(name) || 'Ticket')}</h3>
       ${d && (d.list || d.folder) ? `<div class="where">${esc([d.list, d.folder].filter(Boolean).join(', in '))}</div>` : ''}
       <nav class="jump" aria-label="Parts of this ticket">${jump.map(([sec, label, n]) => `<button data-jump="${sec}">${label}${n ? `<b>${n}</b>` : ''}</button>`).join('')}</nav>

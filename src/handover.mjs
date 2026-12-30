@@ -59,23 +59,29 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
     return 'wait';
   }
   const held = (t, why, also = null) => ask(t, qaCard('qa-held', { of: { id: t.qa.id }, why, done: isOut(t.qa) }), also);
-  const stood = (t, s) => (s.held ? held(t, s.held) : later(t, s.wait));
+  const stood = (t, s, also = null) => (s.again ? 'again' : s.held ? held(t, s.held, also) : later(t, s.wait));
   const next = async (t, state, fn = null) => { await patch(t, (q, x, st) => { if (q.state !== t.qa.state) return false; clear(q); q.state = state; fn?.(q, x, st); }); return 'again'; };
 
   // ---------- how things stand, read now ----------
 
   // Is the commit JB approved still what this is about? → { ok, at, merged } | { held: why } | { wait: why }
   // merged: the pull request for this very commit, when a colleague has merged it into main already.
+  // Once a pull request is on record it has to be open still, at this commit. { again }: another one took its place.
   async function standing(t) {
     const q = t.qa; const repo = home(t); const p = await merge.place(repo.path, repo.land); if (!p.ok) return { held: `${p.why}.` };
     if (p.at.repo !== q.at.repo || p.at.url !== q.at.url || t.branch !== q.at.branch) return { held: 'The settings name another address, folder or branch for it than when it was merged.' };
     const f = await merge.fetchTips(p.at, q.at.branch); if (!f.ok) return f.offline ? { wait: `GitHub could not be read: ${f.why}` } : { held: `${f.why}.` };
     const inside = async (of) => { const r = await merge.git(p.at, ['merge-base', '--is-ancestor', q.tip, of]); if (r.code > 1) throw new Error(`git merge-base: ${r.err.trim().split('\n').at(-1)}`); return r.ok; };
     if (!(await inside(f.development))) return { held: 'development on GitHub does not have the commit you approved any more: somebody put it back.' };
-    const main = Boolean(f.trunk) && await inside(f.trunk); if (f.remote === q.tip && !main) return { ok: true, at: p.at, merged: null };
+    const main = Boolean(f.trunk) && await inside(f.trunk); const known = q.pr && ['post', 'move', 'done'].includes(q.state) ? q.pr.number : null; const same = f.remote === q.tip && !main; if (same && !known) return { ok: true, at: p.at, merged: null };
     const l = await pulls.find(github(t), q.at.branch); if (!l.ok) return l.refused ? { held: l.why } : { wait: l.why };
     const done = l.pulls.find((x) => x.state === 'MERGED' && x.head === q.tip); if (done) return { ok: true, at: p.at, merged: done };
-    const there = l.pulls.find((x) => x.state === 'OPEN'); const shows = there ? ` Pull request #${there.number} shows it.` : ' There is no pull request for it yet.';
+    const there = l.pulls.find((x) => x.state === 'OPEN');
+    if (same) {
+      if (there?.head === q.tip) { if (there.number === known) return { ok: true, at: p.at, merged: null }; await patch(t, (y) => has(y, there)); return { again: true }; }
+      if (there) return { wait: `GitHub shows pull request #${there.number} at another commit than its branch.` }; const shut = l.pulls.find((x) => x.number === known && x.state === 'CLOSED'); return shut ? { held: closedWhy(shut) } : { wait: `GitHub does not show pull request #${known} right now.` };
+    }
+    const shows = there ? ` Pull request #${there.number} shows it.` : ' There is no pull request for it yet.';
     return { held: main ? 'main has this commit already, and there is no merged pull request for it.' : !f.remote ? `Its branch ${q.at.branch} is not on GitHub any more, and the pull request needs it.`
       : `Its branch ${q.at.branch} on GitHub has another commit than the one you approved: ${short(f.remote)} and not ${short(q.tip)}.${shows} A newer commit has to be approved and merged into development first.` };
   }
@@ -118,7 +124,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
       for (const id of f.missing) leave(y, { id, name: id, status: null }, 'ClickUp did not give it back'); for (const [id, c] of briefs) count(y, x, id, c.id, c.text);
     });
   }
-  const closed = (t, p) => held(t, `Pull request #${p.number} for this branch was closed without a merge. To go on with it, open it again on GitHub first.`);
+  const closedWhy = (p) => `Pull request #${p.number} for this branch was closed without a merge. To go on with it, open it again on GitHub first.`; const closed = (t, p) => held(t, closedWhy(p));
 
   // The papers of the one who writes, in a folder of this hand-over. → their names
   function lay(t, ticket) {
@@ -171,7 +177,8 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
   const another = (t, p) => held(tk(t.id), `Pull request #${p.number} shows another commit than the one you approved: ${short(p.head)} and not ${short(t.qa.tip)}. Somebody pushed to its branch. Nothing was posted and nothing was moved.`);
 
   async function publish(t) {
-    const q = t.qa; const s = await standing(t); if (!s.ok) return stood(t, s); if (s.merged) return next(t, 'post', (y) => has(y, s.merged));
+    const q = t.qa; if (!q.pr && q.draft?.title) { const no = await stillHis(t); if (no) return no; } // before the branch is looked at: that has to be as short before the opening as it can
+    const s = await standing(t); if (!s.ok) return stood(t, s); if (s.merged) return next(t, 'post', (y) => has(y, s.merged));
     const l = await pulls.find(github(t), q.at.branch); if (!l.ok) return l.refused ? held(t, l.why) : later(t, l.why); const there = l.pulls.find((x) => x.state === 'OPEN');
     if (there) return there.head === q.tip ? next(t, 'post', (y) => has(y, there)) : another(t, there); if (l.pulls[0]?.state === 'CLOSED') return closed(t, l.pulls[0]);
     if (!q.draft?.title) return next(t, 'read'); if (!(await begin(t, 'pr'))) return 'wait';
@@ -181,10 +188,16 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
     if (r.refused) { await end(t, 'refused'); return held(tk(t.id), `GitHub did not take the pull request. ${r.why}`); } return later(t, r.why); // it may be there: settle() looks
   }
 
+  // Is the ticket itself still JB's, and on a list of its repository? → null, or what the ticket does now
+  async function stillHis(t) {
+    const who = await clickup.me(); if (!who.ok) return later(t, `ClickUp could not be read: ${who.why}`); const r = await mayWrite(t.id, { line: [], clickup, me: who.me, cfg, repo: home(t), forTicket: t.id });
+    return r.ok ? null : r.unread ? later(t, `ClickUp could not be read: ${r.why}`) : held(t, `Nothing more is sent for it: ${r.why}.`);
+  }
+
   // Reads one task and its parents right before something is written on it. → { task } | what the ticket does now
   async function fresh(t, task, me) {
     const r = await mayWrite(task.id, { line: task.line, clickup, me, cfg, repo: home(t), forTicket: t.id }); if (r.unread) return { out: await later(t, `ClickUp could not be read: ${r.why}`) };
-    if (r.ok) { if (withQa(r.task.status, r.task.closedStatuses)) { await patch(t, (q) => { const x = q.tasks.find((y) => y.id === task.id); Object.assign(x, { status: r.task.status, closed: r.task.closedStatuses ?? [], seen: now() }); clear(q); }); return { out: 'again' }; } return { task: r.task }; }
+    if (r.ok) { if (withQa(r.task.status, r.task.closedStatuses)) { await patch(t, (q) => { const x = q.tasks.find((y) => y.id === task.id); Object.assign(x, { status: r.task.status, closed: r.task.closedStatuses ?? [], seen: q.state === 'move' ? now() : null }); clear(q); }); return { out: 'again' }; } return { task: r.task }; } // seen: the team is freed by it, so only what was read after the last brief counts, and in `move` the ticket is the last one
     if (!task.line.length) return { out: await held(t, `Nothing more is sent for it: ${r.why}.`) };
     await patch(t, (q) => { leave(q, task, r.why); clear(q); }); return { out: 'again' };
   }
@@ -201,7 +214,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
   async function move(t) {
     const q = t.qa; const [first] = q.tasks; const [task] = inOrder(mine(q).filter((x) => needsQa(x))); const who = await clickup.me(); if (!who.ok) return later(t, `ClickUp could not be read: ${who.why}`);
     if (!task && first.seen) return finish(t); const s = await standing(t); if (!s.ok) return stood(t, s);
-    if (!task) { // the ticket was with QA from the start: is it still?
+    if (!task) { // the ticket was with QA before its turn came: is it still?
       const r = await mayWrite(first.id, { line: [], clickup, me: who.me, cfg, repo: home(t), forTicket: t.id }); if (r.unread) return later(t, `ClickUp could not be read: ${r.why}`); if (!r.ok) return held(t, `Nothing more is sent for it: ${r.why}.`);
       const there = withQa(r.task.status, r.task.closedStatuses); return next(t, there ? 'move' : 'read', (y) => { if (there) Object.assign(y.tasks[0], { status: r.task.status, seen: now() }); });
     }
@@ -214,7 +227,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
   }
   // JB's list shows it right away, and not only after its next reading.
   function moved(q, w, to, st) {
-    const x = q.tasks.find((y) => y.id === w.task); if (x) Object.assign(x, { status: to, seen: now() }); q.moved.push({ id: w.task, name: x?.name ?? w.task, from: w.from, to, at: now() }); q.tries = 0; q.redo = null; const row = st.listener?.rows?.find((r) => r.id === w.task); if (row) row.status = to;
+    const x = q.tasks.find((y) => y.id === w.task); if (x) Object.assign(x, { status: to, seen: now() }); q.moved.push({ id: w.task, name: x?.name ?? w.task, from: w.from, to, at: now() }); q.tries = 0; q.redo = null; const row = st.listener?.rows?.find((r) => r.id === w.task); if (row) Object.assign(row, { status: to, at: now() });
   }
 
   // Everything is out: the team is free of it, in the update that says so.
@@ -235,7 +248,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
     }
     if (w.what === 'status') { const r = await clickup.ticket(w.task, t.id); if (!r.ok) return later(t, `ClickUp could not be read: ${r.why}`); if (withQa(r.ticket.status, r.ticket.closedStatuses)) return end(t, 'found', (y, x, z, st) => moved(y, z, r.ticket.status, st)); return end(t, 'not there'); }
     const who = await clickup.me(); const r = who.ok ? await clickup.commentsSince(w.task, { since: w.at - min(5), by: who.me.id }, t.id) : who; if (!r.ok) return later(t, `ClickUp could not be read: ${r.why}`);
-    const c = r.comments.find((x) => isSame(w.text, x.text)); if (c) return end(t, 'found', (y, x) => count(y, x, w.task, c.id)); const reads = (w.reads ?? 0) + 1;
+    const other = (id) => q.said[id] === 'other' || (t.briefed ?? []).some((b) => b.comment === id && b.tip !== q.tip); const c = r.comments.find((x) => isSame(w.text, x.text) && !other(x.id)); if (c) return end(t, 'found', (y, x) => count(y, x, w.task, c.id)); const reads = (w.reads ?? 0) + 1;
     if (reads <= READS.length) { await patch(t, (y) => { if (!y.writing) return false; y.writing.reads = reads; y.why = 'It is not known yet whether the QA brief arrived on ClickUp. The company looks for it again.'; y.nextAt = now() + READS[reads - 1]; }); return 'wait'; }
     if (!about) return end(t, 'never found'); const task = q.tasks.find((x) => x.id === w.task); return ask(t, qaCard('qa-held', { of: { id: q.id }, lost: { name: task ? called(t, task) : w.task }, done: q.pr ? [`Pull request #${q.pr.number} is there.`] : [] }));
   }
@@ -251,7 +264,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
       if (act === 'qa-there' || act === 'qa-resend') { if (act === 'qa-there' && y.writing) count(y, x, y.writing.task, null); y.writing = null; return go('post'); }
       if (act === 'qa-brief') { y.said[of.comment] = 'brief'; count(y, x, of.task, of.comment, of.text); return go(then); } if (act === 'qa-other') { y.said[of.comment] = 'other'; return go(then); }
       if (act === 'qa-ready') { y.redo = of.task; return; } if (act === 'qa-leave') return; if (act === 'qa-part') y.part = true;
-      if (act === 'qa-again' || act === 'qa-part') { if (a.text) word(y, a.text); y.tries = 0; return go('read'); }
+      if (act === 'qa-again' && y.state === 'done') { y.redo = of.redo ?? null; y.tries = 0; return; } if (act === 'qa-again' || act === 'qa-part') { if (a.text) word(y, a.text); y.tries = 0; return go('read'); }
       word(y, `You asked: "${card.ask?.need}" My answer: ${saidBy(a)}`); go('write');
     });
     record('qa-answered', { ticket: t.id, kind: card?.kind ?? null, act }); if (free) { record('released', { ticket: t.id, why: 'JB does the rest himself, and it is with QA' }); poke(); } return 'again';
@@ -263,6 +276,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
     if (q.redo) {
       const task = q.tasks.find((x) => x.id === q.redo); const who = await clickup.me(); if (!who.ok) return later(t, `ClickUp could not be read: ${who.why}`); const r = await mayWrite(q.redo, { line: task?.line ?? [], clickup, me: who.me, cfg, repo: home(t), forTicket: t.id }); if (r.unread) return later(t, `ClickUp could not be read: ${r.why}`);
       if (!r.ok || withQa(r.task.status, r.task.closedStatuses)) { await patch(t, (y) => { y.redo = null; clear(y); if (!r.ok) leave(y, task ?? { id: q.redo, name: q.redo, status: null }, r.why); }); return 'again'; }
+      const at = await standing(t); if (!at.ok) return at.held ? ask(t, qaCard('qa-held', { of: { id: q.id, redo: q.redo }, why: at.held, done: isOut(q) }), (y) => { y.redo = null; }) : stood(t, at);
       if (!(await begin(t, 'status', { task: q.redo, from: r.task.status }))) return 'wait'; const s = await toQa(r.task, clickup, t.id); if (s.ok && s.moved) return end(t, 'moved', (y, x, w, st) => moved(y, w, s.moved.to, st)); if (s.ok) return end(t, 'left', (y) => { y.redo = null; if (s.left) leave(y, { ...task, status: r.task.status }, s.left); }); if (s.busy) return later(t, s.why); const tries = q.tries + 1;
       if (tries < TRIES) { await end(t, 'not known', (y) => { y.tries = tries; }); return later(tk(t.id), s.why); }
       await end(t, 'not known', (y) => { y.tries = 0; y.redo = null; }); return ask(tk(t.id), qaCard('qa-back', { of: { id: q.id, task: q.redo }, back: { name: task ? called(t, task) : q.redo, why: `The status could not be set. ${s.why}.` } }));
@@ -300,7 +314,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
     }
     if (q?.writing && q.state !== 'ask') return due ? settle(t) : 'wait'; if (!on) return 'wait';
     if (!q || (q.tip !== t.merged.tip && !q.writing)) return q || t.kept != null || t.merged.at > (t.releasedAt ?? Infinity) ? make(t) : 'wait'; // what was through before this existed is left alone
-    if (q.card) { const c = find(store.get(), q.card); if (!c || c.answer) return answered(t, c); if (q.state === 'ask') return 'wait'; } if (q.state === 'ask') return answered(t, null);
+    if (q.card) { const c = find(store.get(), q.card); return !c || c.answer ? answered(t, c) : 'wait'; } if (q.state === 'ask') return answered(t, null);
     if (store.get().paused || !due || q.state === 'mine') return 'wait';
     return { read, write, open: publish, post, move, done: watch }[q.state](t);
   }

@@ -9,6 +9,13 @@ import { landWords } from './land.js';
 
 const CODE = /\[([A-Z][A-Z0-9]*-\d+(?:-[A-Z0-9]+)*)\]/;
 export const codeOf = (name) => CODE.exec(String(name ?? ''))?.[1] ?? '';
+// The status of a ticket as it was last heard of: from the ticket itself, read at readAt, or from the list since then.
+// row.at: the company moved it at that time. A colour belongs to the status it came with. → { status, color }
+export function statusNow(d, readAt, row, listAt) {
+  const same = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+  if (d && !(row?.status && !same(row.status, d.status) && Math.max(row.at ?? 0, listAt ?? 0) > (readAt ?? 0))) return { status: d.status ?? '', color: d.statusColor ?? null };
+  return { status: row?.status ?? '', color: null };
+}
 export const titleOf = (name) => String(name ?? '').replace(/^(\s*\[[^\]]*\])+\s*/, '').trim() || String(name ?? '');
 
 // The order JB works in: what is being worked on, what came back, what is new, what waits for others.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { sidebarFor, officeRows, placeChoices, placeLabel, shownOffices, hiddenCount, hiddenWords, placesOf } from '../office/js/sidebar.js';
 import { limitRows, limitsAfter } from '../office/js/limits.js';
 import { codeHtml } from '../office/js/code.js';
-import { companyWords, teamsTaken } from '../office/js/tickets.js';
+import { companyWords, statusNow, teamsTaken } from '../office/js/tickets.js';
 import { landWords, qaWords, diffLines, pictureWords } from '../office/js/land.js';
 import { ceoScreen, displayName, shortName, dutyOf, roleOf, nameWithRole, saysRole, answerWays, wordsFor, kindOf, lastSaid, sidesOf } from '../office/js/ceo-screen.js';
 
@@ -251,4 +251,14 @@ test('a merged ticket on its way to QA: which step it is at, what waits for JB, 
   assert.deepEqual([end.short, end.tone, end.pr.number, end.card], ['with QA', 'green', 7, null]); assert.deepEqual(end.notes.slice(0, 4), ['The QA brief is on "One".', 'Set to ready for qa: "One", the ticket.', 'Left as they are: "Three", "Four". Not assigned to you.', 'Left as it is: "Five". ClickUp did not give it back.']); assert.match(end.notes[4], /no link to the screenshots/);
   assert.deepEqual([of({ state: 'ask', card: 'd1' }).short, of({ state: 'ask', card: 'd1' }).card, of({ state: 'done', card: 'd2' }).card], ['asks you', 'd1', 'd2']); assert.match(of({ state: 'mine' }).line, /sends nothing more/);
   assert.equal(qaWords({ stage: 'built', land: { state: 'done' } }), null); assert.equal(qaWords({ stage: 'queued', land: { state: 'done' }, qa: { state: 'read' } }), null); const l = landWords(t({ state: 'ask', card: 'd1' })); assert.deepEqual([l.short, l.tone, l.card, l.qa.line], ['asks you', 'red', 'd1', 'It waits for your answer before it goes to QA.']); assert.match(l.line, /^In development since 14:20/); assert.equal(landWords({ stage: 'built', land: { state: 'done' }, kept: null }).qa, null);
+});
+
+test('the head of a ticket shows the newer status: what was read of the ticket, or what the list says since', () => {
+  const d = { status: 'dev review', statusColor: '#123456' }; const of = (row, listAt, readAt = 100) => statusNow(d, readAt, row, listAt);
+  assert.deepEqual(of({ status: 'ready for qa' }, 200), { status: 'ready for qa', color: null }); // the colour belongs to the other status
+  assert.deepEqual(of({ status: 'ready for qa', at: 150 }, 50), { status: 'ready for qa', color: null }); // the company moved it since
+  assert.deepEqual(of({ status: 'in progress' }, 50), { status: 'dev review', color: '#123456' });
+  assert.deepEqual(of({ status: 'Dev Review' }, 200), { status: 'dev review', color: '#123456' });
+  assert.deepEqual(of(null, 200), { status: 'dev review', color: '#123456' });
+  assert.deepEqual(statusNow(null, null, { status: 'in progress' }, 200), { status: 'in progress', color: null });
 });
