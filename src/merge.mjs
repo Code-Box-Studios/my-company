@@ -31,6 +31,9 @@ export function solutionId(s) {
 }
 const goodName = (n) => typeof n === 'string' && n.length < 200 && /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(n) && !/\.\.|\/\/|\/\.|\.lock(\/|$)|[/.]$/.test(n);
 
+// A name the branch of a ticket can have, and none of the branches the company keeps away from.
+export const ticketBranch = (n) => goodName(n) && !REFUSED.test(n);
+
 // The answer of `git merge-tree -z --messages`: the tree, then each conflicted path with its entries, then an empty
 // field, then git's records, each with the paths it is about, its kind and its sentence. → null when it is not one
 function readMerge(out) {
@@ -47,7 +50,7 @@ export function mayWrite({ ticket, name, sha, expected, parents, approved, now }
   for (const [key, what] of [['repo', 'the repository'], ['url', 'the address on GitHub'], ['branch', 'the branch']]) if (!approved[key] || approved[key] !== now[key]) return `${what} is not the one you approved`;
   const branch = ticket?.branch;
   if (branch !== approved.branch) return 'the branch is not the one you approved';
-  if (!goodName(branch) || REFUSED.test(branch)) return `the company never writes to a branch called ${branch}`;
+  if (!ticketBranch(branch)) return `the company never writes to a branch called ${branch}`;
   if (!ticket.code || !holdsCode(branch, ticket.code)) return `the branch ${branch} does not carry the code ${ticket.code}`;
   if (solutionId(approved.solution) !== (approved.sid ?? null)) return 'the solution of the conflicts is not the one you approved';
   if (!SHA.test(approved.work ?? '') || !SHA.test(sha ?? '') || (expected !== null && !SHA.test(expected ?? ''))) return 'a commit is not named in full';

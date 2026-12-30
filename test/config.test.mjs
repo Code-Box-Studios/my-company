@@ -51,6 +51,9 @@ test('a repository is only merged when its settings say where to', () => {
   for (const bad of [{}, { url: '' }, { url: '--upload-pack=x' }, { url: 'a b' }, { url: 'u', published: 'x' }, { url: 'u', published: [1] }]) assert.throws(() => at(bad), /config: repo a: land/);
   const checks = [{ name: 'Types', run: ['node_modules/.bin/tsc', '-b'] }, { name: 'Tests', run: ['x', '{files}'] }]; assert.deepEqual(at({ url: 'u', checks }).checks, checks); assert.deepEqual(at({ url: 'u', checks: [] }).checks, []);
   for (const bad of ['x', {}, [1], [{ name: 'T' }], [{ run: ['x'] }], [{ name: ' ', run: ['x'] }], [{ name: 'T', run: [] }], [{ name: 'T', run: 'x' }], [{ name: 'T', run: ['x', 1] }], [{ name: 'T', run: ['x', ''] }], [checks[0], checks[0]]]) assert.throws(() => at({ url: 'u', checks: bad }), /config: repo a: land\.checks/, JSON.stringify(bad));
+  const url = 'git@github.com:made-up/app.git'; const cc = [{ name: 'Ann Made-up', id: '123' }]; assert.equal(at({ url }).pr, undefined); assert.deepEqual(at({ url, pr: { as: 'made-up', cc } }).pr, { as: 'made-up', cc, slug: 'made-up/app' }); assert.deepEqual(at({ url, pr: { as: 'made-up' } }).pr.cc, []);
+  for (const bad of ['x', [], {}, { as: '' }, { as: 'a b' }, { as: '--x' }, { as: 'a', who: 1 }, { as: 'a', cc: 'x' }, { as: 'a', cc: [{ name: 'Ann' }] }, { as: 'a', cc: [{ name: 'Ann', id: '12x' }] }, { as: 'a', cc: [{ name: 'A](x)', id: '1' }] }, { as: 'a', cc: [{ name: 'Ann', id: 12 }] }]) assert.throws(() => at({ url, pr: bad }), /config: repo a: land\.pr/, JSON.stringify(bad));
+  assert.throws(() => at({ url: 'https://github.com/made-up/app.git', pr: { as: 'a' } }), /config: repo a: land\.pr needs a land\.url/);
 });
 
 test('the settings file is a file of the repository, spelled the way git spells it', () => {

@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { slugOf } from './pulls.mjs';
 
 export const CONFIG_FILE = path.join(os.homedir(), '.config', 'my-company', 'config.json');
 
@@ -39,6 +40,10 @@ function repo(entry, i) {
   // checks: what is run on a merge whose conflicts a bot solved, before JB is asked: [{ name, run: [argument, …] }].
   const checks = land?.checks ?? []; if (!Array.isArray(checks) || !checks.every((c) => c && typeof c === 'object' && typeof c.name === 'string' && c.name.trim() && c.name.length <= 40 && Array.isArray(c.run) && c.run.length && c.run.every((a) => typeof a === 'string' && a && !a.includes('\0')))) throw new Error(`${at}: land.checks must be a list of { "name": "Types", "run": ["a program", "an argument"] }`);
   if (new Set(checks.map((c) => c.name)).size !== checks.length) throw new Error(`${at}: land.checks names two checks alike`);
+  // pr: when it is there, the company opens the pull request of a merged ticket and hands it to QA. as: the GitHub account; cc: whom a QA brief names.
+  const pr = land?.pr ?? null; const slug = pr === null ? null : slugOf(land.url); const cc = pr?.cc ?? []; const line = (x) => typeof x === 'string' && x.trim() === x && x.length > 0 && x.length <= 80 && !/[\r\n[\]()]/.test(x);
+  if (pr !== null && !(pr && typeof pr === 'object' && !Array.isArray(pr) && Object.keys(pr).every((k) => ['as', 'cc'].includes(k)) && typeof pr.as === 'string' && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(pr.as) && Array.isArray(cc) && cc.length <= 10 && cc.every((c) => c && typeof c === 'object' && line(c.name) && typeof c.id === 'string' && /^\d{1,20}$/.test(c.id)))) throw new Error(`${at}: land.pr must be { "as": the GitHub account, "cc": [{ "name": "A name", "id": "the number of that person in ClickUp" }], may be left out }`);
+  if (pr !== null && !slug) throw new Error(`${at}: land.pr needs a land.url like git@github.com:owner/name.git`);
   // about: what the repository is, in a few words. A Senior reads it when the code of a ticket is not where it looked.
   const about = entry.about ?? null; if (about !== null && !(typeof about === 'string' && about.trim() && about.length <= 300 && !/[\r\n]/.test(about))) throw new Error(`${at}: about must be one line of at most 300 characters`);
   // modules: the node_modules folders of the packages in a workspace, beside the one at the top.
@@ -52,7 +57,7 @@ function repo(entry, i) {
     path: expand(entry.path), worktreeDir: expand(entry.worktreeDir),
     setup: { ...SETUP_DEFAULTS, ...setup, env: { ...SETUP_DEFAULTS.env, ...(setup.env ?? {}), from: from && path.posix.normalize(from) } },
     run: { ...RUN_DEFAULTS, ...(entry.run ?? {}) },
-    land: land && { url: land.url, published: land.published ?? [], checks: checks.map(({ name, run }) => ({ name, run })) }, // without it nothing of this repository is ever sent
+    land: land && { url: land.url, published: land.published ?? [], checks: checks.map(({ name, run }) => ({ name, run })), ...(pr ? { pr: { as: pr.as, cc: cc.map(({ name, id }) => ({ name, id })), slug } } : {}) }, // without it nothing of this repository is ever sent
   };
 }
 
