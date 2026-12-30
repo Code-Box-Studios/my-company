@@ -18,6 +18,9 @@ export const FINISH = 'Finish the ticket';
 export const SOLVE_AGAIN = 'Solve it differently';
 // The cards of a finished ticket (src/landing.mjs). What JB answers on them is for the company, not for a bot's brief.
 export const LANDING = new Set(['review', 'conflict', 'solved', 'merge-question', 'merge-held']);
+// The cards of a merged ticket on its way to QA (src/handover.mjs). The same holds for them.
+export const HANDOVER = new Set(['qa-held', 'qa-question', 'qa-back']);
+const QA = { AGAIN: 'Try again', MINE: 'I do it myself', PART: 'Go on with these', THERE: 'It is there', RESEND: 'Post it again', YES: 'Yes, it is', NO: "No, post the company's", READY: 'Set it to ready for qa again', LEAVE: 'Leave it' };
 
 // What the company does by itself when JB picks one of its own options. The option carries it as `act`; an option a
 // bot wrote never does, so what a bot calls its option decides nothing.
@@ -26,11 +29,11 @@ const own = (label, means) => ({ label, means, ...(ACT[label] ? { act: ACT[label
 const ALONE = 'The company leaves it alone. Once your merge is on GitHub, the company sees it by itself.';
 const ACCEPTED = 'No further check runs. The ticket moves to dev review with the work as it is now.';
 // The names the company's options have. A bot's option with such a name is shown as the bot's.
-const OURS = new Set([SKIP_PICTURES, TAKE_PICTURES, FOLLOW_CHECK, KEEP_PLAN, ACCEPT_WORK, FIX_WORK, MERGE, SEND_BACK, MERGE_MINE, FINISH, SOLVE_AGAIN, 'Drop it', 'Drop the ticket', 'Try again'].map((x) => x.toLowerCase()));
+const OURS = new Set([SKIP_PICTURES, TAKE_PICTURES, FOLLOW_CHECK, KEEP_PLAN, ACCEPT_WORK, FIX_WORK, MERGE, SEND_BACK, MERGE_MINE, FINISH, SOLVE_AGAIN, 'Drop it', 'Drop the ticket', ...Object.values(QA)].map((x) => x.toLowerCase()));
 // The card's form. An open item with an older one gets a new card when the company starts.
 export const CARD = 3;
 // What JB's answer to an item does by itself. Only a bot's question can hold options that are not the company's.
-const ASKED = new Set(['question', 'merge-question']);
+const ASKED = new Set(['question', 'merge-question', 'qa-question']);
 export function actOf(item) {
   const choice = item?.answer?.choice; if (choice == null) return null;
   return item.ask?.options?.find((o) => o.label === choice)?.act ?? (ASKED.has(item.kind) ? null : ACT[choice] ?? null);
@@ -205,6 +208,19 @@ export function landCard(kind, { of = null, problems = [], conflicts = [], gain 
   }
   return problems.length ? card('choose', 'This cannot be merged from here. What happens with it?', lines, [back, mine], SEND_BACK, 'what stands in the way has to be gone first.')
     : card('approve', 'OK to merge this into development?', lines, [merge, back, mine], clean ? MERGE : null, !clean ? '' : unseen ? 'the check is clean. Look at it on a screen first.' : 'the check is clean.');
+}
+
+// The card of a merged ticket that cannot go to QA by itself. of: { id: which hand-over, ... what the answer is about }.
+// done: what is out already, a sentence each.
+export function qaCard(kind, { of, why = '', done = [], partial = false, lost = null, brief = null, back = null, question = '', bot = null } = {}) {
+  const opt = (label, means, act, more = {}) => ({ label, means, act, ...more }); const mine = opt(QA.MINE, 'The company sends nothing more for it. Its bots are free once ClickUp shows it as ready for qa.', 'qa-mine'); const again = opt(QA.AGAIN, 'The company looks at everything once more and goes on from there. What you write below goes to its Senior.', 'qa-again', { words: 'may' });
+  const card = (type, need, lines, options, recommended, because = '', more = {}) => ({ kind, question: need, choices: options.map((o) => o.label), ask: { v: CARD, type, need, why: lines.filter(Boolean).join(' '), lines: lines.filter(Boolean), options, recommended, because, box: 'note', of, ...more } });
+  if (back) return card('approve', `"${back.name}" is back at dev review. Set it to ready for qa again?`, [back.why ?? (back.comment ? `The newest comment there is by ${back.comment.by || 'somebody'}: "${back.comment.text}"` : 'There is no new comment that says why.')], [opt(QA.READY, 'The company moves it once more. The pull request and the brief stay as they are.', 'qa-ready'), opt(QA.LEAVE, 'It stays at dev review, and the company does nothing more for it.', 'qa-leave')], null);
+  if (brief) return card('choose', `Is this the QA brief of "${brief.name}"?`, ['It is a comment of yours, and the company cannot tell whether it belongs to this merge:', `"${brief.text}"`], [opt(QA.YES, 'It counts as the brief, and the company posts none.', 'qa-brief'), opt(QA.NO, 'Your comment stays as it is, and the company posts its brief beside it.', 'qa-other')], null);
+  if (lost) return card('choose', `Is the QA brief of "${lost.name}" on ClickUp?`, ['The company sent it and never heard whether it arrived. It looked for it for more than an hour and did not find it.', ...done], [opt(QA.THERE, 'It counts as posted, and the ticket goes on.', 'qa-there'), opt(QA.RESEND, 'The company looks once more and posts it a second time when it is not there.', 'qa-resend'), mine], null, 'look at the comments of the task first: a second brief there would confuse QA.');
+  if (kind === 'qa-question') return card('choose', question, [bot?.why ?? ''], [...(bot?.options ?? []), mine], bot?.recommended ?? null, bot?.because ?? '', { box: 'answer' });
+  if (partial) return card('choose', 'Not every subtask could be read. Go on without the others?', [why, ...done], [again, opt(QA.PART, 'The others stay as they are, and the ticket says which.', 'qa-part'), mine], QA.AGAIN, 'nothing was sent yet.');
+  return card('choose', 'This cannot go to QA yet. What happens with it?', [why, ...done], [again, mine], QA.AGAIN);
 }
 
 // What JB answered, as the words a bot gets: the option he pressed, with what he wrote. An option of the company's

@@ -171,7 +171,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       if (old && OPEN.includes(old.stage)) { why = 'the bots already have this ticket'; return; }
       // Finished, and not yet in development: its card, and what is known about where it goes, are JB's to answer first.
       if (old?.stage === 'built' && old.land && old.land.state !== 'done') { why = 'the bots finished this ticket, and it is not in development yet: answer its card in "Needs you", where "Send it back" gives it to the bots again'; return; }
-      if (old?.land?.writing && !here) { why = `a merge of this ticket in ${old.repo} is not settled yet: try again in a minute`; return; }
+      if ((old?.land?.writing || old?.qa?.writing) && !here) { why = `${old.land?.writing ? 'a merge' : 'the pull request or the QA brief'} of this ticket in ${old.repo} is not settled yet: try again in a minute`; return; }
       st.tickets[id] = {
         id, code, title: String(title ?? code), repo, text: String(text ?? ''), branch: here?.branch ?? null, worktree: here?.worktree ?? null, base: here?.base ?? null,
         // Put on again, it goes on with the bots that had it and with their conversations: they know the ticket.
@@ -180,6 +180,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         list: list ?? old?.list ?? null, placed, // the ClickUp list it is on, and who chose the repository: 'JB', 'bots', or null when there was no choice
         noPictures: old?.noPictures ?? null, // JB said it about the ticket
         ...(here?.land?.writing || here?.land?.state === 'away' ? { land: here.land } : {}), // what was sent, and the address it was read at, stay known
+        ...(here?.qa ? { qa: here.qa, briefed: here.briefed ?? [] } : {}), // and what QA was told: its next brief is a later round
         instructions: instructions === undefined ? old?.instructions ?? null : instructionsOf(instructions),
       };
       st.queue = [...(st.queue ?? []).filter((x) => x !== id), id];

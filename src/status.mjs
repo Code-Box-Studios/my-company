@@ -20,6 +20,12 @@ export function reached(current, target, closed = []) {
 export const MERGED = LINE.slice(LINE.indexOf(QA));
 // Is a task with QA, or past it? The one answer to that: `closed` are the closed statuses of its own list, whatever they are called.
 export const withQa = (status, closed = []) => MERGED.includes(norm(status)) || (closed ?? []).map(norm).includes(norm(status));
+// Is the team of a merged ticket free? Its task is with QA, and where the company opens the pull request and posts the brief,
+// that is done too, or JB does it himself. The one place that says so.
+export function mayGo(t, cfg, status, closed = []) {
+  const pr = cfg?.repos?.find((r) => r.name === t?.repo)?.land?.pr;
+  return withQa(status, closed) && (!pr || (['done', 'mine'].includes(t.qa?.state) && t.qa.tip === t.merged?.tip));
+}
 // A task that still has to go to QA: one of JB's that is not there yet. It gets a brief of its own.
 export const needsQa = (task) => task.own === true && !withQa(task.status, task.closed);
 
@@ -85,7 +91,8 @@ export async function setStatus(id, target, clickup, cfg) {
 // ---------- after the merge ----------
 
 // The ticket and its subtasks at every level, whatever status each has. line: the parents of a task up to the ticket.
-// → { ok, tasks: [{ id, name, status, closed, own, line }], missing, whole } | { ok: false, busy?, why }
+// → { ok, tasks: [{ id, name, status, closed, own, why, line }], missing, whole, ticket } | { ok: false, busy?, why }. ticket: all of
+// the ticket itself, with its comments. why: what makes a task not JB's.
 // whole: false when there are more than MOST, or when one could not be read.
 const MOST = 60;
 export async function family(id, clickup, me, cfg) {
@@ -99,8 +106,8 @@ export async function family(id, clickup, me, cfg) {
   }
   // The parents as each task names them itself. One whose line does not lead to the ticket is left alone.
   const lineOf = (x) => { const line = []; for (let at = x; at !== String(id);) { at = String(read.get(at)?.parentId ?? ''); if (!read.has(at) || line.includes(at)) return null; line.push(at); } return line; };
-  const tasks = [...read].map(([x, t]) => { const line = x === String(id) ? [] : lineOf(x); return { id: x, name: t.name, status: t.status, closed: t.closedStatuses ?? [], own: line !== null && owned(t, me, cfg).ok, line: line ?? [] }; });
-  return { ok: true, tasks, missing, whole: !more && !missing.length };
+  const tasks = [...read].map(([x, t]) => { const line = x === String(id) ? [] : lineOf(x); const o = owned(t, me, cfg); return { id: x, name: t.name, status: t.status, closed: t.closedStatuses ?? [], own: line !== null && o.ok, ...(line === null ? { why: 'the tasks above it do not lead to the ticket' } : o.ok ? {} : { why: o.why === "no longer JB's" ? 'it is not assigned to JB' : 'it is on a list that belongs to no repository of the company' }), line: line ?? [] }; });
+  return { ok: true, tasks, missing, whole: !more && !missing.length, ticket: read.get(String(id)) };
 }
 
 // May the company write on this task now? It and its whole line of parents are read for the answer, up to the ticket.

@@ -63,7 +63,7 @@ export function checkDraft(draft, { code, labels = [], tasks = [], pr = true }) 
   if (pr) {
     const title = typeof draft.title === 'string' ? draft.title : ''; const own = `${code}: `; if (!title.startsWith(own) || !TITLE.test(title.slice(own.length)) || /[\r\n]/.test(title) || title.length > 120) say(`The title must be "${code}: <type>(<scope>): <words>" on one line, with 120 characters at most and a type such as feat or fix.`);
     const names = Array.isArray(draft.labels) ? draft.labels.filter((l) => typeof l === 'string') : []; const other = names.filter((l) => !labels.includes(l));
-    if (!names.length) say(`Name at least one label. There are: ${labels.join(', ')}.`); else if (other.length) say(`The repository has no label ${other.map((l) => `"${l}"`).join(', ')}. There are: ${labels.join(', ')}.`); else if (new Set(names).size < names.length) say('A label is named twice.');
+    if (!names.length && labels.length) say(`Name at least one label. There are: ${labels.join(', ')}.`); else if (other.length) say(`The repository has no label ${other.map((l) => `"${l}"`).join(', ')}. There are: ${labels.join(', ')}.`); else if (new Set(names).size < names.length) say('A label is named twice.');
     shape('the pull request (pr.md)', String(draft.body ?? ''), PR_PARTS, 'these headings', BODY_MAX); words('The title', title); words('The pull request (pr.md)', String(draft.body ?? ''));
   }
   const briefs = draft.briefs ?? {}; for (const t of tasks) if (typeof briefs[t.id] !== 'string') say(`${name(String(t.id))} has no brief.`);

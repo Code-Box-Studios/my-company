@@ -30,7 +30,9 @@ import { createMerge } from './merge.mjs';
 import { createMergeDir } from './mergedir.mjs';
 import { createWork } from './work.mjs';
 import { createProof } from './proof.mjs';
+import { createHandover } from './handover.mjs';
 import { createLanding, doubted } from './landing.mjs';
+import { createPulls } from './pulls.mjs';
 import { createReview } from './review.mjs';
 import { createPictures } from './pictures.mjs';
 import { modulesAt } from './git.mjs';
@@ -208,7 +210,7 @@ export async function startCompany(parts, { log = () => {} } = {}) {
     if (stopped) return;
     if (ticking) { wanted = true; return; }
     ticking = true;
-    try { await dispatcher.tick(); landing.tick(); } catch (e) { log(e); } finally { ticking = false; } // the landing works on beside the ticks: GitHub can be slow
+    try { await dispatcher.tick(); landing.tick(); handover.tick(); } catch (e) { log(e); } finally { ticking = false; } // these two work on beside the ticks: GitHub can be slow
     if (wanted) { wanted = false; poke(); }
   };
   const poke = () => { if (stopped || soon) return; soon = setTimeout(() => { soon = null; tick(); }, 50); };
@@ -218,6 +220,8 @@ export async function startCompany(parts, { log = () => {} } = {}) {
   const merge = createMerge({ stateDir: cfg.stateDir }); const work = createWork(merge); const proof = createProof({ stateDir: cfg.stateDir });
   const dir = createMergeDir({ cfg, merge, ...(parts.sandboxed ? { sandboxed: parts.sandboxed } : {}) }); // where the Development Claude solves conflicts
   const landing = createLanding({ cfg, store, dispatcher, clickup, merge, work, proof, dir, log, poke, emit: (e) => server.announce(e) });
+  // And from development to QA: the pull request, the QA briefs, the status. Only with "pr" in there too.
+  const handover = createHandover({ cfg, store, dispatcher, clickup, pulls: parts.pulls ?? createPulls(), merge, proof, log, poke, emit: (e) => server.announce(e) });
   const limits = parts.limits ?? parts.makeLimits?.(() => server.announce({ type: 'limits' })) ?? null;
 
   // One read of the ticket list at a time, and none when no list is configured: the company then has no ticket to
@@ -256,7 +260,7 @@ export async function startCompany(parts, { log = () => {} } = {}) {
     for (const t of timers) { clearInterval(t); clearTimeout(t); }
     clearTimeout(listenTimer); nextListenAt = null;
     clearTimeout(soon);
-    await Promise.all([landing.stop(), dispatcher.drain()]); // a write that is on its way is heard first
+    await Promise.all([landing.stop(), handover.stop(), dispatcher.drain()]); // a write that is on its way is heard first
     // What this Dispatcher started ends with it: a bot nobody writes down the end of must not go on working.
     await Promise.all(Object.keys(store.get().attempts ?? {}).map((id) => Promise.resolve(stopAttempt(id)).catch(() => {})));
     server.closeAllConnections?.();

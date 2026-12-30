@@ -136,8 +136,11 @@ export function createMerge({ stateDir, limitMs = 120_000, before = null, env: g
   // An address that cannot be read is never "there is no such branch".
   async function tipOf(at, name) { const r = await heads(at, name); return r.ok ? { ok: true, tip: r.map.get(name) ?? null } : no(r.why); }
 
-  // trunk: the tip of main, which a ticket's branch may hold commits of.
-  async function fetchTips(at, branch) {
+  // trunk: the tip of main, which a ticket's branch may hold commits of. One after the other in each repository: the landing
+  // and the hand-over both ask, about other branches, and the refs they fetch to have the same names.
+  const reading = new Map();
+  function fetchTips(at, branch) { const p = (reading.get(at.dir) ?? Promise.resolve()).then(() => tipsNow(at, branch)); reading.set(at.dir, p.catch(() => {})); return p; }
+  async function tipsNow(at, branch) {
     let why = ''; let anew = false;
     for (let i = 0; i < 3; i += 1) {
       const now = await heads(at); if (!now.ok) return now;

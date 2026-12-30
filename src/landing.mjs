@@ -8,7 +8,7 @@ import { actOf, landCard } from './asks.mjs';
 import { find, raiseIn } from './door.mjs';
 import { TARGET, solutionId } from './merge.mjs';
 import { asGood, createSolver, isFull } from './solver.mjs';
-import { MERGED } from './status.mjs';
+import { mayGo } from './status.mjs';
 
 const WAITS = [1, 2, 5, 15].map((m) => m * 60_000); // after GitHub or ClickUp did not answer
 const LOST = 60 * 60_000; // so long after a write nobody heard the end of, an address without it proves nothing any more
@@ -98,16 +98,17 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     return f.remote !== tip && !(await inside(at, f.development, f.remote)) ? 'there' : null;
   }
   // The one update that ends a ticket: it is in development, and the record says how it got there. Its bots are free of it
-  // when JB's list shows it as ready for qa too, else as soon as it does (src/listener.mjs).
+  // when JB's list shows it as ready for qa too, else as soon as it does (src/listener.mjs). With `pr` in the settings
+  // src/handover.mjs goes on with it from here.
   // rest: what more() found. Then the merge is on record and the ticket goes on: JB is asked about the rest. The folder is
   // read once more in the update itself: a commit made while the address was being read is newer work too.
   async function done(t, tip, rest = null) {
     let merged = null; let known = false;
     await patch(t.id, t.land.gen, (x, st, l) => {
       if (x.stage !== 'built' || x.team != null) return; known = x.merged?.tip === tip; if (x.worktree && fs.existsSync(x.worktree) && git.head(x.worktree) !== tip) rest = 'here';
-      const w = sentOf(l, tip); merged = { tip, commit: w?.sha ?? null, by: w ? 'company' : 'hand', at: now(), ...(w && l.approved?.solution ? { solved: Object.keys(l.approved.solution.files).length } : {}) };
+      const w = sentOf(l, tip); merged = { tip, commit: w?.sha ?? null, by: w ? 'company' : 'hand', at: now(), ...(w && l.approved?.solution ? { solved: Object.keys(l.approved.solution.files).length, how: { report: l.solve?.report ?? null, checks: (l.solve?.checks?.list ?? []).map(({ name, ok }) => ({ name, ok })) } } : {}) };
       if (known) merged = x.merged; x.merged = merged; if (rest) { if (rest === 'here') { away(st, x, 'there is a newer commit', now()); x.land = blank(l); } return; }
-      away(st, x, 'it is in development', now()); x.land = { ...blank(null), state: 'done', tip }; if (MERGED.includes(norm(st.listener?.rows?.find((r) => r.id === x.id)?.status))) { x.kept = null; x.releasedAt = now(); }
+      away(st, x, 'it is in development', now()); x.land = { ...blank(null), state: 'done', tip }; if (mayGo(x, cfg, st.listener?.rows?.find((r) => r.id === x.id)?.status)) { x.kept = null; x.releasedAt = now(); }
     });
     if (merged && !known) record('merged', { ticket: t.id, ...merged }); if (!merged) return 'wait'; if (rest === 'here') return 'again';
     if (rest) return held(t, rest === 'gone' ? `Its branch ${t.branch} is not on GitHub any more, and the pull request needs it. Put it back, or finish the ticket without it.` : `Its branch ${t.branch} on GitHub has commits that development does not have.`, { work: tip, rest });

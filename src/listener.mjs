@@ -1,7 +1,7 @@
 // The Ticket listener. It reads JB's list (through clickup.list, a read-only run), and code compares the answer
 // with the last one. No model decides what an event means or where it goes.
 import { staffedRepos } from './offices.mjs';
-import { owned, MERGED } from './status.mjs';
+import { mayGo, owned } from './status.mjs';
 import { raise } from './door.mjs';
 
 export const TAG = 'qa-deploy-approved';
@@ -103,7 +103,7 @@ export async function listenOnce({ store, clickup, dispatcher, cfg = { repos: []
     const row = r.rows.find((y) => y.id === t.id);
     if (row) {
       if (t.goneReadAt || t.goneTurn) await store.update((st) => { const x = st.tickets[t.id]; if (x) { delete x.goneReadAt; delete x.goneTurn; } });
-      if (MERGED.includes(norm(row.status))) await dispatcher.release?.(t.id, `ClickUp shows it as ${norm(row.status)}`);
+      if (mayGo(t, cfg, row.status)) await dispatcher.release?.(t.id, `ClickUp shows it as ${norm(row.status)}`);
       continue;
     }
     if (now() - (t.goneReadAt ?? -Infinity) >= GONE_EVERY) gone.push(t);
@@ -116,7 +116,7 @@ export async function listenOnce({ store, clickup, dispatcher, cfg = { repos: []
     round += 1; const tried = round; await store.update((st) => { const x = st.tickets[t.id]; if (x) x.goneTurn = tried; });
     const read = await clickup.ticket(t.id, t.id); if (!read.ok) continue;
     const status = norm(read.ticket.status);
-    if (MERGED.includes(status) || (read.ticket.closedStatuses ?? []).map(norm).includes(status)) await dispatcher.release?.(t.id, `ClickUp shows it as ${status}`);
+    if (mayGo(t, cfg, status, read.ticket.closedStatuses)) await dispatcher.release?.(t.id, `ClickUp shows it as ${status}`);
     await store.update((st) => { const x = st.tickets[t.id]; if (x) { x.goneReadAt = now(); x.clickupStatus = read.ticket.status; } });
   }
 

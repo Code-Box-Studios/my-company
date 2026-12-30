@@ -197,10 +197,11 @@ export function createSolver({ cfg, store, dispatcher, merge, work, dir, ask, no
   // What belongs to a merge nobody works on any more: its turn is stopped, then its record and its folder go.
   async function tidy() {
     const live = () => new Set(Object.values(store.get().tickets).map((t) => t.land?.solve?.id).filter(Boolean)); const known = live();
-    const dead = new Set([...busy.keys(), ...Object.values(store.get().attempts).filter((a) => a.kind === 'job').map((a) => a.solve)].filter((id) => !known.has(id)));
+    const jobs = () => Object.entries(store.get().attempts).filter(([, a]) => a.kind === 'job' && a.bot === SOLVER); // a Senior's job is another one's (src/handover.mjs)
+    const dead = new Set([...busy.keys(), ...jobs().map(([, a]) => a.solve)].filter((id) => !known.has(id)));
     for (const id of dead) { await dispatcher.stopJob(id); await busy.get(id); }
-    if (Object.values(store.get().attempts).some((a) => a.kind === 'job' && a.receipt && dead.has(a.solve))) await store.update((st) => { for (const [k, a] of Object.entries(st.attempts)) if (a.kind === 'job' && a.receipt && dead.has(a.solve)) delete st.attempts[k]; });
-    dir.sweep(new Set([...live(), ...busy.keys(), ...Object.values(store.get().attempts).filter((a) => a.kind === 'job').map((a) => a.solve)]));
+    const over = jobs().filter(([, a]) => a.receipt && dead.has(a.solve)).map(([k]) => k); if (over.length) await store.update((st) => { for (const k of over) delete st.attempts[k]; });
+    dir.sweep(new Set([...live(), ...busy.keys(), ...jobs().map(([, a]) => a.solve)]));
   }
   const idle = async () => { while (busy.size) await Promise.all(busy.values()); };
   // What the company runs itself is ended. A turn of the bot ends with the company, and starts again with it.

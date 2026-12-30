@@ -204,7 +204,7 @@ export function handoverBrief(ctx) {
   const c = ctx; const papers = c.papers.filter((p) => !c.resume || NEW_TO_IT.has(p)); const at = (n) => `\`${c.out}/${n}\``; const wants = c.pr !== false;
   return `${[
     `${c.resume ? `The ticket ${c.code} that you built is in \`development\`: JB confirmed the merge, and it is done.` : `You are a Senior Software Engineer in JB's company.${called(c.nickname)} Your team built the ticket ${c.code} (${data('title', c.title ?? '')}) in the repository ${c.repoName}. JB confirmed the merge into \`development\`, and it is done.`}${c.resume ? called(c.nickname) : ''}
-Now write ${wants ? 'its pull request into `main` and ' : ''}the brief for QA${c.tasks.length > 1 ? ', one for each task below' : ''}. The company sends what you write, under JB's name: it opens the pull request, posts the briefs on ClickUp and moves the tasks to ready for qa. You send nothing.`,
+Now write ${[wants ? 'its pull request into `main`' : '', c.tasks.length ? `the brief for QA${c.tasks.length > 1 ? ', one for each task below' : ''}` : ''].filter(Boolean).join(' and ')}. The company sends what you write, under JB's name: it opens the pull request, posts the briefs on ClickUp and moves the tasks to ready for qa. You send nothing.`,
     c.preamble && !c.resume ? c.preamble : '',
     `# What to read
 ${papers.map((p) => `- \`${c.dir}/${p}\`: ${PAPER[p]}`).join('\n')}
@@ -214,10 +214,10 @@ This turn has no command and no edit. The work is at commit ${String(c.tip ?? ''
 QA had this ticket before, and it came back. \`before.md\` holds what they were told then. The new brief says what changed since, and its steps test that first, then what must still work.` : '',
     `# What to write
 ${wants ? `1. ${at('pr.md')}: the description of the pull request, by \`pr-rules.md\`. Those rules also speak of opening it, of the assignee and of looking up the labels: the company does that.
-2. ` : `The pull request is there already${c.number ? ` (#${c.number})` : ''}, and nothing is written for it.
-1. `}A brief for each of these tasks, by \`brief-rules.md\`. Those rules also speak of posting it, of the status, of the PR line, the preview line and the CC line: the company does all that. Write only the two headings with their text, and name nobody.
-${c.tasks.map((t) => `   - ${at(`brief-${t.id}.md`)} for ${data('task', t.name ?? t.id)}`).join('\n')}${c.tasks.length > 1 ? '\n   The brief of a subtask is about that subtask alone.' : ''}
-${wants ? '3' : '2'}. Last ${at('draft.json')}:
+` : `The pull request is there already${c.number ? ` (#${c.number})` : ''}, and nothing is written for it.
+`}${c.tasks.length ? `${wants ? '2' : '1'}. A brief for each of these tasks, by \`brief-rules.md\`. Those rules also speak of posting it, of the status, of the PR line, the preview line and the CC line: the company does all that. Write only the two headings with their text, and name nobody.
+${c.tasks.map((t) => `   - ${at(`brief-${t.id}.md`)} for ${data('task', t.name ?? t.id)}`).join('\n')}${c.tasks.length > 1 ? '\n   The brief of a subtask is about that subtask alone.' : ''}` : 'Its tasks are with QA already and need no brief.'}
+${wants && c.tasks.length ? '3' : '2'}. Last ${at('draft.json')}:
 ${wants ? json({ outcome: 'done', title: `${c.code}: type(scope): what it does, in the imperative`, labels: ['a label from the list'] }) : json({ outcome: 'done' })}${wants ? `
 The labels of the repository, to choose from by what the change is: ${c.labels.map((l) => `"${l}"`).join(', ')}.` : ''}`,
     `# What the company refuses

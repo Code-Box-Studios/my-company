@@ -1,28 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import http from 'node:http';
 import path from 'node:path';
 import { plays, cleanupWorlds, dirOf } from './helpers/world.mjs';
 import { git } from './helpers/repo.mjs';
 import { rig, solves, MERGE, BACK, MINE, AGAIN } from './helpers/landing-rig.mjs';
-import { createServer } from '../src/server.mjs';
+import { closeServers, serve } from './helpers/serve.mjs';
 import { createReview } from '../src/review.mjs';
 
-const servers = []; test.after(async () => { for (const s of servers) { s.closeAllConnections?.(); await new Promise((r) => s.close(r)); } cleanupWorlds(); });
-const key = 'k'.repeat(40); const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
+test.after(async () => { await closeServers(); cleanupWorlds(); });
+const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 
 // The office over a finished ticket. `shots`: the pictures each double check leaves, newer than the commit they show.
 async function office(o = {}) {
   let n = 0; const shots = o.shots ?? [];
   const w = await rig({ script: plays({ 'double-check': Array.from({ length: 4 }, () => ({ before: (x) => { const dir = path.join(dirOf(x), 'preview/out/contact'); for (const name of shots[n] ?? []) { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, name), Buffer.concat([PNG, Buffer.from(String(n))])); const later = Date.now() / 1000 + 5; fs.utimesSync(path.join(dir, name), later, later); } n += 1; } })), ...(o.over ?? {}) }), ...(o.world ?? {}) });
-  w.pokes = 0; const server = createServer({ cfg: w.cfg, store: w.store, dispatcher: w.d, clickup: w.clickup, key, deps: { home: w.r.root, review: createReview(w.parts), poke: () => { w.pokes += 1; }, readPc: async () => ({ availGb: 20, memPct: 30, pressure: 0, load1: 1, cores: 16 }) } });
-  servers.push(server); await new Promise((r) => server.listen(0, '127.0.0.1', r)); const { port } = server.address();
-  const req = (method, url, body) => new Promise((resolve, reject) => {
-    const text = body ? JSON.stringify(body) : null; const headers = { host: `localhost:${port}`, cookie: `office_key_${port}=${key}`, ...(text ? { origin: `http://localhost:${port}`, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) } : {}) };
-    const r = http.request({ host: '127.0.0.1', port, method, path: url, headers }, (res) => { const all = []; res.on('data', (d) => all.push(d)); res.on('end', () => { const raw = Buffer.concat(all); resolve({ status: res.statusCode, type: res.headers['content-type'], raw, json: () => JSON.parse(raw) }); }); }); r.on('error', reject); r.end(text ?? undefined);
-  });
-  w.read = (url) => req('GET', url); w.answer = (id, choice, text) => req('POST', '/api/door/answer', { id, choice, ...(text != null ? { text } : {}) });
+  await serve(w, { review: createReview(w.parts) });
   w.papers = async (id) => (await w.read(`/api/door/item?id=${id}`)).json().papers; w.diff = (card, file) => w.read(`/api/ticket/diff?card=${card}&file=${encodeURIComponent(file)}`); w.pic = (card, name) => w.read(`/api/ticket/proof-picture?card=${card}&name=${encodeURIComponent(name)}`);
   return w;
 }

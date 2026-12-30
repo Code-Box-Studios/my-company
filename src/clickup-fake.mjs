@@ -42,14 +42,14 @@ export const cleanup = () => { for (const d of dirs) fs.rmSync(d, { recursive: t
 // w.guarded lists those runs. w.tries(listed, spec) → the calls the made-up model makes instead of the listed ones;
 // w.posted lists the comments that went out; each is then read as ClickUp gives it back, without its marks. w.hide(comment) →
 // true keeps one from being read. w.mute: a comment is posted and no answer comes. w.breaksLate: the run fails after its calls.
-// w.breaks(spec) → true makes the run fail; w.beforeAnswer(spec) is awaited before a guarded run answers.
+// w.stuck: a status is asked for and stays as it was. w.breaks(spec) → true makes the run fail; w.beforeAnswer(spec) is awaited before a guarded run answers.
 export async function fakeWorld(statuses = {}, opts = {}) {
   let store = opts.store; let admission = opts.admission;
   if (!store) { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'company-clickup-')); dirs.push(dir); store = await openState(dir); }
   admission ??= createAdmission({ store, readPc: async () => ({ availGb: 20, pressure: 0, load1: 1, cores: 16 }), floors: { availGb: 4, pressure: 10, estGb: 0.6 } });
   const tasks = {};
   for (const [id, status] of Object.entries(statuses)) tasks[id] = { id, name: opts.names?.[id] ?? `[OE-${id}] made-up ${id}`, status, markdown_description: `SECRET-TEXT-OF-${id}`, assignees: (opts.assignees?.[id] ?? [ME.id]).map((u) => ({ id: u, username: `user-${u}`, email: `u${u}@scratch.invalid` })), list: { id: opts.list?.[id] ?? 'L1', name: 'made-up list' }, ...(opts.parent?.[id] ? { parent: opts.parent[id] } : {}), ...(opts.fields?.[id] ?? {}) };
-  const view = (id) => { const t = tasks[id]; return t && { ...t, url: `https://scratch.invalid/${id}`, subtasks: Object.values(tasks).filter((x) => x.parent === id).map((x) => ({ id: x.id, name: x.name, status: x.status })), available_statuses: (opts.statuses ?? STATUSES).map((status) => ({ status, type: status === 'done' ? 'closed' : 'custom' })) }; };
+  const view = (id) => { const t = tasks[id]; return t && { ...t, url: `https://scratch.invalid/${id}`, subtasks: Object.values(tasks).filter((x) => x.parent === id).map((x) => ({ id: x.id, name: x.name, status: x.status })), available_statuses: (opts.statuses ?? STATUSES).map((status) => ({ status, type: status === (opts.closed ?? 'done') ? 'closed' : 'custom' })) }; };
   const w = { store, admission, tasks, mutations: [], prompts: [], specs: [], reads: [], description: (id) => `SECRET-TEXT-OF-${id}`, comments: opts.commentsData ?? [{ id: 'c1', comment_text: 'made-up comment', user: { id: 9, username: 'QA' }, date: '1000' }] };
   w.afterRead = opts.afterRead ?? null; w.onMutation = null;
   w.attachments = opts.attachments ?? {}; w.links = opts.links ?? {}; w.replies = opts.replies ?? {}; w.guarded = []; w.tries = null; w.breaks = null; w.beforeAnswer = null;
@@ -124,7 +124,7 @@ export async function fakeWorld(statuses = {}, opts = {}) {
         const d = guard({ tool_name: tool('clickup_update_task'), tool_input: input }, expect, seen);
         if (!d.allow) { calls.push({ tool: 'clickup_update_task', input, error: d.reason }); continue; }
         seen += 1; w.mutations.push(input); w.onMutation?.(input);
-        if (!opts.updateDoesNothing && input.status !== opts.refuse && tasks[input.task_id]) tasks[input.task_id].status = input.status;
+        if (!opts.updateDoesNothing && !w.stuck && input.status !== opts.refuse && tasks[input.task_id]) tasks[input.task_id].status = input.status;
         calls.push({ tool: 'clickup_update_task', input, data: { id: input.task_id, status: input.status } });
       }
     }

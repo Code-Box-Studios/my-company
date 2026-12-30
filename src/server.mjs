@@ -21,7 +21,7 @@ import { officesOf, officesOfTicket, addCompany, addRepoOffice, renameOffice, re
 import { FILES } from './handoff.mjs';
 import { papersOf } from './papers.mjs';
 import { room } from './capacity.mjs';
-import { LANDING } from './asks.mjs';
+import { HANDOVER, LANDING } from './asks.mjs';
 import { isFull } from './solver.mjs';
 import * as realChat from './chat.mjs';
 import { INSTRUCTIONS_MAX } from './briefs.mjs';
@@ -277,9 +277,9 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
       const item = typeof body.id === 'string' ? findDoor(store.get(), body.id) : null;
       if (!item || item.answer) refuse(400, 'that is not waiting at the door');
       if (item.ask?.box === 'note' && body.choice == null) refuse(400, 'press one of the buttons, or send it as a question');
-      if (LANDING.has(item.kind)) {
-        const t = store.get().tickets?.[item.ticket]; const pressed = (item.ask?.options ?? []).find((o) => o?.label === body.choice);
-        if (t?.land?.card !== item.id) { poke(); refuse(409, 'What this was about has changed. The company asks you again in a moment.'); }
+      if (LANDING.has(item.kind) || HANDOVER.has(item.kind)) {
+        const t = store.get().tickets?.[item.ticket]; const about = LANDING.has(item.kind) ? t?.land : t?.qa; const pressed = (item.ask?.options ?? []).find((o) => o?.label === body.choice);
+        if (about?.card !== item.id) { poke(); refuse(409, 'What this was about has changed. The company asks you again in a moment.'); }
         if (t.stage !== 'built' || t.team != null) refuse(409, 'The bots are working on it now.');
         if (pressed?.words === true && !(typeof body.text === 'string' && body.text.trim())) refuse(400, 'Write what has to change');
       }
