@@ -150,7 +150,8 @@ picture, and the files that say which packages are installed. So does one that t
 Solving makes two folders with the packages in them. On a btrfs disk that needs about 200 MB of the room for small
 files, which `df` does not show, and up to 340 MB when the packages of `development` were not installed yet. When there is less, the Development Claude does
 not begin: a card says "Your disk is full" with the command to run, and it starts by itself once there is room. This shows the room
-(`Metadata`: `total` less `used`, less the `GlobalReserve`), and the second command makes more of it:
+(`Metadata`: `total` less `used`, less the `GlobalReserve`). The second command makes more of it out of the room that
+deleted files left behind, so delete at least 10 GB first when the disk is full:
 
 ```sh
 btrfs filesystem df /home

@@ -240,5 +240,5 @@ test('a ticket whose conflicts are being solved says how many, who does it, and 
 });
 test('a merge that waits for room on the disk says so, with the command beside the words', () => {
   const l = landWords({ stage: 'built', land: { state: 'ask', card: 'd1', full: true } }); assert.deepEqual([l.short, l.card], ['waits for disk room', 'd1']); assert.match(l.line, /starts by itself/);
-  const w = answerWays({ kind: 'conflict', blocking: true, choices: ['Try again'], ask: { v: 3, type: 'room', need: 'x', lines: ['y'], run: 'sudo x', options: [{ label: 'Try again', means: 'z' }], box: 'note' } }); assert.deepEqual([w.word, w.run], ['Make room', 'sudo x']); assert.equal(answerWays({ kind: 'conflict', blocking: true, choices: ['A'], ask: { v: 3, type: 'choose', need: 'x', options: [] } }).run, undefined);
+  const w = answerWays({ kind: 'conflict', blocking: true, choices: ['Try again'], ask: { v: 3, type: 'room', need: 'x', lines: ['y'], run: 'sudo x', first: 'Delete.', options: [{ label: 'Try again', means: 'z' }], box: 'note' } }); assert.deepEqual([w.word, w.run, w.first], ['Make room', 'sudo x', 'Delete.']); assert.equal(answerWays({ kind: 'conflict', blocking: true, choices: ['A'], ask: { v: 3, type: 'choose', need: 'x', options: [] } }).run, undefined);
 });

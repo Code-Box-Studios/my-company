@@ -118,5 +118,6 @@ test('too little room, and he presses before there is any: he is told the same a
   const v = await clash([good()], { waits: true }); v.free = 1; await v.build(); v.free = 1e12; v.later(1); await v.press(MINE); assert.equal(v.t().land.state, 'mine', 'his answer counts, also when there is room by then'); assert.equal(jobs(v).length, 0);
 });
 test('a card about the disk from before it had its own form is written anew', async () => {
-  const w = await clash([good()], { waits: true }); w.free = 1; await w.build(); await w.store.update((st) => { delete st.tickets.t1.land.solve.full; const d = st.door.find((x) => x.id === st.tickets.t1.land.card); delete d.ask.full; d.ask.need = 'This conflicts with development in 1 file. Who merges it?'; }); await w.rest(); assert.match(w.card().ask.need, FULL); assert.equal(w.cards().length, 1);
+  const w = await clash([good()], { waits: true }); w.free = 1; await w.build(); await w.store.update((st) => { delete st.tickets.t1.land.solve.full; const d = st.door.find((x) => x.id === st.tickets.t1.land.card); delete d.ask.full; d.ask.run = 'sudo x'; d.ask.need = 'This conflicts with development in 1 file. Who merges it?'; }); await w.rest(); assert.match(w.card().ask.need, FULL); assert.equal(w.cards().length, 1);
+  await w.store.update((st) => { st.door.find((x) => x.id === st.tickets.t1.land.card).ask.run = 'sudo x'; }); const { id } = w.card(); await w.rest(); assert.notEqual(w.card().id, id, 'and one with a command that says nothing of what has to be deleted first'); assert.equal(w.card().ask.run, undefined);
 });

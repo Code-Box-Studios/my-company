@@ -77,7 +77,7 @@ export function createDoor({ el, app }) {
     if (ways.run) { // a command that only JB can run
       const row = document.createElement('div'); row.className = 'torun'; const cmd = document.createElement('code'); cmd.className = 'cmd'; cmd.textContent = ways.run;
       const copy = document.createElement('button'); copy.type = 'button'; copy.textContent = 'Copy'; copy.setAttribute('aria-label', 'Copy the command'); copy.addEventListener('click', async (e) => { e.stopPropagation(); try { await navigator.clipboard.writeText(ways.run); copy.textContent = 'Copied'; } catch { copy.textContent = 'Select it'; } setTimeout(() => { copy.textContent = 'Copy'; }, 2000); });
-      const how = document.createElement('div'); how.className = 'help'; how.textContent = 'Run this in a terminal. It asks for your password and can take some minutes.'; row.append(cmd, copy); node.append(how, row);
+      const how = document.createElement('div'); how.className = 'help'; how.textContent = `${ways.first ? `${ways.first} Then run` : 'Run'} this in a terminal. It asks for your password and can take some minutes.`; row.append(cmd, copy); node.append(how, row);
     }
     const info = document.createElement('div'); info.className = 'info'; info.hidden = !d.blocking; // the ways to answer stay above it
     if (ways.options?.length) {

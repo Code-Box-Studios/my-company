@@ -271,7 +271,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     if (l.state === 'done' || !due) return 'wait';
     if (l.state === 'ask') { const card = find(store.get(), l.card); if (!card) return anew(t); if (card.answer) return answered(t, card);
       if (solver && card.kind === 'solved' && card.ask?.of?.policy !== solver.policyOf(repoOf(t))) return anew(t);
-      if (solver && card.kind === 'conflict' && (!card.ask?.of?.solver || (isFull(l.solve) && !card.ask.full))) return anew(t); // from before there was a bot for it, or before a full disk had its own card
+      if (solver && card.kind === 'conflict' && (!card.ask?.of?.solver || (isFull(l.solve) && (!card.ask.full || (card.ask.run && !card.ask.first))))) return anew(t); // from before there was a bot for it, or before a full disk had its own card
       if (solver && card.ask?.full && await solver.roomy(t, () => where(t))) { await patch(id, l.gen, (x, st, y) => { if (y.card !== card.id || find(st, card.id)?.answer) return; away(st, x, 'there is room on the disk now', now()); solver.told(y, null, { anew: true }); }); return 'again'; } }
     if (l.state === 'look') return look(t); if (l.state === 'go') return go(t); if (l.state === 'end') return finish(t);
     if (readAt() > (l.readAt ?? 0)) return recheck(t); if (l.state !== 'solve') return 'wait'; return solver && l.solve ? solver.step(t, () => where(tk(id))) : anew(t);

@@ -8,8 +8,10 @@ import path from 'node:path';
 const MB = 1024 ** 2;
 const EACH = 1024;      // what one entry takes, both rounded up: about 750 bytes were measured
 const LEAVE = 64 * MB;  // stays free for everything else on the disk
-export const ROOM = 'sudo btrfs balance start -dusage=75,limit=10 /home'; // what JB runs to make room
-export const HOW = ` "df" does not show this. In a terminal this makes room: ${ROOM}`;
+export const ROOM = 'sudo btrfs balance start -dusage=75,limit=10 /home'; // it turns room that files left behind into room for small files. On a disk that is really full it finds nothing to turn
+export const FIRST = 'First delete at least 10 GB you do not need, and empty the trash.';
+export const HOW = ` "df" does not show this. ${FIRST} Then run this in a terminal: ${ROOM}`;
+export const SMALL = / "df" does not show this\.[\s\S]*$/; // the advice at the end of a reason that is about small files, also as it was worded before
 export const PACKAGES = 70_000; // entries in the packages of a big frontend, for a repository nothing was installed for yet
 
 // dir: a folder that is there. → bytes | null when the disk has no such limit, or does not say

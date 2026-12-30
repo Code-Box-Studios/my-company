@@ -1,7 +1,7 @@
 // What JB is asked at his door, as a card that stands on its own: what is needed from him, why, what each answer
 // does, and which one is recommended. A bot writes the card for its own question; the company writes it for
 // everything else. Nothing here reads a file or changes the state.
-import { HOW, ROOM } from './disk.mjs';
+import { FIRST, ROOM, SMALL } from './disk.mjs';
 
 const text = (v, max) => { const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : ''; return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
 
@@ -186,8 +186,8 @@ export function landCard(kind, { of = null, problems = [], conflicts = [], gain 
   if (kind === 'conflict') {
     const facts = (...say) => [...before, ...problems, ...say.filter(Boolean), checked, 'Nothing was sent.']; const again = (means, o = {}) => ({ label: 'Try again', means, act: 'differently', ...o }); const n = conflicts.length;
     // No room on the disk is no question of who merges: the Development Claude does, and the company starts it by itself.
-    if (full) return card('room', 'Your disk is full. The Development Claude cannot start on this merge yet.', facts(`It solves the ${n === 1 ? 'conflict' : `${n} conflicts`} itself, and starts by itself once there is room. You only make the room.`, why.replace(HOW, '.').replace(/\.\.$/, '.')),
-      [again('The company looks at the disk right away. It also does so by itself, twice a minute.'), mine, back], null, '', { ...more, full: true, ...(why.endsWith(HOW) ? { run: ROOM } : {}) });
+    if (full) return card('room', 'Your disk is full. The Development Claude cannot start on this merge yet.', facts(`It solves the ${n === 1 ? 'conflict' : `${n} conflicts`} itself, and starts by itself once there is room. You only free the disk.`, why.replace(SMALL, '')),
+      [again('The company looks at the disk right away. It also does so by itself, twice a minute.'), mine, back], null, '', { ...more, full: true, ...(SMALL.test(why) ? { run: ROOM, first: FIRST } : {}) });
     if (retry) return card('choose', 'The Development Claude did not get this merge done. How does it go on?', facts(`It conflicts with development in ${some(n, 'file')}.`, why), [again('The Development Claude starts on it once more. You can tell it what to do differently.', { words: 'may' }), mine, back], 'Try again', 'a line from you on what to do differently helps most.', more);
     return card('choose', `This one is yours to merge. It conflicts with development in ${some(n, 'file')}, in a way the bots do not solve.`, facts(why), [mine, back], MERGE_MINE, 'what is right here cannot be read from the files.', more);
   }

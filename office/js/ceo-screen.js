@@ -58,7 +58,7 @@ function cardWays(d) {
     ...(drop ? [{ label: 'Drop the ticket', choice: 'Drop it', withText, title: drop.means || '' }] : [])];
   // The files of a solved card stand in its papers, each with how it was solved.
   const lines = Array.isArray(a.lines) ? a.lines.filter((l) => typeof l === 'string' && l) : []; const files = Array.isArray(a.files) ? a.files.filter((f) => typeof f === 'string') : [];
-  return { word: ASKS[a.type] ?? 'Answer', why: lines.length ? '' : a.why || '', ...(lines.length ? { lines } : {}), ...(typeof a.run === 'string' && a.run ? { run: a.run } : {}), ...(files.length && d.kind !== 'solved' ? { files, filesTitle: { conflict: 'Files in conflict', 'merge-question': 'Files in conflict' }[d.kind] ?? 'Changed files', filesCount: Math.max(files.length, Number(a.count) || 0) } : {}), options, help: '', box, buttons };
+  return { word: ASKS[a.type] ?? 'Answer', why: lines.length ? '' : a.why || '', ...(lines.length ? { lines } : {}), ...(typeof a.run === 'string' && a.run ? { run: a.run, first: typeof a.first === 'string' ? a.first : '' } : {}), ...(files.length && d.kind !== 'solved' ? { files, filesTitle: { conflict: 'Files in conflict', 'merge-question': 'Files in conflict' }[d.kind] ?? 'Changed files', filesCount: Math.max(files.length, Number(a.count) || 0) } : {}), options, help: '', box, buttons };
 }
 // Where JB can ask about a card before he decides it (asks): in the box that is there, whose words go along with a button,
 // or in one of its own when that box belongs to one button only. Enter sends in the box a "Send" stands under.
