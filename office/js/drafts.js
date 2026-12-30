@@ -18,7 +18,8 @@ export function createDrafts(store) {
     get, set, waysOf,
     // first: it is the first way of its card, so it also takes what was written on a card without ways, and what this card
     // had before each way kept its own.
-    ofCard(d, way = null, first = false) { for (const left of [next(d, way), ...(first && way ? [at(d), next(d)] : [])]) if (!get(at(d, way)) && left && get(left)) { set(at(d, way), get(left)); set(left, ''); } return get(at(d, way)); },
+    ofCard(d, way = null, first = false) { for (const left of [next(d, way), ...(first && way ? [next(d)] : [])]) if (!get(at(d, way)) && left && get(left)) { set(at(d, way), get(left)); set(left, ''); }
+      if (first && way && get(at(d))) { set(at(d, way), both(get(at(d)), get(at(d, way)))); set(at(d), ''); } return get(at(d, way)); },
     draftOf: (d, way = null) => get(at(d, way)),
     setCard: (d, text, way = null) => set(at(d, way), text),
     cardGone(d) { for (const way of waysOf(d)) { const text = get(at(d, way)); set(at(d, way), ''); const left = next(d, way); if (left) set(left, both(get(left), text)); } },

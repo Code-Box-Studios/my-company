@@ -36,4 +36,5 @@ test('a card with two ways that take words keeps a reply for each of them', () =
 test('a reply kept before each way had its own goes to the first way of its card, and is not left where nobody sees it', () => {
   const store = shelf(); store.setItem('office-drafts', JSON.stringify({ 'door:d1': 'make it smaller' })); const a = createDrafts(store); const d = { id: 'd1', ticket: 't1', bot: 'senior-1' }; assert.equal(a.ofCard(d, 'Send it back', true), 'make it smaller'); assert.deepEqual(a.waysOf(d), ['Send it back']);
   assert.deepEqual(createDrafts(store).waysOf(d), ['Send it back'], 'also after the page was loaded again'); a.setCard(d, ''); assert.equal(a.ofCard(d, 'Send it back', true), 'make it smaller');
+  const two = shelf(); two.setItem('office-drafts', JSON.stringify({ 'door:d1': 'the old one', 'door:d1#Send it back': 'the newer one' })); const b = createDrafts(two); assert.equal(b.ofCard(d, 'Send it back', true), 'the old one\nthe newer one'); assert.deepEqual(b.waysOf(d), ['Send it back'], 'nothing is left where he does not see it');
 });

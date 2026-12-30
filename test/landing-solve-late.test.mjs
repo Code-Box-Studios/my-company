@@ -105,6 +105,6 @@ test('an answer that was followed is history once the files change; what he said
   const { prompt } = jobs(w)[3]; assert.match(prompt, past); assert.match(prompt, /What JB said about this merge\n[\s\S]*Keep both lines\./); assert.ok(prompt.split('My answer: Ours').length === 2, 'once');
 });
 test('what he said is kept when it was saved in the form before this one', async () => {
-  const w = await clash([good(), good()]); await w.store.update((st) => { st.tickets.t1.land.solve.said = ['You asked: "Which name stays?" My answer: Ours', 'Keep the blue line.']; delete st.tickets.t1.land.solve.past; }); await w.again(plays({ solve: [good()] })); await w.press(AGAIN, 'And the red one.');
-  const { prompt } = jobs(w).at(-1); assert.match(prompt, past); assert.match(prompt, /What JB said about this merge\n[\s\S]*Keep the blue line\.[\s\S]*And the red one\./); assert.ok(prompt.indexOf('My answer: Ours') > prompt.indexOf('earlier state of the two sides'), 'the old answer is history: it is not known which files it was about');
+  const w = await clash([good(), good()]); await w.store.update((st) => { st.tickets.t1.land.solve.said = ['You asked: "Which name stays?" My answer: Ours', 'You asked: "May the bar go?" Keep it.', 'Keep the blue line.']; delete st.tickets.t1.land.solve.past; }); await w.again(plays({ solve: [good()] })); await w.press(AGAIN, 'And the red one.');
+  const { prompt } = jobs(w).at(-1); assert.match(prompt, past); assert.match(prompt, /What JB said about this merge\n[\s\S]*May the bar go\?" Keep it\.[\s\S]*Keep the blue line\.[\s\S]*And the red one\./); assert.ok(prompt.indexOf('My answer: Ours') > prompt.indexOf('earlier state of the two sides'), 'the old answer is history: it is not known which files it was about');
 });

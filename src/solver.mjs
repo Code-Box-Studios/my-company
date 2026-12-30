@@ -21,7 +21,7 @@ const rows = (v, key) => (Array.isArray(v) ? v : []).slice(0, 400).map((x) => ({
 // What JB said on a merge. Before 860c99e it was saved as plain text: his instructions count on, and an answer to a question is
 // history, because nobody knows any more which files it was about.
 function saidOn(s) {
-  const all = s?.said ?? []; const old = all.filter((x) => typeof x === 'string'); const asked = (x) => x.startsWith('You asked: "');
+  const all = s?.said ?? []; const old = all.filter((x) => typeof x === 'string'); const asked = (x) => /^You asked: "[\s\S]*" My answer: /.test(x);
   return { said: [...old.filter((x) => !asked(x)).map((text) => ({ text, asked: false })), ...all.filter((x) => typeof x !== 'string')], past: [...(s?.past ?? []), ...old.filter(asked)] };
 }
 const wordsOf = (answer) => [answer?.choice ? `${answer.choice}.` : '', answer?.text ?? ''].filter(Boolean).join(' ');
