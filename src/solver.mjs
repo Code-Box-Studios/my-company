@@ -18,6 +18,12 @@ export const SOLVER = 'dev-branch';
 const TRIES = 3; const SOON = 60_000; const ANSWER_MAX = 64 * 1024;
 const clean = (v, max) => { const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : ''; return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
 const rows = (v, key) => (Array.isArray(v) ? v : []).slice(0, 400).map((x) => ({ file: path.posix.normalize(typeof x?.file === 'string' && x.file ? x.file : '.'), [key]: clean(x?.[key], 600) })).filter((x) => x.file !== '.');
+// What JB said on a merge. Before 860c99e it was saved as plain text: his instructions count on, and an answer to a question is
+// history, because nobody knows any more which files it was about.
+function saidOn(s) {
+  const all = s?.said ?? []; const old = all.filter((x) => typeof x === 'string'); const asked = (x) => x.startsWith('You asked: "');
+  return { said: [...old.filter((x) => !asked(x)).map((text) => ({ text, asked: false })), ...all.filter((x) => typeof x !== 'string')], past: [...(s?.past ?? []), ...old.filter(asked)] };
+}
 const wordsOf = (answer) => [answer?.choice ? `${answer.choice}.` : '', answer?.text ?? ''].filter(Boolean).join(' ');
 
 // The bot's result file. → { question, ask } | { summary, files: [{ file, how }], extra: [{ file, why }] } | null
@@ -78,8 +84,8 @@ export function createSolver({ cfg, store, dispatcher, merge, work, dir, ask, no
     await store.update((st) => {
       const x = st.tickets[t.id]?.land; if (x?.gen !== l.gen) return;
       // An answer to a bot's question was about the two sides as they were. Once they are others it is history.
-      const said = s?.said ?? []; const old = still ? [] : said.filter((y) => y.asked).map((y) => y.text);
-      const fresh = { id: crypto.randomUUID(), round: s?.round ?? 0, development, tip, print: v.sides, files: v.conflicts, types: v.types.filter((y) => y.type.startsWith('CONFLICT')).map((y) => `${y.type}: ${y.paths.join(', ')}`), attempt: null, session: null, said: said.filter((y) => still || !y.asked), past: [...(s?.past ?? []), ...old].slice(-20), wrong: s?.stale ? s.wrong : [] };
+      const { said, past } = saidOn(s); const old = still ? [] : said.filter((y) => y.asked).map((y) => y.text);
+      const fresh = { id: crypto.randomUUID(), round: s?.round ?? 0, development, tip, print: v.sides, files: v.conflicts, types: v.types.filter((y) => y.type.startsWith('CONFLICT')).map((y) => `${y.type}: ${y.paths.join(', ')}`), attempt: null, session: null, said: said.filter((y) => still || !y.asked), past: [...past, ...old].slice(-20), wrong: s?.stale ? s.wrong : [] };
       Object.assign(x, { state: 'solve', card: null, solution: null, why: null, nextAt: null, solve: same ? { ...x.solve, want: null } : { ...fresh, tries: 0, fails: 0, report: null, checks: null, want: null, spare: null, gaveUp: null } });
     });
     emit({ type: 'ticket', id: t.id }); return { go: true };
@@ -104,7 +110,7 @@ export function createSolver({ cfg, store, dispatcher, merge, work, dir, ask, no
   // JB's words on a card of this merge. question: what he was asked, when a bot asked him. The next round looks whether
   // the two sides are still the ones he was asked about, before a bot reads his answer.
   function told(l, answer, { question = null, anew = false } = {}) {
-    const s = l.solve; const words = question ? `You asked: "${question}" My answer: ${wordsOf(answer)}` : answer?.text; if (words) s.said = [...s.said, { text: words, asked: Boolean(question) }].slice(-20);
+    const s = l.solve; const words = question ? `You asked: "${question}" My answer: ${wordsOf(answer)}` : answer?.text; const had = saidOn(s); s.past = had.past; s.said = [...had.said, ...(words ? [{ text: words, asked: Boolean(question) }] : [])].slice(-20);
     if (anew) { if (s.checks?.list.some((c) => c.ok === false) && !current(l, l.seen)) s.stale = true; Object.assign(s, { round: s.round + 1, tries: 0, fails: 0, wrong: [], spare: null, gaveUp: null, want: null, checks: null }); l.solution = null; }
     Object.assign(l, { state: 'look', card: null, approved: null, why: null, nextAt: null });
   }
@@ -129,7 +135,7 @@ export function createSolver({ cfg, store, dispatcher, merge, work, dir, ask, no
       },
       prompt: ({ attempt, messages, preamble, nickname }) => solveBrief({
         code: t.code, title: t.title, ticketText: clean20(t.text), repoName: repo.name, conflicts: s.files, types: s.types, development: s.development, tip: s.tip, run: repo.run, preamble, nickname, messages,
-        result: result(attempt), said: [...(t.instructions?.text ? [t.instructions.text] : []), ...s.said.map((x) => x.text)], past: s.past, wrong: s.wrong, checks: checksOf(repo).map((c) => c.name),
+        result: result(attempt), said: [...(t.instructions?.text ? [t.instructions.text] : []), ...saidOn(s).said.map((x) => x.text)], past: saidOn(s).past, wrong: s.wrong, checks: checksOf(repo).map((c) => c.name),
       }),
       onSession: (session, attempt) => change(t, id, (l) => { if (l.solve.attempt !== attempt) return false; l.solve.session = { id: session, live: true }; }),
     });

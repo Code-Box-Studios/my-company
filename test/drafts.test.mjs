@@ -33,3 +33,7 @@ test('a card with two ways that take words keeps a reply for each of them', () =
   const f = { ...d, id: 'd4', raisedAt: 3 }; assert.equal(a.refused(e, 'more', [f], again, () => undefined), null, 'the card that took its place has no such way'); assert.equal(a.ofCard(f, back), ''); assert.equal(a.ofCard({ ...f, id: 'd5' }, again), 'more');
   const g = createDrafts(shelf()); g.setCard(d, 'my answer'); g.cardGone(d); assert.equal(g.ofCard(e, back), ''); assert.equal(g.ofCard(e, again, true), 'my answer', 'words of a card without ways go to the first way');
 });
+test('a reply kept before each way had its own goes to the first way of its card, and is not left where nobody sees it', () => {
+  const store = shelf(); store.setItem('office-drafts', JSON.stringify({ 'door:d1': 'make it smaller' })); const a = createDrafts(store); const d = { id: 'd1', ticket: 't1', bot: 'senior-1' }; assert.equal(a.ofCard(d, 'Send it back', true), 'make it smaller'); assert.deepEqual(a.waysOf(d), ['Send it back']);
+  assert.deepEqual(createDrafts(store).waysOf(d), ['Send it back'], 'also after the page was loaded again'); a.setCard(d, ''); assert.equal(a.ofCard(d, 'Send it back', true), 'make it smaller');
+});
