@@ -12,6 +12,7 @@ const light = (req) => LIGHT.has(req.kind) || (req.kind === 'turn' && req.turn?.
 
 export function createAdmission({ store, readPc, floors, now = Date.now, ready = () => true }) {
   const active = new Map(); // attempt → { req, at }: the processes of this Dispatcher run
+  let sealed = false; const STOPPING = 'the company is stopping';
   let isReady = ready;
 
   // One decision at a time.
@@ -31,6 +32,7 @@ export function createAdmission({ store, readPc, floors, now = Date.now, ready =
   const no = (why) => ({ ok: false, busy: true, why });
 
   function refusal(req, st, pc) {
+    if (sealed) return STOPPING;
     if (!isReady()) return 'the Dispatcher is still starting';
     const waiting = req.ticket ? st.tickets[req.ticket]?.waiting : null;
     if (waiting?.hold) return `the ticket is on hold: ${waiting.hold}`;
@@ -65,11 +67,14 @@ export function createAdmission({ store, readPc, floors, now = Date.now, ready =
     return { ok: true, attempt, release: () => { active.delete(attempt); } };
   });
 
+  // Asked again right before a process is started: the company may have begun to stop since the gate let it through.
+  const open = () => { if (sealed) throw Object.assign(new Error(STOPPING), { busy: true }); };
+
   async function startNow(req, spawn) {
     const r = await admit(req);
     if (!r.ok) return r;
     try {
-      const handle = await spawn(r.attempt); // the process exists when spawn returns
+      open(); const handle = await spawn(r.attempt); // the process exists when spawn returns
       return { ok: true, attempt: r.attempt, handle, release: r.release };
     } catch (e) {
       r.release();
@@ -77,7 +82,7 @@ export function createAdmission({ store, readPc, floors, now = Date.now, ready =
         delete st.attempts[r.attempt];
         if (req.ticket && st.tickets[req.ticket]?.turn?.attempt === r.attempt) st.tickets[req.ticket].turn = null;
       });
-      return { ok: false, why: String(e?.message ?? e) };
+      return { ok: false, ...(e?.busy ? { busy: true } : {}), why: String(e?.message ?? e) };
     }
   }
 
@@ -98,5 +103,7 @@ export function createAdmission({ store, readPc, floors, now = Date.now, ready =
     }),
     active: () => [...active.entries()].map(([attempt, a]) => ({ ...a.req, attempt })),
     setReady: (fn) => { isReady = fn; },
+    // The company stops: from here on nothing starts any more.
+    seal: () => { sealed = true; }, open,
   };
 }

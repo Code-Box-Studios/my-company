@@ -20,8 +20,8 @@ export function createProof({ stateDir, now = Date.now }) {
   const proofOf = (id, work) => { const dir = dirOf(id, work); if (!dir) return null; try { return JSON.parse(fs.readFileSync(path.join(dir, 'proof.json'), 'utf8')); } catch { return null; } };
 
   // facts: readFacts of the ticket as it stands now (visible). Made once for a commit: a later turn changes nothing in
-  // it, except that a commit nobody had checked gets its check.
-  function keepProof(t, facts = {}) {
+  // it, except that a commit nobody had checked gets its check. evidence: as in readFacts; its pictures are the company's own.
+  function keepProof(t, facts = {}, evidence = undefined) {
     const g = worktreeGit(t.worktree, ['log', '-1', '--format=%H %ct']); const [work, ct] = g.ok ? g.out.split(' ') : []; const dir = dirOf(t.id, work); if (!dir) return null;
     const there = proofOf(t.id, work); if (there && there.check !== 'missing') return there;
     const from = ticketDir(t.worktree, t.code); const read = (name, max = 400_000) => readCapped(t.worktree, path.join(from, name), max);
@@ -31,10 +31,11 @@ export function createProof({ stateDir, now = Date.now }) {
     fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 }); for (const n of fs.readdirSync(path.dirname(dir))) if (n.endsWith('.new')) rmNoFollow(path.join(path.dirname(dir), n)); // what a stop left half done
     const fresh = `${dir}.${crypto.randomUUID()}.new`; fs.mkdirSync(path.join(fresh, 'pictures'), { recursive: true, mode: 0o700 });
     const names = []; let size = 0; const shots = path.join(from, FILES.pictures); let list = []; if (insideWorktree(t.worktree, shots)) try { list = fs.readdirSync(shots).filter((n) => PICTURE.test(n)).sort(); } catch { /* it took none */ }
+    if (evidence !== undefined) list = (evidence?.sheets ?? []).map((s) => path.basename(s.file)).filter((n) => PICTURE.test(n)); const at = evidence?.sheets.length ? path.dirname(evidence.sheets[0].file) : shots;
     for (const n of list) {
       if (names.length === MOST || size > ALL) break; let fd = null;
       try {
-        fd = fs.openSync(path.join(shots, n), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); const st = fs.fstatSync(fd); if (!st.isFile() || st.size > BYTES || st.mtimeMs < Number(ct) * 1000 + 1000) continue; // git keeps whole seconds
+        fd = fs.openSync(path.join(at, n), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); const st = fs.fstatSync(fd); if (!st.isFile() || st.size > BYTES || (evidence === undefined && st.mtimeMs < Number(ct) * 1000 + 1000)) continue; // git keeps whole seconds
         fs.writeFileSync(path.join(fresh, 'pictures', n), fs.readFileSync(fd), { mode: 0o600 }); names.push(n); size += st.size;
       } catch { /* a link, or gone */ } finally { if (fd != null) fs.closeSync(fd); }
     }

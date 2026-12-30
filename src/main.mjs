@@ -32,6 +32,9 @@ import { createWork } from './work.mjs';
 import { createProof } from './proof.mjs';
 import { createLanding, doubted } from './landing.mjs';
 import { createReview } from './review.mjs';
+import { createPictures } from './pictures.mjs';
+import { modulesAt } from './git.mjs';
+import { worktreeGit } from './gitrun.mjs';
 
 const TICK_MS = 3000;
 const LIMITS_MS = 10 * 60_000;
@@ -169,8 +172,11 @@ export async function realParts(given) {
     forRepo: (name) => { const repo = (cfg.repos ?? []).find((r) => r.name === name); return repo ? memOf(repo) : null; },
   };
 
+  // The screenshots of a double check, for the repositories whose settings name the tool for it.
+  const pictures = (cfg.repos ?? []).some((r) => r.pictures) ? createPictures({ cfg, headOf: (wt) => { const r = worktreeGit(wt, ['rev-parse', 'HEAD']); return r.ok ? r.out : null; }, modulesOf: (repo, head) => modulesAt(repo, head, cfg.stateDir), readPc, log: (e) => console.error(e?.stack ?? e) }) : null;
+
   return {
-    cfg, store, admission, runner, clickup, memory, home, readPc, setup, blockers, lists,
+    cfg, store, admission, runner, clickup, memory, home, readPc, setup, blockers, lists, pictures,
     hand: ({ offices }) => handSessions({ offices, home }),
     // What JB tracks in Hubstaff: asked of the app on this PC, read only.
     makeTracking: (onChange) => createHubstaff({ onChange }).get,
@@ -207,7 +213,7 @@ export async function startCompany(parts, { log = () => {} } = {}) {
   };
   const poke = () => { if (stopped || soon) return; soon = setTimeout(() => { soon = null; tick(); }, 50); };
 
-  const dispatcher = createDispatcher({ cfg, store, admission, runner, clickup, ...(git ? { git } : {}), memory, poke, log, blockers, ...(parts.sandboxed ? { sandboxed: parts.sandboxed } : {}), stopAttempt, ...(parts.context ? { context: parts.context } : {}), ...(parts.fetch ? { fetch: parts.fetch } : {}) });
+  const dispatcher = createDispatcher({ cfg, store, admission, runner, clickup, ...(git ? { git } : {}), memory, poke, log, blockers, pictures: parts.pictures ?? null, ...(parts.sandboxed ? { sandboxed: parts.sandboxed } : {}), stopAttempt, ...(parts.context ? { context: parts.context } : {}), ...(parts.fetch ? { fetch: parts.fetch } : {}) });
   // A finished ticket: what it changes, JB's word, and the way to GitHub. Only for a repository with "land" in the settings.
   const merge = createMerge({ stateDir: cfg.stateDir }); const work = createWork(merge); const proof = createProof({ stateDir: cfg.stateDir });
   const dir = createMergeDir({ cfg, merge, ...(parts.sandboxed ? { sandboxed: parts.sandboxed } : {}) }); // where the Development Claude solves conflicts
@@ -246,10 +252,11 @@ export async function startCompany(parts, { log = () => {} } = {}) {
   async function stop() {
     if (stopped) return;
     stopped = true;
+    dispatcher.seal(); // before anything is waited for: what is on its way to a start gives up
     for (const t of timers) { clearInterval(t); clearTimeout(t); }
     clearTimeout(listenTimer); nextListenAt = null;
     clearTimeout(soon);
-    await landing.stop(); // a write that is on its way is heard first
+    await Promise.all([landing.stop(), dispatcher.drain()]); // a write that is on its way is heard first
     // What this Dispatcher started ends with it: a bot nobody writes down the end of must not go on working.
     await Promise.all(Object.keys(store.get().attempts ?? {}).map((id) => Promise.resolve(stopAttempt(id)).catch(() => {})));
     server.closeAllConnections?.();

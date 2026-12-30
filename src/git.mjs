@@ -82,6 +82,12 @@ export function depsKey(repo, trusted, depFiles, install, modules = []) {
   return h.digest('hex');
 }
 
+// The packages of a commit, when they are installed already: the node_modules folder of the cache, or null.
+export function modulesAt(repoCfg, commit, stateDir) {
+  const { depFiles, install, modules } = repoCfg.setup; const cache = path.join(depsDir(stateDir, repoCfg.name), depsKey(repoCfg.path, commit, depFiles, install, modules));
+  return fs.existsSync(path.join(cache, 'installed.json')) ? path.join(cache, 'node_modules') : null;
+}
+
 export function countEntries(dir) {
   let n = 0;
   const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { n += 1; if (e.isDirectory()) walk(path.join(d, e.name)); } };

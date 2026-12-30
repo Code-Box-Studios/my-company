@@ -212,3 +212,24 @@ package's `package.json` to `depFiles`:
 ```json
 "setup": { "modules": ["packages/ui/node_modules"], "depFiles": ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/ui/package.json"] }
 ```
+
+## 9. Screenshots of a finished change
+
+A TA/QA has no browser that works inside its limits. So the company takes the screenshots itself, with the tool of your
+`double-check-and-show` skill. Name its folder in the config file, for each repository with pages to look at:
+
+```json
+"pictures": { "tool": "~/.claude/skills/double-check-and-show" }
+```
+
+The TA/QA writes the scenes with made-up data and asks. The company then starts the app of exactly that commit in a
+closed box: no network, none of your files, at most 6 GB of memory, and nothing is left on the disk but the pictures.
+They are on the card of the finished ticket. A picture a bot drew or copied itself does not count.
+
+It needs: `bubblewrap`, a systemd user session (every desktop login has one), the browser that Playwright keeps in
+`~/.cache/ms-playwright`, Node.js as `/usr/bin/node`, and the packages of the commit in the company's own cache. It
+installs nothing for a picture. When something is missing, or the PC has no room for it, the TA/QA says so and you are
+asked whether the ticket finishes without screenshots. Up to 8 runs are taken in one check, a few minutes each.
+
+A repository without a page that can be opened, such as a package of components, gets no `pictures`. Then the check
+works as before. Start the company again after a change of the config file.

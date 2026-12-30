@@ -87,3 +87,8 @@ test('every step but the chat is told how to work without waste, and nothing els
     assert.ok(!/run (all|every) (the )?(checks?|tests?) again|run the (whole|full) suite again/i.test(b), s);
   }
 });
+test('the double check asks the company for its pictures, is told why there are none, or takes them itself as before', () => {
+  const plain = brief('double-check', ctx); assert.match(plain, /start the app, open the changed screens/); assert.match(plain, /Pictures go to/); assert.equal(brief('double-check', { ...ctx, shoot: null }), plain);
+  const b = brief('double-check', { ...ctx, shoot: { guide: '/skill/scenes.md', example: '/skill/example-scenes.mjs' } }); for (const words of ['/skill/scenes.md', '/skill/example-scenes.mjs', 'preview/scenes.mjs', 'preview/take.mjs', '1 to 8 scenes', 'Do not start the app or a browser yourself', 'noPictures']) assert.ok(b.includes(words), words); assert.doesNotMatch(b, /start the app, open the changed screens|Pictures go to/); assert.match(b, /An issue is something/);
+  const none = brief('double-check', { ...ctx, shoot: { why: 'the tool is not there' } }); assert.match(none, /cannot now: the tool is not there/); assert.doesNotMatch(none, /take\.mjs|start the app, open the changed screens/);
+});

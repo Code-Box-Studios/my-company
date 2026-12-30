@@ -104,8 +104,10 @@ function picturesNewerThanHead(worktree, dir) {
 // that wrote the files is being finalized with an ok receipt; `proven` is the ticket's recorded attempts.
 // taken: what JB decided himself: { pictures: <head>, plan: <planSha>, work: <head> }, each for that very plan or commit,
 // and noPictures: true, which is for the ticket: it finishes without screenshots.
+// evidence: given where the company takes the pictures itself (src/pictures.mjs): what its record has for this commit, or null.
+// Then only that counts. An image in the worktree can be from anyone.
 export function readFacts(worktree, code, opts = {}) {
-  const { step, attempt, proven = {}, headAtStart, planShaAtStart, base, uiGlobs = [], startedAt, taken = {} } = opts;
+  const { step, attempt, proven = {}, headAtStart, planShaAtStart, base, uiGlobs = [], startedAt, taken = {}, evidence } = opts;
   const dir = ticketDir(worktree, code);
   const read = (name) => safeRead(worktree, path.join(dir, name));
   const fromAttempt = (a, recorded) => typeof a === 'string' && a.length > 0 && (a === attempt || a === recorded);
@@ -139,7 +141,7 @@ export function readFacts(worktree, code, opts = {}) {
     clean: status === '',
     review, check, workTaken,
     visible: changedSince(worktree, base).some((f) => globs.some((g) => g.test(f))),
-    pictures: taken.noPictures === true || (Boolean(head) && taken.pictures === head) || workTaken || picturesNewerThanHead(worktree, path.join(dir, FILES.pictures)),
+    pictures: taken.noPictures === true || (Boolean(head) && taken.pictures === head) || workTaken || (evidence === undefined ? picturesNewerThanHead(worktree, path.join(dir, FILES.pictures)) : Boolean(evidence)),
     // Why the TA/QA took no pictures, when it said so with its verdict; and how many points each verdict lists.
     noPictures: check && typeof cv?.noPictures === 'string' ? cv.noPictures.trim().slice(0, 500) : '',
     planPoints: Array.isArray(pv?.points) ? pv.points.length : 0, checkPoints: Array.isArray(cv?.points) ? cv.points.length : 0,

@@ -63,7 +63,7 @@ function treeMap(worktree) {
 const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
 export function createDispatcher({ cfg, store, admission, runner, clickup, git = realGit, now = Date.now, memory = null,
-  sandboxed = realSandboxed, stopAttempt = realStopAttempt, poke = null, log = () => {}, blockers = () => [], context = realContext, fetch = globalThis.fetch, proof = createProof({ stateDir: cfg.stateDir, now }) }) {
+  sandboxed = realSandboxed, stopAttempt = realStopAttempt, poke = null, log = () => {}, blockers = () => [], context = realContext, fetch = globalThis.fetch, proof = createProof({ stateDir: cfg.stateDir, now }), pictures = null }) {
   let ready = false;
   admission.setReady(() => ready);
 
@@ -516,6 +516,22 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
 
   // ---------- one step ----------
 
+  // Every CLI is started here. The company may have begun to stop since the gate let the turn through: then it is not.
+  const launch = (o) => { admission.open(); return runner.startTurn(o); };
+
+  // ---------- the screenshots the company takes itself (src/pictures.mjs) ----------
+
+  const pictured = (t) => Boolean(pictures && repoOf(t)?.pictures);
+  // Which pictures count for the commit the ticket is at: { attempt, head, sheets } | null. attempt: the turn that is being ended.
+  const shotsFor = (t, attempt = null) => pictures.evidence({ worktree: t.worktree, code: t.code, attempt, head: git.head(t.worktree), shots: t.shots ?? null });
+  // For the brief of a double check: the guide, or why there can be none now. null: the TA/QA is told as before.
+  function shootOf(t, repo, waived) {
+    if (!pictured(t) || waived) return null; const r = pictures.ready(repo);
+    return r.ok ? { guide: path.join(repo.pictures.tool, 'scenes.md'), example: path.join(repo.pictures.tool, 'example-scenes.mjs') } : { why: r.why };
+  }
+  // What no ticket stands on any more is not kept.
+  const sweepShots = () => { if (pictures) try { const st = store.get(); pictures.sweep(new Set([...Object.keys(st.attempts ?? {}), ...Object.values(st.tickets).filter((t) => t.stage !== 'dropped').flatMap((t) => [t.shots?.attempt, t.turn?.attempt])].filter(Boolean))); } catch (e) { log(e); } };
+
   function ctxOf(t, repo) {
     return {
       worktree: t.worktree, memoryDir: memory?.dir(repo) ?? path.join(cfg.stateDir, 'no-memory'), skillsDir: cfg.skillsDir,
@@ -527,7 +543,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   // `dir` is the folder the bot works in. `project` says that it is a ticket's worktree, where a command can change
   // files too: those are found by looking at the tree (a seat has no project to look at).
   // `askedModel` is the model the turn was started with, as JB chose it ("opus"); null when the engine decides.
-  function wire(turn, { b, attempt, step, gate, ticket = null, code = null, dir = null, project = false, askedModel = null, card = null, job: solve = null, onSession, onEnd }) {
+  function wire(turn, { b, attempt, step, gate, ticket = null, code = null, dir = null, project = false, askedModel = null, card = null, job: solve = null, shots = null, onSession, onEnd }) {
     // `code` is the ticket's code. `edits` is what the bot is coding: the last five changes that happened.
     const feed = { bot: b.id, ticket, code, step, attempt, startedAt: now(), say: '', think: '', thinking: false, acts: [], refused: [], notes: [], edits: [], model: null, spoke: false, events: 0 };
     const cur = { turn, ticket, attempt, step, feed, card, solve, injected: [] }; // card: the one at the door this turn answers on. solve: the job it is
@@ -557,6 +573,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     };
 
     turn.on((e) => {
+      if (e.kind !== 'end') shots?.open(); // it has the heavy lock and works: from now on it can ask for pictures
       // What an edit would write, and how each call ended, stay in here: only a change that happened goes out.
       if (e.kind === 'code') { if (e.applied) happened(e); else if (e.id != null) asked.set(e.id, e); return; }
       if (e.kind === 'result') {
@@ -583,6 +600,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     });
     handled = turn.done.then((res) => {
       const writing = (async () => {
+        try { await shots?.close(); } catch (err) { log(err); } // no picture is taken for a turn that is over
         const release = await gate; release();
         await Promise.all(named); // a turn has ended only when the conversation it was in is written down
         try { look(); } catch (err) { log(err); } // before the Dispatcher's own commit takes the changes out of the tree
@@ -640,20 +658,25 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         jb = { answer: present.answer, words: wordsFor(st, t.id, { ...at, attempt, skip: present.id, had: resume ? sess.had ?? [] : [] }) };
         if (x.turn?.attempt === attempt) x.turn.words = [...jb.words.map((w) => w.id), ...(present.id ? [present.id] : [])];
       });
+      const waived = Boolean(tk(t.id)?.noPictures) || (Boolean(headAtStart) && t.taken?.pictures === headAtStart); const shoot = step === 'double-check' ? shootOf(t, repo, waived) : null;
       const prompt = brief(step, {
         code: t.code, title: as.title, ticketText: as.text, worktree: wt, repoName: repo.name, memoryPreamble: memory?.preamble(repo) ?? '', attempt, planSha: planShaAtStart, head: headAtStart, base: t.base,
         round: step === 'revise-plan' ? t.rounds?.plan : step === 'correct' ? t.rounds?.code : t.rounds?.check, reworkNote: step === 'plan' ? t.reworkNote : null, reworkBy: t.reworkBy ?? null, run: repo.run, role,
         answer: jb.answer, words: jb.words, question: t.question ?? null, answered: Boolean(t.answered), messages: messages.map((m) => m.text), nickname: nameOf(store.get(), b.id), clickupDir, instructions: as.instructions?.text ?? null,
         moved: t.moved ?? null, ahead: aheadOf(t), others: others(t).map((r) => ({ name: r.name, about: r.about ?? null })), mayGo: mayGo(t).length > 0, placed: t.placed ?? null,
-        again: judges && resume ? { changed: changedIn(sess.inputs, inputs) } : null, before, cut: Boolean(t.cut) && !due, lastTry: t.failures && !due ? t.lastTry ?? null : null, noPictures: Boolean(tk(t.id)?.noPictures) || (Boolean(headAtStart) && t.taken?.pictures === headAtStart),
+        again: judges && resume ? { changed: changedIn(sess.inputs, inputs) } : null, before, cut: Boolean(t.cut) && !due, lastTry: t.failures && !due ? t.lastTry ?? null : null, noPictures: waived, shoot,
       });
-      const turn = runner.startTurn({
-        bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', ctx: ctxOf(t, repo), cwd: wt, prompt, attempt, sessionId, resume, model: s.model, effort: s.effort,
-        minutes: cfg.limits.minutes, usd: cfg.limits.usd, logFile: path.join(cfg.stateDir, 'logs', t.code, `${attempt}.jsonl`),
-        ...(step === 'double-check' ? { lock: cfg.heavyLock } : {}), step, ticket: t.id,
-      });
+      let shots = null; let turn;
+      try {
+        if (shoot?.guide) { admission.open(); shots = pictures.begin({ worktree: wt, code: t.code, repo, head: headAtStart, attempt }); }
+        turn = launch({
+          bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', ctx: ctxOf(t, repo), cwd: wt, prompt, attempt, sessionId, resume, model: s.model, effort: s.effort,
+          minutes: cfg.limits.minutes, usd: cfg.limits.usd, logFile: path.join(cfg.stateDir, 'logs', t.code, `${attempt}.jsonl`),
+          ...(step === 'double-check' ? { lock: cfg.heavyLock } : {}), step, ticket: t.id,
+        });
+      } catch (e) { await shots?.close(); throw e; }
       wire(turn, {
-        b, attempt, step, gate, ticket: t.id, code: t.code, dir: wt, project: true, askedModel: s.model ?? null,
+        b, attempt, step, gate, ticket: t.id, code: t.code, dir: wt, project: true, askedModel: s.model ?? null, shots,
         // What a conversation has had goes with it: the one that was resumed, or the one that got its id before the start.
         onSession: (id) => patch(t.id, (x) => { const was = x.sessions?.[role]; const same = resume || was?.id === id; x.sessions = { ...x.sessions, [role]: { ...(same ? was : { about, inputs }), id, live: true, had: (same ? was?.had : null) ?? [], attempt } }; }),
         onEnd: (res) => { ended.set(attempt, res); },
@@ -694,7 +717,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   }
 
   const aheadOf = (t) => { const r = t.base ? worktreeGit(t.worktree, ['rev-list', '--count', '--no-merges', `${t.base}..HEAD`]) : null; return r?.ok ? Number(r.out) || 0 : 0; };
-  const factsOf = (t, more = {}) => readFacts(t.worktree, t.code, { proven: t.attempts ?? {}, base: t.base, uiGlobs: repoOf(t)?.uiGlobs ?? [], headAtStart: t.base, taken: { ...t.taken, noPictures: Boolean(t.noPictures) }, ...more });
+  const factsOf = (t, more = {}) => readFacts(t.worktree, t.code, { proven: t.attempts ?? {}, base: t.base, uiGlobs: repoOf(t)?.uiGlobs ?? [], headAtStart: t.base, taken: { ...t.taken, noPictures: Boolean(t.noPictures) }, ...(pictured(t) && !('evidence' in more) ? { evidence: shotsFor(t) } : {}), ...more });
   // What a review or a check looks at in the worktree, now.
   const seenIn = (t) => ({ head: git.head(t.worktree), planSha: sha(path.join(ticketDir(t.worktree, t.code), FILES.plan)), tree: treePrint(t.worktree), snapshot: snapshotOf(t) });
 
@@ -727,7 +750,9 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       const s = own(x); if (!s || !(end?.ok || end?.spoke)) return;
       s.had = [...new Set([...(s.had ?? []), ...(t.turn.words ?? []), ...(st.chat ?? []).filter((m) => m.attempt === a && m.state === 'acked').map((m) => m.id)])];
     };
-    const cutOff = (x, st) => { unsend(st, a, false); heard(x, st, res); }; // not the bot's failure, so not a try of its messages
+    // Pictures the turn asked for count only when its verdict is taken. Those of an earlier turn do not come back then.
+    const shot = step === 'double-check' && pictured(t); const reshot = shot && pictures.asked(a);
+    const cutOff = (x, st) => { unsend(st, a, false); heard(x, st, res); if (reshot) x.shots = null; }; // not the bot's failure, so not a try of its messages
 
     if (!rec?.receipt) {
       if (!res) {
@@ -788,7 +813,9 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       }
       clear(wt, t.code, 'commitMsg');
     }
-    let facts = factsOf(t, { step, attempt: good ? a : undefined, headAtStart: t.turn.headAtStart, planShaAtStart: t.turn.planShaAtStart, startedAt: t.turn.startedAt });
+    // Asked once, and used for all that follows: where the ticket goes, and what it stands on from now on.
+    const shown = shot ? shotsFor(t, a) : undefined;
+    let facts = factsOf(t, { ...(shot ? { evidence: shown } : {}), step, attempt: good ? a : undefined, headAtStart: t.turn.headAtStart, planShaAtStart: t.turn.planShaAtStart, startedAt: t.turn.startedAt });
     const told = facts.result?.summary ?? ''; const view = { ok: receipt.ok && receipt.result !== 'none', error: receipt.error ?? (receipt.result === 'none' ? 'the bot left no result file' : null) };
     const plans = ['plan', 'revise-plan'].includes(step); const standing = !plans ? t.standing ?? null : facts.result?.built && facts.planSha && facts.head !== t.base && aheadOf(t) ? facts.planSha : null;
     let move = nextMove({ ...t, step, standing }, facts, repo, view); // whether a TA/QA reviews is the repository's setting
@@ -797,7 +824,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     // newer than any review, so the ticket is placed again by what is really there.
     if (good && AFTER_CODE.has(step) && (facts.headMoved || (t.turn.treeAtStart != null && treePrint(wt) !== t.turn.treeAtStart))) {
       if (facts.changed) commitStray(t, `changes made during the ${step} step of ${t.code}`);
-      facts = factsOf(t);
+      facts = factsOf(t, shot ? { evidence: shown?.head === git.head(wt) ? shown : null } : {});
       const at = placeTicket(facts, t, repo);
       move = at === 'finish' ? { finish: true } : { step: at, rounds: { plan: 0, code: 0, check: 0, ...t.rounds }, asks: 0, returnTo: null };
     }
@@ -809,6 +836,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const common = (x, st) => {
       spent(x, receipt);
       if (proof) x.attempts = { ...x.attempts, ...proof };
+      if (shot && proof?.check) x.shots = shown ? { attempt: shown.attempt, head: shown.head } : null; else if (reshot) x.shots = null;
       if (proof?.check) x.checked = { attempt: a, summary: told.slice(0, 4000) }; // the words of this verdict, for the proof of its commit
       if (proof && own(x)) own(x).inputs = judged; // from this verdict on, the results in the conversation are about these
       x.cut = receipt.error === 'timeout';
@@ -845,6 +873,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
 
   // ---------- the finish ----------
 
+  const keepProof = (t) => { const evidence = pictured(t) ? shotsFor(t) : undefined; return proof.keepProof(t, factsOf(t, evidence === undefined ? {} : { evidence }), evidence); };
   const tipOf = (t) => { try { return t?.worktree ? git.head(t.worktree) : null; } catch { return null; } };
   // Inside a state update: the bots are done with it. Where the company merges, JB is asked next (src/landing.mjs).
   function built(st, x, tip) { Object.assign(x, { stage: 'built', team: null, step: null, pending: null, returning: null, why: null }); if (landOf(cfg, x)) landed(st, x, tip, now()); }
@@ -854,7 +883,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     if (onHold(t.id)) return 'wait';
     if (!moved.ok) return moved.busy ? pend(t.id, 'the move to dev review', moved.why) : toDoor(t, 'status', `the work is done, but the status could not be moved to dev review: ${moved.why}`, { choices: ['Try again', 'I moved it myself', 'Drop it'] });
     record('status', { ticket: t.id, to: 'dev review', moved: moved.moved, left: moved.left });
-    try { proof.keepProof(t, factsOf(t)); } catch (e) { log(e); } const tip = tipOf(t);
+    try { keepProof(t); } catch (e) { log(e); } sweepShots(); const tip = tipOf(t);
     await patch(t.id, (x, st) => { x.builtAt = now(); built(st, x, tip); });
     emit({ type: 'ticket', id: t.id });
     return 'wait';
@@ -1078,7 +1107,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         if (b.engine === 'claude' && !resume) st.seats = { ...st.seats, [botId]: { id: sessionId, live: false } };
         take(st, ids, attempt, {});
       });
-      const turn = runner.startTurn({
+      const turn = launch({
         bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', cwd: dir, attempt, sessionId, resume, model: s.model, effort: s.effort,
         ctx: { worktree: dir, memoryDir: none, skillsDir: cfg.skillsDir, repoGit: path.join(dir, '.git'), tools: cfg.tools, home: os.homedir(), engineHome: path.join(cfg.stateDir, 'codex-home') },
         prompt: seatBrief({ bot: b, messages: messages.map((m) => m.text), nickname: nameOf(store.get(), botId), work: workOf(b) }),
@@ -1156,15 +1185,15 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     try {
       await store.update((st) => { const wait = (st.chat ?? []).filter((m) => m.to === botId && m.ticket == null && m.state === 'waiting' && (m.solve === solve || !ofJob(st, m))).sort((x, y) => x.at - y.at); ids = wait.map((m) => m.id); take(st, ids, attempt, { solve }); if (st.attempts[attempt]) st.attempts[attempt].messages = ids; });
       if (s.stopped) { await store.update((st) => { unsend(st, attempt, false); }); await dropSlot(o); return CUT; }
-      turn = runner.startTurn({
+      turn = launch({
         bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', cwd: dir, attempt, sessionId: resume ? session.id : b.engine === 'claude' ? crypto.randomUUID() : null, resume, model: own.model, effort: own.effort,
         ctx: { worktree: dir, memoryDir: (repo && memory?.dir(repo)) ?? path.join(cfg.stateDir, 'no-memory'), skillsDir: cfg.skillsDir, repoGit: path.join(dir, '.git'), tools: cfg.tools, home: os.homedir(), engineHome: path.join(cfg.stateDir, 'codex-home') },
         prompt: prompt({ attempt, messages: msgs().filter((m) => ids.includes(m.id)).map((m) => m.text), preamble: (repo && memory?.preamble(repo)) ?? '', nickname: nameOf(store.get(), botId) }),
         minutes: cfg.limits.minutes, usd: cfg.limits.usd, logFile: path.join(cfg.stateDir, 'logs', code ?? 'jobs', `${attempt}.jsonl`), step, ticket,
       });
     } catch (e) {
-      let failed = []; await store.update((st) => { failed = unsend(st, attempt, true); }); await dropSlot(o); for (const m of failed) await chatFailed(m);
-      return { ok: false, busy: false, why: String(e?.message ?? e) };
+      let failed = []; await store.update((st) => { failed = unsend(st, attempt, !e?.busy); }); await dropSlot(o); for (const m of failed) await chatFailed(m);
+      return { ok: false, busy: Boolean(e?.busy), why: String(e?.message ?? e) };
     }
     wire(turn, {
       b, attempt, step, gate: Promise.resolve(release), ticket, code, dir, project: true, askedModel: own.model ?? null, job: solve, onSession: (id) => onSession(id, attempt),
@@ -1235,7 +1264,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     const r = await admission.start({ kind: 'chat', bot: b.id, worktree: dir, messages: [] }, async (attempt) => {
       await store.update((st) => { mine = null; const d = (st.door ?? []).find((x) => x.id === id); if (!d || d.answer) return; for (const m of d.talk ?? []) if (m.state === 'waiting') Object.assign(m, { state: 'asked', attempt, by: b.id }); mine = structuredClone(d.talk ?? []); });
       if (!mine) throw new Error('the card is answered');
-      const turn = runner.startTurn({
+      const turn = launch({
         bot: b, kind: b.engine === 'codex' ? 'taqa' : 'reader', cwd: dir, attempt, sessionId, resume: false, model: s.model, effort: 'low',
         ctx: { worktree: dir, memoryDir: none, skillsDir: cfg.skillsDir, repoGit: path.join(dir, '.git'), tools: cfg.tools, home: os.homedir(), engineHome: path.join(cfg.stateDir, 'codex-home') },
         prompt: cardBrief({ bot: b, nickname: nameOf(store.get(), b.id), card: item, talk: mine, papers, ticket: t?.code ? { code: t.code, title: t.title, text: clip(t.text, 20_000), instructions: t.instructions?.text ?? null, repo: t.repo } : null }),
@@ -1381,7 +1410,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
         if (a.receipt && a.kind === 'turn' && t?.turn?.attempt === id) return; // it had ended: finalizing runs again on the first tick
         if (a.receipt && a.kind === 'job') return; // the one who gave the job reads it, and takes it away
         delete st.attempts[id];
-        if (t?.turn?.attempt === id) t.turn = null; // cut off: nothing counts, and the step runs again
+        if (t?.turn?.attempt === id) { t.turn = null; if (pictures?.asked(id)) t.shots = null; } // cut off: nothing counts, and the step runs again
       });
     }
     // A ticket that a team works on keeps that team: one that started before the company kept teams gets it now.
@@ -1427,14 +1456,18 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     await store.update((st) => { for (const t of Object.values(st.tickets)) if (t.turn && !st.attempts[t.turn.attempt]) t.turn = null; });
     // A snapshot that the last stop left displaced is put back, whatever ClickUp does.
     for (const t of Object.values(store.get().tickets)) if (OPEN.includes(t.stage) && t.worktree && t.contextSwap) await settle(t);
-    ready = true;
+    sweepShots(); ready = true;
     emit({ type: 'ready' });
   }
 
   return {
     tick, recover, ready: () => ready, queue, unqueue, move, homeOf, ask, instruct, pause, hold, rework, replace, release,
     // The proof of a finished ticket whose files are still there, for one that was built before proofs were kept.
-    prove: (id) => { const t = tk(id); if (!t?.worktree || t.team != null || t.turn) return null; try { return proof.keepProof(t, factsOf(t)); } catch (e) { log(e); return null; } },
+    prove: (id) => { const t = tk(id); if (!t?.worktree || t.team != null || t.turn) return null; try { return keepProof(t); } catch (e) { log(e); return null; } },
+    // The pictures that count for a ticket, [{ id, file }], or undefined where the company takes none.
+    sheets: (id) => { const t = tk(id); if (!t?.worktree || !t.code || !pictured(t)) return undefined; try { return shotsFor(t)?.sheets ?? []; } catch (e) { log(e); return []; } },
+    // The company stops. seal: at once, nothing starts any more, no CLI and no picture. drain: what takes pictures now is ended.
+    seal: () => { pictures?.seal(); admission.seal(); }, drain: async () => { await pictures?.drain(); },
     // for chat (src/chat.mjs)
     nudge, seat, inject, stopBot, bringBack, takeOver, giveBack,
     // for the merges (src/solver.mjs)

@@ -138,7 +138,10 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
   }
 
   const picturesDir = (id) => { const t = store.get().tickets?.[id]; return t?.worktree && t.code ? path.join(t.worktree, '.superpowers', 'company', t.code, FILES.pictures) : null; };
+  // Where the company takes the pictures itself, its own record says which there are.
+  const taken = (id) => dispatcher.sheets?.(id)?.map((s) => ({ file: path.basename(s.file), full: s.file }));
   function pictures(id) {
+    const own = taken(id); if (own) return own.filter((s) => PICTURE.test(s.file)).flatMap((s) => { try { const st = fs.lstatSync(s.full); return st.isFile() ? [{ file: s.file, size: st.size, at: st.mtimeMs }] : []; } catch { return []; } });
     const dir = picturesDir(id); if (!dir) return [];
     let names = []; try { names = fs.readdirSync(dir); } catch { return []; }
     return names.filter((n) => PICTURE.test(n)).sort().flatMap((file) => { try { const st = fs.lstatSync(path.join(dir, file)); return st.isFile() ? [{ file, size: st.size, at: st.mtimeMs }] : []; } catch { return []; } });
@@ -402,7 +405,7 @@ ${cmd ? `<p>To open it from a terminal on this PC:</p><pre>${esc(cmd)}</pre>` : 
       if (pathname === '/api/ticket/picture') {
         const id = idOf(q); const name = String(q.get('file') ?? '');
         if (!PICTURE.test(name)) refuse(400, 'that is not the name of a picture');
-        const dir = picturesDir(id); const full = dir ? path.join(dir, name) : null;
+        const own = taken(id); const dir = picturesDir(id); const full = own ? own.find((s) => s.file === name)?.full ?? null : dir ? path.join(dir, name) : null;
         let st = null; try { st = full ? fs.lstatSync(full) : null; } catch { st = null; }
         if (!st?.isFile() || st.size > 20_000_000) refuse(404, 'there is no such picture');
         return send(res, 200, fs.readFileSync(full), { 'content-type': TYPES[path.extname(name).toLowerCase()] });

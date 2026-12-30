@@ -64,3 +64,8 @@ test('what a repository is, in a few words, and the folders of its packages', ()
   for (const about of [1, '', 'a\nb', 'x'.repeat(301)]) assert.throws(() => at({ about }), /config: repo a: about/);
   for (const m of ['packages/ui', '/x/node_modules', '../x/node_modules', 'a/../../node_modules', 'node_modules', '', 1]) assert.throws(() => at({ setup: { modules: [m] } }), /config: repo a: setup.modules/, String(m)); assert.throws(() => at({ setup: { modules: 'x' } }), /setup.modules/);
 });
+test('the tool for the screenshots is a folder, and any other form stops the start', () => {
+  const load = (pictures) => { const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'company-config-')), 'c.json'); fs.writeFileSync(f, JSON.stringify({ repos: [{ name: 'r', path: '/r', worktreeDir: '/w', ...(pictures === undefined ? {} : { pictures }) }] })); try { return loadConfig(f).repos[0].pictures; } finally { fs.rmSync(path.dirname(f), { recursive: true }); } };
+  assert.equal(load(undefined), null); assert.equal(load(null), null); assert.deepEqual(load({ tool: '~/skill/' }), { tool: path.join(os.homedir(), 'skill/') }); assert.deepEqual(load({ tool: '/a/../b' }), { tool: '/b' });
+  for (const bad of [true, 'x', [], {}, { tool: '' }, { tool: 'relative' }, { tool: 7 }, { tool: '/x', more: 1 }]) assert.throws(() => load(bad), /pictures must be/, JSON.stringify(bad));
+});

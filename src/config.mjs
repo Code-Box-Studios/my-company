@@ -43,8 +43,11 @@ function repo(entry, i) {
   const about = entry.about ?? null; if (about !== null && !(typeof about === 'string' && about.trim() && about.length <= 300 && !/[\r\n]/.test(about))) throw new Error(`${at}: about must be one line of at most 300 characters`);
   // modules: the node_modules folders of the packages in a workspace, beside the one at the top.
   const modules = setup.modules ?? []; if (!Array.isArray(modules) || !modules.every((m) => typeof m === 'string' && /^[^/].*\/node_modules$/.test(m) && !m.split('/').includes('..'))) throw new Error(`${at}: setup.modules must be a list of folders such as packages/ui/node_modules`);
+  // pictures: the company takes the screenshots of a double check itself, with this tool. Without it the TA/QA is told to.
+  const pictures = entry.pictures ?? null; const tool = pictures && typeof pictures === 'object' && !Array.isArray(pictures) && Object.keys(pictures).join() === 'tool' ? expand(pictures.tool) : null;
+  if (pictures !== null && !(typeof tool === 'string' && path.isAbsolute(tool))) throw new Error(`${at}: pictures must be { "tool": the folder of the double-check-and-show skill }`);
   return {
-    ...REPO_DEFAULTS, ...entry, about,
+    ...REPO_DEFAULTS, ...entry, about, pictures: pictures && { tool: path.normalize(tool) },
     path: expand(entry.path), worktreeDir: expand(entry.worktreeDir),
     setup: { ...SETUP_DEFAULTS, ...setup, env: { ...SETUP_DEFAULTS.env, ...(setup.env ?? {}), from: from && path.posix.normalize(from) } },
     run: { ...RUN_DEFAULTS, ...(entry.run ?? {}) },

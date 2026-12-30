@@ -277,7 +277,7 @@ JB connects Claude and Codex to whatever a bot needs. Each bot gets only what it
 | Ticket listener | ClickUp, read |
 | Senior | Nothing outside the worktree in phase 1: the ticket text is in its brief and the Dispatcher makes the status moves. From phase 2: GitHub read, plus opening and editing its own pull request, and preview page publishing |
 | Junior | Nothing outside the worktree |
-| TA/QA | Nothing outside the worktree: the ticket text is in its brief. A local browser inside its sandbox for screenshots |
+| TA/QA | Nothing outside the worktree: the ticket text is in its brief. It asks the company for screenshots, which takes them in a box of its own |
 | Branch engineers | Git in their merge worktree. The QA branch engineer also has ClickUp, write, for `deployed on qa` |
 | PR checker | GitHub, read: pull requests, review threads, checks |
 
@@ -543,3 +543,4 @@ JB has not confirmed any of these:
 - **JB can end a disagreement himself (2026-12-29).** "Keep the Senior's plan" and "Accept the work as it is" count for exactly that plan and that commit. A rework starts without them.
 - **A kept ticket that leaves the ClickUp list (2026-12-29)** is read by itself, at most every six hours and two in a round, so that a ticket closed between two reads still frees its bots.
 - **Finished work can always be taken (2026-12-29).** A question that comes out of the double check has one more answer than the bot gave it: "Accept the work as it is", after which no further check runs.
+- **The company takes the screenshots (2026-12-30).** JB: "lets also solve the screenshot problem". A browser does not start inside the limits of a TA/QA, and its limits stay as they are. The TA/QA writes scenes with made-up data and asks through a file in the ticket's folder. The company runs JB's own tool on the commit that is checked, in a box without network, without JB's files and with a fixed amount of memory, and lays the pictures back. What counts is the company's record in its state folder: bound to the commit, to the version of the scenes file and to the turn whose verdict was taken. An image in the worktree counts for nothing. A turn that asked again and got none does not finish on older pictures. (Plan `2026-12-30-pictures.md`.)

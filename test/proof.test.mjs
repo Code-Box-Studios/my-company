@@ -45,3 +45,7 @@ test('a summary of another turn is nobody\'s proof', (t) => {
   const w = rig(t); w.verdict(); w.put('double-check.json', { result: 'blocked', summary: 'The retry stopped.' }); w.t.checked = { attempt: 'a0', summary: 'of an older check' }; assert.deepEqual([w.p.keepProof(w.t, {}).check, w.p.proofOf('t1', w.head()).summary], ['clean', '']);
   w.commit(); w.verdict({ verdict: 'issues', attempt: 'never taken', points: ['not taken'] }); const p = w.p.keepProof({ ...w.t, taken: { work: w.head() } }, {}); assert.deepEqual([p.check, p.points, p.summary], ['accepted', [], '']);
 });
+test('the company\'s own pictures: only what its record names, whatever lies in the worktree', (t) => {
+  const w = rig(t); w.verdict({}); w.shot('mine.png'); const dir = path.join(w.wt, '..', 'record'); fs.mkdirSync(dir); fs.writeFileSync(path.join(dir, 'one.png'), 'sheet'); fs.writeFileSync(path.join(dir, 'other.png'), 'x'); fs.utimesSync(path.join(dir, 'one.png'), 1, 1);
+  const p = w.p.keepProof(w.t, { visible: true }, { attempt: 'a', head: 'h', sheets: [{ id: 'one', file: path.join(dir, 'one.png') }] }); assert.deepEqual([p.pictures, p.names], ['taken', ['one.png']]); w.commit(); w.verdict({}); w.shot('mine.png'); assert.deepEqual(w.p.keepProof(w.t, { visible: true }, null).names, []);
+});
