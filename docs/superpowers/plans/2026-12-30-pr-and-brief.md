@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-Version 5, after Codex's review of v4 (`.superpowers/pr-and-brief/codex-plan-review.md`): JB decides about the one second in which a pull request can show somebody else's commit, a task's whole line of parents is read before a write, a comment is recognised by its exact words, and one rule says when a ticket is with QA. Version 4, after the review of v3: what is published is exactly the commit JB approved, every write is let through by itself, a comment that may be there is never sent twice, the team stays until the ticket is with QA, the Senior cannot change a file, and the whole family of a ticket is read. Version 3: the ticket's Senior writes the texts, in the conversation it has about the ticket. Version 1 had the Senior in a new conversation, version 2 the Development Claude.
+Version 6, after Codex's review of v5 (`.superpowers/pr-and-brief/codex-plan-review.md`): a brief JB posted himself is looked for on every page and once more right before posting, and the closed statuses of a task's own list count from the first read on. Version 5, after the review of v4: JB decides about the one second in which a pull request can show somebody else's commit, a task's whole line of parents is read before a write, a comment is recognised by its exact words, and one rule says when a ticket is with QA. Version 4, after the review of v3: what is published is exactly the commit JB approved, every write is let through by itself, a comment that may be there is never sent twice, the team stays until the ticket is with QA, the Senior cannot change a file, and the whole family of a ticket is read. Version 3: the ticket's Senior writes the texts, in the conversation it has about the ticket. Version 1 had the Senior in a new conversation, version 2 the Development Claude.
 
 **Goal:** After a ticket is in `development`, the company opens its pull request into `main`, posts the QA brief on ClickUp and sets `ready for qa`, without anybody asking for it.
 
@@ -65,13 +65,14 @@ Version 5, after Codex's review of v4 (`.superpowers/pr-and-brief/codex-plan-rev
 `ticket.qa`, made when the landing has ended the ticket:
 
 ```
-qa = { id, tip, follow, state, tries, attempt, session, said: [], wrong: [], why, nextAt, card,
+qa = { id, tip, follow, state, tries, attempt, session, words: [], wrong: [], why, nextAt, card,
        at: { url, repo, slug, branch },           // where it is published, as the settings said when `qa` was made. Later settings do not change it
-       tasks: [{ id, name, status, own, line }], // the ticket first, then its subtasks at every level; line: its parents up to the ticket
+       tasks: [{ id, name, status, closed, own, line }], // the ticket first, then its subtasks at every level; line: its parents up to the ticket
        labels: [], pr: { number, url } | null,
        draft: { title, labels, body, briefs: { [taskId]: text } } | null,
        writing: { what: 'pr' | 'brief' | 'status', task, at, text } | null,   // text: the comment as it was sent
-       posted: { [taskId]: { comment, at } }, moved: [{ id, name, from, to }], left: [{ id, name, status, why }],
+       posted: { [taskId]: { comment, at } }, said: { [commentId]: 'brief' | 'other' },   // said: JB's answers to "Is this the QA brief?"
+       moved: [{ id, name, from, to }], left: [{ id, name, status, why }],
        doneAt }
 state: 'read' → 'write' → 'open' → 'post' → 'move' → 'done';  'ask' (a card is open);  'mine' (JB does it himself)
 ```
@@ -120,11 +121,13 @@ state: 'read' → 'write' → 'open' → 'post' → 'move' → 'done';  'ask' (a
   - `bare(text) → string` and `isSame(text, comment) → boolean` in `src/draft.mjs`: `bare(text) === bare(comment)`, nothing less. ClickUp gives a comment back as plain text: a link is only its words, headings, stars, list signs and numbers are gone, and mentions stand at the end. `bare` takes exactly these off, and the white space. Measured on 48 comments of JB's own past sessions, as they were posted and as they were read later: 45 are the same, among them every brief with its mentions in the last line. The three others have a mention in front or in the middle, or were changed later. The company's own comments name people only in the last line.
   - `isBrief(comment, { slug, pr }) → 'yes' | 'maybe' | 'no'` for a comment in the form it is read in. `yes`: `New Feature/Enhancement` and `QA manual testing steps` each stand on a line of their own, in this order, with words after each, and a first line `PR: <name>#<number>` names this pull request or, while there is none, is not there. `maybe`: some of these and not all, or another number. `no`: none.
   - `findComment(taskId, { text, since, by }, forTicket) → { ok, id | null, whole }`: looks through the comments page by page back to `since` (`moreComments`); `whole: false` when a page did not come.
-  - `family(ticketId, clickup, me) → { ok, tasks: [{ id, name, status, own, line }], whole }` in `src/status.mjs`: the ticket and its subtasks at every level, whatever status each has. It reads level by level with `clickup.tasks()`, six a run, each id once. `whole: false` with 60 tasks read and more to read, or with one that could not be read.
+  - `commentsSince(taskId, { since, by }, forTicket) → { ok, comments, whole }`: every comment of that account since then, newest first, page after page (`moreComments`) until one is older. `whole: false` when the comments or a page did not come: then nobody knows what is there. `findComment` is this with `isSame`.
+  - `clickup.tasks(ids, forTicket, { statuses: true })` asks for `expand_statuses` too, so each task comes with the closed statuses of its own list.
+  - `family(ticketId, clickup, me) → { ok, tasks: [{ id, name, status, closed, own, line }], whole }` in `src/status.mjs`: the ticket and its subtasks at every level, whatever status each has. It reads level by level with `clickup.tasks()`, six a run, each id once. `whole: false` with 60 tasks read and more to read, or with one that could not be read.
   - `mayWrite(id, { line, repo, clickup, me }) → { ok, task } | { ok: false, why, busy? }`. `line`: the ids from the task's parent up to the ticket, as `family` found them. The task and everything in `line` are read now. Yes when the task is JB's and on a list of the settings; when each one's parent is the next one of `line`; and when the ticket at its end is JB's, on a list of this very repository (`repo.lists`), and not at `qa failed`. One that could not be read is no yes, and no no: it waits.
   - `toQa(task, clickup, forTicket) → { ok, moved: {from,to} | null, left: why | null } | { ok: false, busy?, why }`: one task as it was read just before, and read again after.
   - `withQa(status, closed) → boolean` in `src/status.mjs`: one of `MERGED`, or one of the closed statuses of the task's own list, in any letter case. It is the only answer to "is this with QA, or past it": `toQa` leaves such a task, `needsQa` does not ask for a brief, the handover is done when the ticket is so, and `mayGo` frees the team by it.
-  - `needsQa(task) → boolean`: `own`, and not `withQa`.
+  - `needsQa(task) → boolean`: `own`, and not `withQa(task.status, task.closed)`.
 
 - [ ] **Step 1: Failing tests.**
   - The run of `comment()` is held to a list with one call: `clickup_create_comment` with exactly `{ entity_type: 'task', entity_id, comment_text }`. The guard is `src/hooks/read-guard.mjs`, which lets each listed call through once and nothing else. A test asks it with another task, a changed letter, `notify_all`, `assignee`, `reply_to_id`, `workspace_id` and a second time: all refused.
@@ -203,7 +206,7 @@ What each state does, one step a round:
 
 | State | Does | Goes on when |
 |---|---|---|
-| read | `standing`, `family`, `labels`, `find`. The ticket must be JB's and on a list of its repository. A brief JB posted himself counts: his own comment on that very task, newer than the merge, for which `isBrief` says `yes`. At `maybe` he is asked (`qa-question`: "Is this the QA brief of <task>?", with the comment's words), and nothing is posted on that task before he has answered | the family is whole. Nothing to open, post or move → done |
+| read | `standing`, `family`, `labels`, `find`, and `ownBrief` for each task of `needsQa`. The ticket must be JB's and on a list of its repository | the family is whole. Nothing to open, post or move → done |
 | write | gives the Senior the job; reads and checks what it left. Three tries, then `qa-held` with what was wrong | the draft is good |
 | open | the pull request, unless one is open at `tip`. One that was merged at `tip` counts. One that was closed without a merge: `qa-held`, because JB or a colleague closed it | `pr` is on record and at `tip` |
 | post | one comment at a time: the subtasks first, the ticket last | each task of `needsQa` has its brief |
@@ -212,8 +215,10 @@ What each state does, one step a round:
 
 **`standing(t)`**: the tips are fetched from `qa.at.url` (`merge.fetchTips`). `development` holds `tip`, and the branch is at exactly `tip`. `main` does not have it yet, or the pull request for exactly `tip` is merged: a colleague was quicker, and then only what is missing on ClickUp is done. The branch may be gone in that case. The landing keeps no address once a ticket is done, so for OE-284 and BR-345 as for every ticket the proof is the commit itself: `tip` is what JB approved (`merged.tip`), and this address has it on `development` and as the branch. The settings must still name the address and folder in `qa.at`. Not so → `qa-held`, which says what moved: a newer commit on the branch has not been approved, `development` was put back, the branch is gone, or the address is another one. No answer → it waits.
 
+**`ownBrief(task)`**: did JB post its brief himself? It goes through all his comments on that very task since the commit that is with QA now was made (`commentsSince`, from the commit time of `tip`; `merged.at` is only when the company saw a merge, which can be after a brief JB wrote by hand). `isBrief` says `yes`, or JB said so of this comment (`qa.said`) → it counts as posted, under that comment's id. `maybe`, and no answer in `qa.said` → `qa-question`: "Is this the QA brief of <task>?" with the comment's words, "Yes, it is" and "No, post the company's". The answer is kept for that comment's id, in the update that takes it, so it holds after a restart and for no other comment. `whole: false` → not known: nothing is posted on that task, `why` says it, and it is read again with the waits of a refusal. It is asked twice: at `read`, and in step 1 of every write of a brief, because JB may post one while the Senior writes.
+
 **Every write** goes the same way, one after the other:
-1. `standing(t)`. For ClickUp also `mayWrite`: the task and its whole line of parents, up to the ticket. A subtask that fails it goes to `left`, and its brief is not sent.
+1. `standing(t)`. For ClickUp also `mayWrite`: the task and its whole line of parents, up to the ticket. A subtask that fails it goes to `left`, and its brief is not sent. The task that was just read is `withQa` by its own list → no brief and no move, it is where it belongs. For a brief also `ownBrief`.
 2. `begin`: one update, on the disk before it returns (`sure`). It says no when the company is paused or stopping, when the ticket is not `built`, has a team, waits on anything, or when `qa.id`, `qa.tip`, `merged.tip` or the state is another one; else it sets `writing`. The gate of `src/admission.mjs` lets a ClickUp run through a pause, so the pause is looked at here.
 3. The write.
 4. `end`: what came of it, and `writing` is taken away. A comment with `sent: false` was not sent and may be tried again.
@@ -244,6 +249,9 @@ What changes in ClickUp in the seconds between 1 and 3 is not seen: ClickUp has 
   - The list of the ticket has no `ready for qa`: a card, and the team is kept. The ticket is at `ready for qa` already without a pull request: `landing.done()` and the listener keep the team until there is one. A ticket that left the list for a closed status with a name of its own (`shipped`): the team is free, without `land.pr` at once, and with it when `qa` is done.
   - The family is not whole: a card before anything is sent.
   - A pull request, a brief or the status that JB made himself is kept, and only the rest is added. A comment of his that may be a brief: the question, and no comment before the answer.
+  - A brief JB posted by hand: after he merged by hand and before the company saw that; on the second page of the comments; posted while the Senior writes; and with a page, or all comments, that do not come. Nothing is posted a second time, and in the last case nothing is posted until the page comes.
+  - "Yes, it is" and "No, post the company's", each followed by a restart: not asked again about that comment. A second comment that may be one is asked about by itself.
+  - The ticket, and a subtask, at the closed status `shipped` of their own list from the start, and one that gets it while the Senior writes: no draft is asked for it, no comment, no status.
   - A brief was sent and its end is not known; on the task there is one by JB from the same minute with one other step: it does not settle the write, the status is not moved, and the card comes.
   - Subtasks: JB's own gets its own brief and is moved, also below one that is with QA already; a colleague's is untouched and stands in `left`.
   - "Send it back" during `write`: the turn is stopped, nothing goes out, and after the next merge there is a second brief and still one pull request.
