@@ -91,3 +91,9 @@ test('the comment run may use one tool, and has the guard that knows the list in
   const p = profile('clickup-comment', { ...ctx, readTools: ['mcp__claude_ai_ClickUp__clickup_create_comment'], calls: true }); const at = p.fresh.indexOf('--allowedTools'); assert.deepEqual(p.fresh.slice(at + 1), ['ToolSearch', 'mcp__claude_ai_ClickUp__clickup_create_comment']); assert.match(JSON.stringify(p.settings), /read-guard\.mjs/);
   assert.throws(() => profile('clickup-comment', { ...ctx, readTools: ['mcp__claude_ai_ClickUp__clickup_create_comment'] }), /list of calls/); assert.throws(() => profile('clickup-comment', { ...ctx, readTools: ['mcp__claude_ai_ClickUp__clickup_update_task'], calls: true }), /one tool/);
 });
+
+test('the one who writes the texts can write in one folder, and has no command and no edit', () => {
+  const p = profile('writer', { worktree: '/w', papers: '/st/handover/q1', out: '/st/handover/q1/out/att-1', tools: ctx.tools }); const s = p.settings.permissions; const at = p.fresh.indexOf('--tools'); assert.equal(p.fresh[at + 1], 'Read,Glob,Grep,Write'); assert.equal(p.engine, 'claude'); assert.deepEqual(p.fresh, p.resumed);
+  assert.deepEqual(s.allow, ['Read(//w/**)', 'Read(//st/handover/q1/**)', 'Edit(//st/handover/q1/out/att-1/**)']); for (const d of ['Bash', 'NotebookEdit', 'Read(//w/**/.env*)', 'Read(//w/**/*.pem)']) assert.ok(s.deny.includes(d), d); assert.ok(!s.deny.includes('Write')); assert.ok(p.fresh.includes('--strict-mcp-config') && p.fresh.includes('dontAsk')); assert.ok(p.fresh[p.fresh.indexOf('--add-dir') + 1] === '/st/handover/q1');
+  assert.deepEqual(profile('writer', { worktree: null, papers: '/p', out: '/p/out/a' }).settings.permissions.allow, ['Read(//p/**)', 'Edit(//p/out/a/**)']);
+});

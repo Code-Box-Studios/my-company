@@ -42,3 +42,7 @@ test('a Claude turn is its own number, also when it went on in a conversation; a
 test('the table has one line for each turn, in columns, and adds nothing up', () => {
   const out = table(rows([turn(1, false), turn(2, true)], { a1: lines(thread('t'), done(1_234_567, 1_000_000, 10)) })).split('\n'); assert.equal(out.length, 3); assert.match(out[0], /ticket +step +bot +conversation +commands +minutes +input +cached +output/); assert.match(out[1], /OE-1 +double-check +taqa-1 +new +0 +1\.5 +1,234,567 +1,000,000 +10/); assert.match(out[2], /unknown/); assert.equal(table([]), 'No turn has run yet.');
 });
+test('a job about a ticket is in the table like a turn, and one about none is not', () => {
+  const at = (n) => new Date(T0 + n * 60_000).toISOString(); const events = [{ type: 'job', at: at(0), ticket: 'x', bot: 'senior-1', step: 'write', attempt: 'j1', resume: true }, { type: 'job-ended', at: at(3), ticket: 'x', bot: 'senior-1', attempt: 'j1' }, { type: 'job', at: at(4), ticket: null, bot: 'dev-branch', step: 'solve', attempt: 'j2', resume: false }];
+  const r = rowsOf(events, { logOf: () => claude, codeOf: () => 'OE-1' }); assert.equal(r.length, 1); assert.deepEqual([r[0].step, r[0].how, r[0].minutes, r[0].input], ['write', 'resumed', 3, 3210]);
+});

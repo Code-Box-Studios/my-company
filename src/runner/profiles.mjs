@@ -71,6 +71,16 @@ function reader({ worktree }) {
   return { engine: 'claude', fresh: args, resumed: [...args], settings };
 }
 
+// What of a worktree belongs on this PC only. A file that is not there costs nothing to name.
+const PRIVATE = ['.env*', '.npmrc*', 'id_rsa*', 'id_ed25519*', 'id_ecdsa*', 'id_dsa*', '*.pem', '*.key'];
+// The one who writes about a finished ticket: it reads the work and the papers, and writes in its one folder. No command
+// and no edit, so no file of the project can change. A rule for Edit is what the program goes by for Write too.
+function writer({ worktree = null, papers, out }) {
+  const settings = { permissions: { allow: [...(worktree ? [rule('Read', worktree)] : []), rule('Read', papers), rule('Edit', out)], deny: [...DENY, 'Bash', 'NotebookEdit', ...(worktree ? PRIVATE.map((n) => `Read(/${worktree}/**/${n})`) : [])] } };
+  const args = ['--restricted', '--tools', 'Read,Glob,Grep,Write', '--permission-mode', 'dontAsk', '--permission-prompts', 'none', '--strict-mcp-config', '--add-dir', papers, '--disallowedTools', 'Bash', 'NotebookEdit', '--settings', JSON.stringify(settings)];
+  return { engine: 'claude', fresh: args, resumed: [...args], settings };
+}
+
 function taqa({ worktree, memoryDir, skillsDir, repoGit, tools, engineHome }) {
   return {
     engine: 'codex',
@@ -106,6 +116,7 @@ export function profile(kind, ctx) {
   if (NOT_YET.has(kind)) throw new Error(`${kind}: not in phase 1`);
   if (kind === 'worker') return worker(ctx);
   if (kind === 'reader') return reader(ctx);
+  if (kind === 'writer') return writer(ctx);
   if (kind === 'taqa') return taqa(ctx);
   if (kind === 'clickup-read') return clickupRead(ctx);
   if (kind === 'clickup-comment') { // one tool, and only the call the Dispatcher wrote down

@@ -24,7 +24,7 @@ import { papersOf, solvedPapers } from './papers.mjs';
 import { collect } from './memory.mjs';
 import { landed, landOf, unland } from './landing.mjs';
 import { createProof } from './proof.mjs';
-import { isPrivate } from './work.mjs';
+import { changesOf } from './work.mjs';
 import { sandboxed as realSandboxed } from './sandbox.mjs';
 import { stopAttempt as realStopAttempt } from './runner/turn.mjs';
 import * as realContext from './context.mjs';
@@ -731,6 +731,14 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
 
   // A turn has ended. First its receipt, then everything else by the receipt, so that a stop at any point can be
   // picked up again without doing anything twice.
+  // A CLI says what the whole conversation has cost, every time it goes on: what is new since the last time is counted.
+  // One that went on before this was written down begins where it is. A turn that failed early may say less than the
+  // one before it: the highest is kept, or the next one would count all of it again.
+  function addCost(x, s, end) {
+    if (typeof end?.costUsd !== 'number') return; const more = s ? (typeof s.cost === 'number' ? Math.max(0, end.costUsd - s.cost) : 0) : end.costUsd;
+    if (s && end.costUsd > 0) s.cost = Math.max(s.cost ?? 0, end.costUsd); x.costUsd = Number(((x.costUsd ?? 0) + more).toFixed(4));
+  }
+
   async function finalize(t) {
     const a = t.turn.attempt; const step = t.turn.step; const def = STEPS[step]; const repo = repoOf(t); const wt = t.worktree;
     const rec = store.get().attempts[a]; const res = ended.get(a);
@@ -740,13 +748,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     // turn took, once the bot has answered it. A turn that was cut off before a word was said leaves them to be sent again.
     // The conversation of this turn: the one it went on in, or the one that named itself in it.
     const own = (x) => { const s = x.sessions?.[role]; return s && (s.attempt === a || (t.turn.session != null && s.id === t.turn.session)) ? s : null; };
-    // A CLI says what the whole conversation has cost, every time it goes on: what is new since the last time is counted.
-    // One that went on before this was written down begins where it is. A turn that failed early may say less than the
-    // one before it: the highest is kept, or the next one would count all of it again.
-    const spent = (x, end) => {
-      if (typeof end?.costUsd !== 'number') return; const s = own(x); const more = s ? (typeof s.cost === 'number' ? Math.max(0, end.costUsd - s.cost) : 0) : end.costUsd;
-      if (s && end.costUsd > 0) s.cost = Math.max(s.cost ?? 0, end.costUsd); x.costUsd = Number(((x.costUsd ?? 0) + more).toFixed(4));
-    };
+    const spent = (x, end) => addCost(x, own(x), end);
     const heard = (x, st, end) => {
       const s = own(x); if (!s || !(end?.ok || end?.spoke)) return;
       s.had = [...new Set([...(s.had ?? []), ...(t.turn.words ?? []), ...(st.chat ?? []).filter((m) => m.attempt === a && m.state === 'acked').map((m) => m.id)])];
@@ -1144,18 +1146,21 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   }
 
   // ---------- a job of a bot that is on no team ----------
-  // Work the company itself gives to a bot: the conflicts of a merge, for the Development Claude. Nothing is made
+  // Work the company itself gives to a bot: the conflicts of a merge, for the Development Claude, and what is written about
+  // a finished ticket, for the Senior of the team that built it (`inTicket`). Nothing is made
   // ready before the slot is taken, so a pause, a hold or a busy PC costs nothing. `solve` names what it is for.
   const slots = new Map(); // attempt → { solve, stopped, over, end }
   // JB wrote it into a merge that is still being solved: it is for that merge, and goes into its next turn. When the merge
   // is solved or nobody's any more, the bot reads it at its seat.
   const ofJob = (st, m) => Boolean(m.solve) && Object.values(st.tickets).some((t) => t.land?.state === 'solve' && t.land.solve?.id === m.solve);
 
-  // mark(st, attempt): written in the very update that takes the slot.
-  async function takeSlot(botId, { ticket = null, solve, mark = null }) {
-    const b = staffBot(botId); if (b?.role !== 'branch' || b.team != null || b.phase > 1) return { ok: false, busy: false, why: `${botId} takes no job` };
+  // mark(st, attempt): written in the very update that takes the slot. check(st) → why it may not begin | null, asked in it.
+  async function takeSlot(botId, { ticket = null, solve, mark = null, inTicket = false, check = null, worktree = null }) {
+    const b = staffBot(botId); const built = (t) => b.team != null && (t?.kept ?? t?.lastTeam) === b.team; const may = inTicket ? b?.role === 'senior' && built(tk(ticket)) : b?.role === 'branch' && b.team == null;
+    if (!may || b.phase > 1) return { ok: false, busy: false, why: `${botId} takes no job${inTicket ? ' of this ticket' : ''}` };
+    const free = (st) => { const t = st.tickets[ticket]; return t?.stage === 'built' && t.team == null && built(t) ? check?.(st) ?? null : 'the ticket is in work'; };
     const s = { solve, stopped: false }; s.over = new Promise((done) => { s.end = done; });
-    const r = await admission.start({ kind: 'job', bot: botId, ticket, solve, mark }, async (attempt) => {
+    const r = await admission.start({ kind: 'job', bot: botId, ticket, solve, mark, ...(inTicket ? { check: free, light: true } : {}), ...(worktree ? { worktree } : {}) }, async (attempt) => { // it reads and writes texts, so a busy processor does not hold it back
       slots.set(attempt, s); ends.add(s.over); s.over.finally(() => ends.delete(s.over));
       // Until a turn runs in it: what runs is ended, and what would start next is told (`stopped`).
       running.set(attempt, { stop: async () => { s.stopped = true; while (slots.has(attempt)) { await stopAttempt(attempt); await Promise.race([s.over, new Promise((next) => { setTimeout(next, 200); })]); } }, ticket, bot: botId });
@@ -1177,19 +1182,26 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   // One turn of the bot. prepare(attempt) → { ok, dir } | { ok: false, why }: the folder it works in. prompt({ attempt,
   // messages, preamble, nickname }) → its brief. How the turn ended stays in the attempt's record as `receipt`, until the
   // one who gave the job takes the record away together with what it changes because of it.
+  // inTicket: the Senior of a finished ticket goes on in its conversation about it. Claude finds a conversation only from the
+  // folder it was held in, so the turn runs in the worktree; when that or the conversation is gone, it begins one in the
+  // folder of the papers, which it goes on in at the next try. prepare then gives { dir: the papers, out: where it writes },
+  // and its conversations are kept on the ticket: `senior`, or `writer` with its folder.
   // → { ok, attempt }, as soon as it runs | { ok: false, busy, why, made? }
-  async function job(botId, { ticket = null, code = null, solve, step, prepare, prompt, session = null, onSession = () => {}, mark = null }) {
-    const o = await takeSlot(botId, { ticket, solve, mark }); if (!o.ok) return o; const { b, s, attempt, release } = o;
+  async function job(botId, { ticket = null, code = null, solve, step, prepare, prompt, session = null, onSession = () => {}, mark = null, inTicket = false, check = null }) {
+    const tree = inTicket && tk(ticket)?.worktree && fs.existsSync(tk(ticket).worktree) ? tk(ticket).worktree : null; const o = await takeSlot(botId, { ticket, solve, mark, inTicket, check, worktree: tree }); if (!o.ok) return o; const { b, s, attempt, release } = o;
     let made; try { made = await prepare(attempt); } catch (e) { made = { ok: false, why: String(e?.message ?? e) }; }
     if (s.stopped || !made?.ok) { await dropSlot(o); return s.stopped ? CUT : { ok: false, busy: false, why: made?.why ?? 'its folder could not be made', made }; }
-    const { dir } = made; const own = settings(store.get(), cfg, botId); const repo = ticket ? repoOf(tk(ticket)) : null; const resume = Boolean(session?.live && session.id); let ids = []; let turn;
+    const own = settings(store.get(), cfg, botId); const repo = ticket ? repoOf(tk(ticket)) : null; let ids = []; let turn; const held = (st) => (inTicket ? st.tickets[ticket]?.sessions ?? {} : {}); let talkOf = null;
+    if (inTicket) { const { senior, writer } = held(store.get()); talkOf = tree && senior?.live && senior.id ? 'senior' : 'writer'; session = talkOf === 'senior' ? senior : writer?.dir === made.dir ? writer : null; }
+    const resume = Boolean(session?.live && session.id); const dir = talkOf === 'senior' ? tree : made.dir; const sessionId = resume ? session.id : b.engine === 'claude' ? crypto.randomUUID() : null;
+    const named = (id) => { if (!inTicket) return onSession(id, attempt); return patch(ticket, (x) => { x.sessions = { ...x.sessions, [talkOf]: { ...(resume ? x.sessions?.[talkOf] : { dir, cost: 0 }), id, live: true } }; }); };
     try {
       await store.update((st) => { const wait = (st.chat ?? []).filter((m) => m.to === botId && m.ticket == null && m.state === 'waiting' && (m.solve === solve || !ofJob(st, m))).sort((x, y) => x.at - y.at); ids = wait.map((m) => m.id); take(st, ids, attempt, { solve }); if (st.attempts[attempt]) st.attempts[attempt].messages = ids; });
       if (s.stopped) { await store.update((st) => { unsend(st, attempt, false); }); await dropSlot(o); return CUT; }
       turn = launch({
-        bot: b, kind: b.engine === 'codex' ? 'taqa' : 'worker', cwd: dir, attempt, sessionId: resume ? session.id : b.engine === 'claude' ? crypto.randomUUID() : null, resume, model: own.model, effort: own.effort,
-        ctx: { worktree: dir, memoryDir: (repo && memory?.dir(repo)) ?? path.join(cfg.stateDir, 'no-memory'), skillsDir: cfg.skillsDir, repoGit: path.join(dir, '.git'), tools: cfg.tools, home: os.homedir(), engineHome: path.join(cfg.stateDir, 'codex-home') },
-        prompt: prompt({ attempt, messages: msgs().filter((m) => ids.includes(m.id)).map((m) => m.text), preamble: (repo && memory?.preamble(repo)) ?? '', nickname: nameOf(store.get(), botId) }),
+        bot: b, kind: inTicket ? 'writer' : b.engine === 'codex' ? 'taqa' : 'worker', cwd: dir, attempt, sessionId, resume, model: own.model, effort: own.effort,
+        ctx: inTicket ? { worktree: tree, papers: made.dir, out: made.out, tools: cfg.tools } : { worktree: dir, memoryDir: (repo && memory?.dir(repo)) ?? path.join(cfg.stateDir, 'no-memory'), skillsDir: cfg.skillsDir, repoGit: path.join(dir, '.git'), tools: cfg.tools, home: os.homedir(), engineHome: path.join(cfg.stateDir, 'codex-home') },
+        prompt: prompt({ attempt, resume, out: made.out ?? null, messages: msgs().filter((m) => ids.includes(m.id)).map((m) => m.text), preamble: (repo && memory?.preamble(repo)) ?? '', nickname: nameOf(store.get(), botId) }),
         minutes: cfg.limits.minutes, usd: cfg.limits.usd, logFile: path.join(cfg.stateDir, 'logs', code ?? 'jobs', `${attempt}.jsonl`), step, ticket,
       });
     } catch (e) {
@@ -1197,10 +1209,11 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       return { ok: false, busy: Boolean(e?.busy), why: String(e?.message ?? e) };
     }
     wire(turn, {
-      b, attempt, step, gate: Promise.resolve(release), ticket, code, dir, project: true, askedModel: own.model ?? null, job: solve, onSession: (id) => onSession(id, attempt),
+      b, attempt, step, gate: Promise.resolve(release), ticket, code, dir, project: !inTicket, askedModel: own.model ?? null, job: solve, onSession: named,
       onEnd: async (res) => {
         let failed = []; const cut = ['stopped', 'busy'].includes(res.error);
-        await store.update((st) => { if (res.ok) ack(st, attempt, res.unseen); else failed = unsend(st, attempt, !cut); if (st.attempts[attempt]) st.attempts[attempt].receipt = { ok: res.ok, error: res.error ?? null, spoke: Boolean(res.spoke), at: now() }; });
+        await store.update((st) => { if (res.ok) ack(st, attempt, res.unseen); else failed = unsend(st, attempt, !cut); if (st.attempts[attempt]) st.attempts[attempt].receipt = { ok: res.ok, error: res.error ?? null, spoke: Boolean(res.spoke), at: now() };
+          const s = held(st)[talkOf]; if (s) { addCost(st.tickets[ticket], s, res); if (/No conversation found/i.test(res.error ?? '')) s.live = false; } }); // only when it is really gone: what it knows about the ticket is worth more than a try
         for (const m of failed) await chatFailed(m);
         leaveSlot(attempt, s); record('job-ended', { bot: botId, ticket, solve, attempt, ok: res.ok, error: res.error ?? null, costUsd: res.costUsd ?? null });
       },
@@ -1234,8 +1247,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
   }
   // What the ticket changes, as of the commit the card is about, without the files that belong on this PC only.
   function evidence(t, item) {
-    if (!t?.worktree || !t.base) return ''; const of = item.ask?.of?.work; const upTo = /^[0-9a-f]{40}$/.test(of ?? '') ? of : 'HEAD'; const names = worktreeGit(t.worktree, ['diff', '--name-only', '--no-renames', '-z', `${t.base}..${upTo}`]).out.split('\0').filter((n) => n && !isPrivate(n) && !n.split('/').includes('node_modules'));
-    return names.length ? clip(worktreeGit(t.worktree, ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--no-renames', `${t.base}..${upTo}`, '--', ...names]).out, 400_000) : '';
+    if (!t?.worktree || !t.base) return ''; const of = item.ask?.of?.work; return changesOf((args) => worktreeGit(t.worktree, args), t.base, /^[0-9a-f]{40}$/.test(of ?? '') ? of : 'HEAD');
   }
   // A card that was decided, or is not there any more, needs no answer: the turn that writes one is stopped.
   function hush() {

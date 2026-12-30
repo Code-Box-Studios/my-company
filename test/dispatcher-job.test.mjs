@@ -99,3 +99,30 @@ test('a turn that takes no words any more: what JB wrote is for its merge all th
   const r = await say(w.d, w.store, { bot: BOT, text: 'Keep the new table.' }); assert.equal(r.how, 'queued'); await interrupt(w.d, w.store, BOT); await w.d.tick(); await w.d.idle(); assert.equal(w.store.get().chat[0].state, 'waiting'); assert.equal(w.runner.calls.filter((c) => c.step === 'chat').length, 0, 'the seat does not take it');
   assert.equal((await j.go()).ok, true); assert.match(jobs(w)[1].prompt, /Keep the new table\./); await w.d.stopJob('s1'); await solving(null); await w.drain(); assert.equal(w.store.get().chat[0].state, 'acked');
 });
+
+// ---------- the Senior writes about its finished ticket ----------
+const papersIn = (w, n = 'q1') => path.join(w.stateDir, 'handover', n);
+const write = (w, o = {}) => { const dir = papersIn(w, o.solve); return w.d.job(o.bot ?? 'senior-1', { ticket: 't1', code: 'OE-1', solve: o.solve ?? 'q1', step: 'write', inTicket: true, check: o.check, mark: o.mark ?? null, prepare: async (attempt) => { const out = path.join(dir, 'out', attempt); fs.mkdirSync(out, { recursive: true }); return { ok: true, dir, out }; }, prompt: ({ attempt, resume }) => `write ${attempt} ${resume ? 'goes on' : 'begins'}` }); };
+const wrote = (w) => w.runner.calls.filter((c) => c.step === 'write'); const quiet = { noProof: true, noResult: true };
+test('the Senior goes on in its conversation about the ticket, in the worktree, and can only write its texts', async () => {
+  const w = await built({ script: plays({ write: [{ ...quiet, costUsd: 9 }] }) }); await w.store.update((st) => { st.tickets.t1.sessions.senior.cost = 8; st.tickets.t1.costUsd = 20; }); const was = w.t().sessions.senior; const marks = []; const r = await write(w, { mark: (st, attempt) => marks.push(attempt) }); assert.equal(r.ok, true, r.why); await w.d.idle();
+  const [c] = wrote(w); assert.deepEqual([c.kind, c.bot.id, c.cwd, c.resume, c.sessionId, c.ticket], ['writer', 'senior-1', w.t().worktree, true, was.id, 't1']); assert.deepEqual(c.ctx, { worktree: w.t().worktree, papers: papersIn(w), out: path.join(papersIn(w), 'out', r.attempt), tools: w.cfg.tools }); assert.match(c.prompt, /goes on$/); assert.deepEqual(marks, [r.attempt]);
+  assert.equal(w.t().costUsd, 21); assert.equal(w.t().sessions.senior.cost, 9); assert.deepEqual([w.t().sessions.senior.id, w.t().sessions.senior.live], [was.id, true]); assert.equal(w.t().stage, 'built'); assert.equal(record(w, r.attempt).receipt.ok, true); assert.match(c.logFile, /logs\/OE-1\//);
+});
+test('without the worktree, or without its conversation, it begins one beside the papers and goes on in that', async () => {
+  const w = await built({ script: plays({ write: [{ ...quiet, costUsd: 2 }, { ...quiet, costUsd: 3 }, quiet] }) }); await w.store.update((st) => { st.tickets.t1.sessions.senior.live = false; st.tickets.t1.costUsd = 0; }); await write(w); await w.d.idle(); await write(w); await w.d.idle(); await write(w, { solve: 'q2' }); await w.d.idle();
+  const [a, b, c] = wrote(w); assert.deepEqual([a.cwd, a.resume, b.cwd, b.resume, b.sessionId], [papersIn(w), false, papersIn(w), true, a.sessionId]); assert.deepEqual([c.cwd, c.resume], [papersIn(w, 'q2'), false]); assert.notEqual(c.sessionId, a.sessionId); assert.equal(w.t().costUsd, 3); assert.equal(a.ctx.worktree, w.t().worktree);
+  const v = await built({ script: plays({ write: [quiet] }) }); fs.rmSync(v.t().worktree, { recursive: true, force: true }); await write(v); await v.d.idle(); assert.deepEqual([wrote(v)[0].cwd, wrote(v)[0].resume, wrote(v)[0].ctx.worktree], [papersIn(v), false, null]);
+});
+test('a conversation the program cannot find is begun anew at the next try, and a program that fails for another reason loses none', async () => {
+  const w = await built({ script: plays({ write: [{ ...quiet, ok: false, silent: true, error: 'API Error: 529' }, { ...quiet, ok: false, silent: true, error: 'error_during_execution: No conversation found with session ID: x' }, quiet] }) }); for (let i = 0; i < 3; i += 1) { await write(w); await w.d.idle(); } assert.deepEqual(wrote(w).map((c) => c.resume), [true, true, false]); assert.equal(wrote(w)[2].cwd, papersIn(w));
+});
+test('only the Senior of the team that built it, only while the ticket is done and nobody works on it', async () => {
+  const w = await built({ script: plays({ write: ['hang'] }) }); const no = async (o, re) => { const r = await write(w, o); assert.equal(r.ok, false); assert.match(r.why, re); }; await no({ bot: 'senior-2' }, /senior-2 takes no job/); await no({ bot: 'junior-1' }, /takes no job/); await no({ bot: 'taqa-1' }, /takes no job/);
+  await no({ check: () => 'JB decided otherwise' }, /JB decided otherwise/); await w.store.update((st) => { st.tickets.t1.team = 1; st.tickets.t1.stage = 'steps'; }); await no({}, /in work/); await w.store.update((st) => { Object.assign(st.tickets.t1, { team: null, stage: 'built', kept: null, lastTeam: 1 }); });
+  assert.equal(wrote(w).length, 0); assert.equal((await write(w)).ok, true); const two = await write(w); assert.deepEqual([two.ok, two.busy], [false, true]); await w.d.stopJob('q1'); assert.equal(wrote(w)[0].ended, true);
+});
+test('nobody else works in the worktree meanwhile, and it does not begin while somebody does', async () => {
+  const w = await built({ script: plays({ write: ['hang'] }) }); const wt = w.t().worktree; const other = await w.admission.admit({ kind: 'chat', bot: 'taqa-1', worktree: wt }); const r = await write(w); assert.deepEqual([r.ok, r.busy], [false, true]); assert.match(r.why, /worktree/); other.release();
+  assert.equal((await write(w)).ok, true); for (const kind of ['turn', 'chat', 'job']) assert.match((await w.admission.admit({ kind, bot: 'taqa-1', worktree: wt })).why, /the worktree already has a process/); await w.d.stopJob('q1');
+});

@@ -102,3 +102,10 @@ test('memory holds back a chat as it holds back everything', async () => {
   await make({ readPc: async () => ({ availGb: 1, pressure: 0, load1: 18.52, cores: 16 }) });
   const r = await a.admit({ kind: 'chat', bot: 'senior-2', worktree: '/seat2' }); assert.equal(r.ok, false); assert.match(r.why, /GB of memory free/); assert.doesNotMatch(r.why, /load/);
 });
+
+test('what the one who asks looks at is asked in the update that gives the place', async () => {
+  await make(); await store.update((st) => { st.tickets.t9 = { stage: 'built' }; }); const seen = []; const check = (st) => { seen.push(st.tickets.t9.stage); return st.tickets.t9.stage === 'built' ? null : 'the ticket is in work'; };
+  const r = await a.admit({ kind: 'job', bot: 'senior-1', ticket: 't9', worktree: '/w8', check }); assert.equal(r.ok, true); r.release(); await store.update((st) => { st.tickets.t9.stage = 'steps'; }); const n = Object.keys(store.get().attempts).length;
+  const no = await a.admit({ kind: 'job', bot: 'senior-1', ticket: 't9', worktree: '/w8', check }); assert.deepEqual([no.ok, no.busy, no.why], [false, true, 'the ticket is in work']); assert.equal(Object.keys(store.get().attempts).length, n); assert.deepEqual(seen, ['built', 'steps']);
+});
+test('a job that only reads and writes texts is not held back by a busy processor', async () => { await make({ readPc: async () => ({ availGb: 9, pressure: 0, load1: 99, cores: 16 }) }); assert.equal((await a.admit({ kind: 'job', bot: 'senior-1' })).ok, false); const r = await a.admit({ kind: 'job', bot: 'senior-1', light: true }); assert.equal(r.ok, true, r.why); });

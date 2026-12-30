@@ -32,8 +32,8 @@ export function readTurn(text) {
 
 // events: the company's log, oldest first. logOf(turn event) → the text of its log | null. codeOf(ticket id) → its code.
 export function rowsOf(events, { logOf, codeOf }) {
-  const ends = new Map(events.filter((e) => e.type === 'turn-ended').map((e) => [e.attempt, e])); const before = new Map(); // Codex conversation → its last reading, and the turns without one since
-  return events.filter((e) => e.type === 'turn').map((e) => {
+  const ends = new Map(events.filter((e) => e.type === 'turn-ended' || e.type === 'job-ended').map((e) => [e.attempt, e])); const before = new Map(); // Codex conversation → its last reading, and the turns without one since
+  return events.filter((e) => e.type === 'turn' || (e.type === 'job' && e.ticket)).map((e) => {
     const t = readTurn(logOf(e)); const end = ends.get(e.attempt); const ms = end ? Date.parse(end.at) - Date.parse(e.at) : NaN;
     const row = { ticket: codeOf(e.ticket) ?? '?', step: e.step, bot: e.bot, how: e.resume ? 'resumed' : 'new', commands: t.commands, minutes: Number.isFinite(ms) ? Math.round(ms / 6000) / 10 : null, input: t.input, cached: t.cached, output: t.output, note: '' };
     const last = t.engine === 'codex' && t.thread ? before.get(t.thread) : null;

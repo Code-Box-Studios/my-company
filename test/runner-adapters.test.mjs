@@ -144,3 +144,7 @@ test('a call that runs a command carries its line, and no other call does', () =
   const [ran] = codexParse(JSON.stringify({ type: 'item.started', item: { id: 'c1', type: 'command_execution', command: "/usr/bin/zsh -lc 'pnpm tsc -b'", status: 'in_progress' } }));
   assert.deepEqual(ran, { kind: 'act', tool: 'command', summary: 'ran pnpm tsc', line: 'pnpm tsc -b', id: 'c1' });
 });
+test('why a Claude turn failed is said also when the program lists it as errors', () => {
+  const [end] = claudeParse(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 0, total_cost_usd: 0, errors: ['No conversation found with session ID: 11111111-2222-4333-8444-555555555555'] })).slice(-1); assert.equal(end.ok, false); assert.match(end.error, /error_during_execution: No conversation found with session ID/);
+  assert.match(claudeParse(JSON.stringify({ type: 'result', subtype: 'x', is_error: true, errors: [{ a: 1 }, 'two'] })).at(-1).error, /^x: two$/);
+});

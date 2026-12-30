@@ -59,7 +59,7 @@ export function claudeParse(line) {
     // Every denial is listed once more here. Some have no event of their own, so they are all reported; the turn
     // counts each id once.
     const denied = (Array.isArray(m.permission_denials) ? m.permission_denials : []).map((d) => refusal(d.tool_name, d.tool_input, d.tool_use_id, ''));
-    const error = ok ? null : text([m.subtype, m.api_error_status, typeof m.result === 'string' ? m.result : ''].filter(Boolean).join(': '), 300) || 'the turn failed';
+    const error = ok ? null : text([m.subtype, m.api_error_status, typeof m.result === 'string' ? m.result : '', ...(Array.isArray(m.errors) ? m.errors.filter((e) => typeof e === 'string') : [])].filter(Boolean).join(': '), 300) || 'the turn failed';
     return [...denied, { kind: 'end', ok, costUsd: typeof m.total_cost_usd === 'number' ? m.total_cost_usd : null, error }];
   }
   return [];

@@ -15,6 +15,12 @@ const count = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const SOURCE = /\.([cm]?[jt]sx?|css|scss|less|html|vue|snap|svg|png|jpe?g|webp|gif)$/i;
 export const isPrivate = (name) => { const b = path.posix.basename(name); return (/^\.env/i.test(b) && b !== '.env.example') || /^\.npmrc/i.test(b) || (/^id_|\.(pem|key)([.~_-]|$)/i.test(b) && !SOURCE.test(b)) || /(^|\/)\.claude\/settings\.local\.json/.test(name) || /(^|\/)\.superpowers\//.test(name); };
 
+// What a ticket changes between two commits, without the files that belong on this PC only. git(args) → { ok, out }
+export function changesOf(git, base, tip, most = 400_000) {
+  const r = git(['diff', '--name-only', '--no-renames', '-z', `${base}..${tip}`]); const names = r.ok ? r.out.split('\0').filter((n) => n && !isPrivate(n) && !n.split('/').includes('node_modules')) : []; if (!names.length) return '';
+  const d = git(['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--no-renames', `${base}..${tip}`, '--', ...names]); const text = d.ok ? String(d.out) : ''; return text.length > most ? `${text.slice(0, most - 1)}…` : text;
+}
+
 export function createWork(merge) {
   const lines = async (at, args) => { const r = await merge.git(at, args); if (!r.ok) throw new Error(`git ${args[0]}: ${r.err.trim().split('\n').at(-1)}`); return r.out; };
   const shas = async (at, args) => (await lines(at, ['rev-list', ...args])).split('\n').filter(Boolean);

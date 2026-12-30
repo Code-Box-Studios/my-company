@@ -52,8 +52,8 @@ export function plays(over = {}) {
     used[o.step] = (used[o.step] ?? 0) + 1; const item = (over[o.step] ?? [])[used[o.step] - 1];
     if (item === 'hang') return { hang: true };
     if (item === 'nothing') return {};
-    // A seat chat has no ticket folder to leave anything in, and a merge is solved in a folder of the company's own.
-    return { ok: item?.ok, costUsd: item?.costUsd, hang: item?.hang, silent: item?.silent, deaf: item?.deaf, error: item?.error, throw: item?.throw, events: item?.events, afterHang: item?.afterHang, effect: async () => { await item?.before?.(o); if (o.ticket != null && o.step !== 'solve') leave(o, item ?? {}); await item?.after?.(o); } };
+    // A seat chat has no ticket folder to leave anything in, a merge is solved in a folder of the company's own, and the texts about a ticket have one too.
+    return { ok: item?.ok, costUsd: item?.costUsd, hang: item?.hang, silent: item?.silent, deaf: item?.deaf, error: item?.error, throw: item?.throw, events: item?.events, afterHang: item?.afterHang, effect: async () => { await item?.before?.(o); if (o.ticket != null && !['solve', 'write'].includes(o.step)) leave(o, item ?? {}); await item?.after?.(o); } };
   };
 }
 

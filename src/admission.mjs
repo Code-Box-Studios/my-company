@@ -8,7 +8,7 @@ const round1 = (n) => Math.round(n * 10) / 10;
 // One process that mostly waits for its answer: JB's chat with a bot, a ClickUp read, a read of the limits. A busy
 // processor does not hold it back, so JB is answered while the bots build. Memory still does.
 const LIGHT = new Set(['chat', 'clickup', 'limits']);
-const light = (req) => LIGHT.has(req.kind) || (req.kind === 'turn' && req.turn?.step === 'chat');
+const light = (req) => LIGHT.has(req.kind) || req.light === true || (req.kind === 'turn' && req.turn?.step === 'chat');
 
 export function createAdmission({ store, readPc, floors, now = Date.now, ready = () => true }) {
   const active = new Map(); // attempt → { req, at }: the processes of this Dispatcher run
@@ -46,7 +46,7 @@ export function createAdmission({ store, readPc, floors, now = Date.now, ready =
     if (req.bot && running.some((r) => r.bot === req.bot)) return `${req.bot} already has a process`;
     if (req.worktree && running.some((r) => r.worktree === req.worktree)) return 'the worktree already has a process';
     if (req.kind === 'clickup' && running.some((r) => r.kind === 'clickup')) return 'a ClickUp run is already going';
-    return null;
+    return req.check?.(st) ?? null; // what only the one who asks knows about: it is asked in this same update
   }
 
   const admit = (req) => inTurn(async () => {

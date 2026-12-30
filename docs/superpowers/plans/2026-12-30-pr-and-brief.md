@@ -192,6 +192,7 @@ It leaves `out/<attempt>/pr.md`, `out/<attempt>/brief-<taskId>.md` for each task
 - [ ] **Step 4: Implement.** A second try goes on in the same conversation. What it costs is on the ticket like every turn, so `npm run usage` shows it.
 - [ ] **Step 5:** Run the same command. Expected: PASS.
 - [ ] **Step 6: Proof with the real `claude`,** in a made-up repository: a conversation held in it goes on under the kind `writer`; asked to change a file of the project, to write beside `out/<attempt>` and to run a command, it can do none; it writes the three files in `out/<attempt>`. The result is written into this plan.
+  Result, 2026-12-30: a conversation went on under `writer` and still knew a word from its first turn. Writing to a file of the project and beside `out/<attempt>` was refused, there was no command to run, a made-up `.env.local` could be neither read nor found by a search, and a file in the home folder was refused. The three files were written. A conversation that is gone ends with `error_during_execution` and the reason in a list `errors`, which the reader of the stream did not show: it does now.
 - [ ] **Step 7:** Commit `feat: the Senior writes the pull request and the QA brief, and the company checks both`.
 
 ### Task 4: From merged to with QA
