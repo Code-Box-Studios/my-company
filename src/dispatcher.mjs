@@ -633,7 +633,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       await store.update((st) => {
         const x = st.tickets[t.id]; as = { title: x.title, text: x.text, instructions: x.instructions ? { ...x.instructions } : null };
         inputs = inputsOf(as, { planSha: planShaAtStart, head: headAtStart, tree: treeAtStart, snapshot }); if (x.turn?.attempt === attempt) Object.assign(x.turn, { headAtStart, planShaAtStart, treeAtStart, session: sessionId, inputs });
-        if (b.engine === 'claude' && !resume) x.sessions = { ...x.sessions, [role]: { id: sessionId, live: false, about, inputs, had: [], attempt } };
+        if (b.engine === 'claude' && !resume) x.sessions = { ...x.sessions, [role]: { id: sessionId, live: false, about, inputs, had: [], cost: 0, attempt } };
         take(st, ids, attempt, { ticket: t.id, to: b.id });
         // What JB said and this conversation has not had. It counts as had when the bot has answered this brief.
         const at = { planSha: planShaAtStart, head: headAtStart }; const present = answerFor(st, x, at);
@@ -717,6 +717,12 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     // turn took, once the bot has answered it. A turn that was cut off before a word was said leaves them to be sent again.
     // The conversation of this turn: the one it went on in, or the one that named itself in it.
     const own = (x) => { const s = x.sessions?.[role]; return s && (s.attempt === a || (t.turn.session != null && s.id === t.turn.session)) ? s : null; };
+    // A CLI says what the whole conversation has cost, every time it goes on: what is new since the last time is counted.
+    // One that went on before this was written down begins where it is.
+    const spent = (x, end) => {
+      if (typeof end?.costUsd !== 'number') return; const s = own(x); const more = s ? (typeof s.cost === 'number' ? Math.max(0, end.costUsd - s.cost) : 0) : end.costUsd;
+      if (s) s.cost = end.costUsd; x.costUsd = Number(((x.costUsd ?? 0) + more).toFixed(4));
+    };
     const heard = (x, st, end) => {
       const s = own(x); if (!s || !(end?.ok || end?.spoke)) return;
       s.had = [...new Set([...(s.had ?? []), ...(t.turn.words ?? []), ...(st.chat ?? []).filter((m) => m.attempt === a && m.state === 'acked').map((m) => m.id)])];
@@ -760,7 +766,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       }
       let failed = [];
       await settle((x, st) => {
-        x.costUsd = Number(((x.costUsd ?? 0) + (receipt.costUsd ?? 0)).toFixed(4));
+        spent(x, receipt);
         if (!receipt.ok && !receipt.spoke && own(x)) own(x).live = false;
         if (ok) ack(st, a, unseen); else failed = unsend(st, a, true);
         heard(x, st, receipt);
@@ -801,7 +807,7 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
       ? (step === 'review-plan' && facts.planVerdict ? { planReview: a } : step === 'review-code' && facts.review ? { review: a } : step === 'double-check' && facts.check ? { check: a } : null) : null;
     const judged = proof ? judgedOn(t.turn.inputs, seenIn(t)) : null;
     const common = (x, st) => {
-      x.costUsd = Number(((x.costUsd ?? 0) + (receipt.costUsd ?? 0)).toFixed(4));
+      spent(x, receipt);
       if (proof) x.attempts = { ...x.attempts, ...proof };
       if (proof?.check) x.checked = { attempt: a, summary: told.slice(0, 4000) }; // the words of this verdict, for the proof of its commit
       if (proof && own(x)) own(x).inputs = judged; // from this verdict on, the results in the conversation are about these

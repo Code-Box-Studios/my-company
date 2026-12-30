@@ -508,3 +508,12 @@ test('a ticket in work when the company starts keeps the team it has', async () 
   const w = await world({ script: () => ({ hang: true }) }); await w.d.queue(target('t1')); await w.drain(); await w.store.update((st) => { delete st.tickets.t1.kept; delete st.tickets.t1.lastTeam; });
   await w.restart(() => ({ hang: true })); assert.equal(w.t().kept, 1); assert.equal(w.t().lastTeam, 1);
 });
+test('what a conversation has cost is counted once, however often it goes on', async () => {
+  // Claude says at the end of every turn what the whole conversation has cost so far.
+  const w = await world({ script: plays({ plan: [{ costUsd: 1.5 }], 'review-plan': [{ verdict: 'CHANGES' }], 'revise-plan': [{ costUsd: 4 }], implement: [{ costUsd: 2 }], 'review-code': [{ costUsd: 4.25 }] }) }); await w.go();
+  assert.equal(w.t().stage, 'built'); assert.equal(w.t().costUsd, 6.25);
+});
+test('a conversation from before that was written down starts to count from where it is', async () => {
+  const w = await world({ script: plays({ plan: [{ costUsd: 1.5 }], 'review-plan': [{ verdict: 'CHANGES', after: () => w.store.update((st) => { delete st.tickets.t1.sessions.senior.cost; }) }], 'revise-plan': [{ costUsd: 4 }], 'review-code': [{ costUsd: 5 }] }) }); await w.go();
+  assert.equal(w.t().costUsd, 2.5);
+});
