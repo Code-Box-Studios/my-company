@@ -169,7 +169,7 @@ The card (`kind: 'solved'`):
 ### Task 6: Docs, demo, and the real office
 
 - [ ] The demo ticket that conflicts is solved by the played bot. `docs/setup.md` section 6 and the spec's lines on conflicts say what is built. Commit.
-- [ ] `land.checks` goes into JB's settings for `oxygenrx-frontend`, after a copy of the file; both commands are run once by hand in a check folder of `development` itself, and their time is written down here.
+- [ ] `land.checks` goes into JB's settings for `oxygenrx-frontend`, after a copy of the file; both commands are run once by hand in a check folder of `development` itself, and their time is written down here. Measured on 2026-12-30 on the content of `development` at `dc665355c`, with the PC at a load of 20: `tsc -b` 78 s, `eslint` on the six solved files 3 s, `vitest related` on the same files about 15 minutes in all (1360 test files hang on them), which is the limit for one check. One of those files, `src/components/require-profile.billing-failure.test.tsx`, fails on `development` from before both merges too (29 of 30), so a check over the related tests would be red whatever the solution is. In the settings are therefore `Types` and `Lint`; the tests nearest to a ticket stay with its TA/QA.
 - [ ] The whole suite, the page checks, then Codex's double check. Then the restart; watch the two real tickets reach their cards. Nothing is pressed for JB.
 
 ## Not in this plan
