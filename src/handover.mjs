@@ -10,7 +10,7 @@ import path from 'node:path';
 import { actOf, qaCard } from './asks.mjs';
 import { handoverBrief } from './briefs.mjs';
 import { find, raiseIn } from './door.mjs';
-import { checkDraft, commentOf, isBrief, isSame, layPapers, readDraft } from './draft.mjs';
+import { checkDraft, commentOf, isBrief, isSame, layPapers, namedPrs, readDraft } from './draft.mjs';
 import { rmNoFollow } from './git.mjs';
 import { repoGit } from './gitrun.mjs';
 import { FILES, readCapped, ticketDir } from './handoff.mjs';
@@ -43,7 +43,10 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
   // Which tasks still need a brief. One JB must not be asked about, or that is left alone, is in `left`.
   const mine = (q) => { const out = new Set(q.left.map((x) => x.id)); return q.tasks.filter((x) => !out.has(x.id)); };
   const wanted = (q) => mine(q).filter((x) => needsQa(x) && !q.posted[x.id]); const inOrder = (list) => [...list.filter((x) => x.line.length), ...list.filter((x) => !x.line.length)]; // the ticket itself comes last
-  const count = (q, x, task, comment, text = null) => { q.posted[task] = { comment, at: now(), pr: q.pr?.number ?? null, ...(text ? { text: clip(text, BRIEF_MAX) } : {}) }; x.briefed = [...(x.briefed ?? []).filter((b) => !(b.tip === q.tip && b.task === task)), { tip: q.tip, task, comment }]; };
+  // text: of a comment on ClickUp that counts; without it, it is the company's own. pr: which pull request the brief names.
+  // forPr: which one JB was asked about when he said that it counts.
+  const names = (q, text) => { const all = namedPrs(text, q.at.slug); return all.includes(q.pr?.number) ? q.pr.number : all.at(-1) ?? null; };
+  const count = (q, x, task, comment, text = null, forPr = null) => { q.posted[task] = { comment, at: now(), pr: text ? names(q, text) : q.pr?.number ?? null, forPr, ...(text ? { text: clip(text, BRIEF_MAX) } : {}) }; x.briefed = [...(x.briefed ?? []).filter((b) => !(b.tip === q.tip && b.task === task)), { tip: q.tip, task, comment }]; };
   const leave = (q, task, why) => { q.left = [...q.left.filter((x) => x.id !== task.id), { id: task.id, name: task.name, status: task.status, why }]; };
   const isOut = (q) => [q.pr ? `Pull request #${q.pr.number} is there.` : 'There is no pull request yet.', ...(Object.keys(q.posted).length ? [`The QA brief is posted on ${q.tasks.filter((x) => q.posted[x.id]).map((x) => `"${x.name}"`).join(', ')}.`] : ['No QA brief is posted yet.'])];
 
@@ -99,7 +102,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
     }
     return unsure ? { ask: unsure } : r.whole ? {} : { wait: `Not all comments of "${task.name}" came back, so the company cannot see whether its brief is there.` };
   }
-  const askBrief = (t, task, c) => ask(t, qaCard('qa-question', { of: { id: t.qa.id, comment: c.id, task: task.id, text: clip(c.text, BRIEF_MAX) }, brief: { name: called(t, task), text: clip(c.text, 700) } }));
+  const askBrief = (t, task, c) => ask(t, qaCard('qa-question', { of: { id: t.qa.id, pr: t.qa.pr?.number ?? null, comment: c.id, task: task.id, text: clip(c.text, BRIEF_MAX) }, brief: { name: called(t, task), text: clip(c.text, 700) } }));
 
   // ---------- the states ----------
 
@@ -115,7 +118,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
     if (!f.whole && !q.part) return ask(t, qaCard('qa-held', { of: { id: q.id }, partial: true, why: f.missing.length ? `ClickUp did not give back ${f.missing.length} of its subtasks.` : 'It has more than 60 subtasks.' }));
     const names = pull ? { ok: true, names: [] } : await pulls.labels(github(t)); if (!names.ok) return names.refused ? held(t, names.why) : later(t, names.why);
     const known = { ...t, qa: { ...q, pr: pull ? { number: pull.number, url: pull.url } : null } }; const briefs = [];
-    for (const task of f.tasks.filter((x) => needsQa(x) && !q.posted[x.id])) { const b = await ownBrief(known, who.me, s.at, task); if (b.wait) return later(t, b.wait); if (b.ask) return askBrief(t, task, b.ask); if (b.brief) briefs.push([task.id, b.brief]); }
+    for (const task of f.tasks.filter((x) => needsQa(x) && !q.posted[x.id])) { const b = await ownBrief(known, who.me, s.at, task); if (b.wait) return later(t, b.wait); if (b.ask) return askBrief(known, task, b.ask); if (b.brief) briefs.push([task.id, b.brief]); }
     let papers = null; const plain = (x) => ({ ...q, tasks: f.tasks, left: [], posted: { ...q.posted, ...Object.fromEntries(briefs) }, pr: x });
     const need = wanted(plain(known.qa.pr)); const usable = q.draft && !checkDraft({ ...q.draft, briefs: Object.fromEntries(need.map((x) => [x.id, q.draft.briefs?.[x.id]])) }, { code: t.code, labels: names.names, tasks: need, pr: !pull }).length;
     const write = !usable && (!pull || need.length > 0); if (write) papers = lay(t, ticket);
@@ -128,8 +131,8 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
   const closedWhy = (p) => `Pull request #${p.number} for this branch was closed without a merge. To go on with it, open it again on GitHub first.`; const closed = (t, p) => held(t, closedWhy(p), { done: isOut(t.qa).slice(1) });
   // A brief that is out names another pull request than this one, and JB has not said that it may. → the card that asks, or null
   function replaced(t, p) {
-    const q = t.qa; const on = q.swap === p.number ? [] : q.tasks.filter((x) => q.posted[x.id]?.pr && q.posted[x.id].pr !== p.number); if (!on.length) return null;
-    return qaCard('qa-held', { of: { id: q.id, pr: { number: p.number, url: p.url }, redo: q.redo ?? null }, swap: { from: q.posted[on[0].id].pr, to: p.number, on: on.map((x) => called(t, x)) } });
+    const q = t.qa; const on = q.tasks.filter((x) => { const b = q.posted[x.id]; return b?.pr && b.pr !== p.number && b.forPr !== p.number; }); if (!on.length) return null;
+    return qaCard('qa-held', { of: { id: q.id, pr: { number: p.number, url: p.url }, redo: q.redo ?? null }, swap: { to: p.number, on: on.map((x) => ({ name: called(t, x), pr: q.posted[x.id].pr })) } });
   }
 
   // The papers of the one who writes, in a folder of this hand-over. → their names
@@ -270,9 +273,9 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
       if (y.card !== q.card) return false; y.card = null; const then = y.then ?? 'read'; y.then = null; clear(y); const go = (state) => { if (y.state === 'ask') y.state = state; };
       if (!a || a.gone) return go(then); if (act === 'qa-mine') { y.state = 'mine'; y.writing = null; free = mayGo(x, cfg, y.tasks[0]?.status, y.tasks[0]?.closed) && x.kept != null; if (free) { x.kept = null; x.releasedAt = now(); } return; }
       if (act === 'qa-there' || act === 'qa-resend') { if (act === 'qa-there' && y.writing) count(y, x, y.writing.task, null); y.writing = null; return go('post'); }
-      if (act === 'qa-brief') { y.said[of.comment] = 'brief'; count(y, x, of.task, of.comment, of.text); return go(then); } if (act === 'qa-other') { y.said[of.comment] = 'other'; return go(then); }
+      if (act === 'qa-brief') { y.said[of.comment] = 'brief'; count(y, x, of.task, of.comment, of.text, of.pr ?? null); return go(then); } if (act === 'qa-other') { y.said[of.comment] = 'other'; return go(then); }
       if (act === 'qa-ready') { y.redo = of.task; return; } if (act === 'qa-leave') return; if (act === 'qa-part') y.part = true;
-      if (act === 'qa-swap') { has(y, of.pr); y.swap = of.pr.number; } if ((act === 'qa-again' || act === 'qa-swap') && y.state === 'done') { y.redo = of.redo ?? null; y.tries = 0; return; } if (act === 'qa-swap') return go(then); if (act === 'qa-again' || act === 'qa-part') { if (a.text) word(y, a.text); y.tries = 0; return go('read'); }
+      if (act === 'qa-swap') { has(y, of.pr); for (const b of Object.values(y.posted)) b.forPr = of.pr.number; } if ((act === 'qa-again' || act === 'qa-swap') && y.state === 'done') { y.redo = of.redo ?? null; y.tries = 0; return; } if (act === 'qa-swap') return go(then); if (act === 'qa-again' || act === 'qa-part') { if (a.text) word(y, a.text); y.tries = 0; return go('read'); }
       word(y, `You asked: "${card.ask?.need}" My answer: ${saidBy(a)}`); go('write');
     });
     record('qa-answered', { ticket: t.id, kind: card?.kind ?? null, act }); if (free) { record('released', { ticket: t.id, why: 'JB does the rest himself, and it is with QA' }); poke(); } return 'again';

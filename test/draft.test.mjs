@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { bare, checkDraft, commentOf, isBrief, isSame, layPapers, readDraft } from '../src/draft.mjs';
+import { bare, checkDraft, commentOf, isBrief, isSame, layPapers, namedPrs, readDraft } from '../src/draft.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'company-draft-')); test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -93,4 +93,10 @@ test('the rules are JB\'s own files as they are now, and built in when they are 
   const md = path.join(root, 'CLAUDE.md'); const skill = path.join(root, 'SKILL.md'); fs.writeFileSync(md, '# Global\n\n## Git\n\nNever push.\n\n## Pull requests\n\nUse these:\n\n```markdown\n## What does this PR do?\n\n## Why?\n```\n\nMORE RULES\n\n## Other\n\nOTHER\n'); fs.writeFileSync(skill, 'THE SKILL');
   const dir = path.join(root, 'p4'); layPapers(dir, facts({ rules: { pr: md, brief: skill } })); const pr = read_(dir, 'pr-rules.md'); assert.match(pr, /## Why\?[\s\S]*MORE RULES/); assert.ok(!/Never push|OTHER/.test(pr)); assert.equal(read_(dir, 'brief-rules.md'), 'THE SKILL');
   const none = path.join(root, 'p5'); layPapers(none, facts({ rules: { pr: path.join(root, 'gone.md'), brief: path.join(root, 'gone2.md') } })); for (const h of ['What does this PR do?', 'Why?', 'Changes', 'Screenshots', 'Test Plan']) assert.ok(read_(none, 'pr-rules.md').includes(`## ${h}`)); for (const h of ['New Feature/Enhancement', 'QA manual testing steps']) assert.ok(read_(none, 'brief-rules.md').includes(`## ${h}`));
+});
+
+test('which pull requests of this repository a brief names', () => {
+  const of = (text) => namedPrs(text, 'made-up/office-app');
+  assert.deepEqual(of('PR: office-app#12\n\nNew Feature/Enhancement'), [12]); assert.deepEqual(of('PR: other-app#3, office-app#12, office-app#14'), [12, 14]); assert.deepEqual(of('PR: [office-app#12](https://github.com/made-up/office-app/pull/12)'), [12]);
+  assert.deepEqual(of('PR: my-office-app#12, office-app#12b, office-app#'), []); assert.deepEqual(of('It is like office-app#12.'), []); assert.deepEqual(of(null), []);
 });

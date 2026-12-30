@@ -18,12 +18,17 @@ export const isSame = (text, comment) => { const a = bare(text); return a !== ''
 
 export const PR_PARTS = ['What does this PR do?', 'Why?', 'Changes', 'Screenshots', 'Test Plan'];
 export const BRIEF_PARTS = ['New Feature/Enhancement', 'QA manual testing steps'];
+// The numbers of the pull requests of this repository that a brief names in its first line.
+const prLine = (lines) => { const first = lines.find(Boolean) ?? ''; return /^PR:/i.test(first) ? first.slice(3).split(',').map((s) => s.trim()) : null; };
+export function namedPrs(comment, slug) {
+  const repo = `${String(slug).split('/')[1]}#`; return (prLine(String(comment ?? '').split(/\r?\n/).map((l) => plain(l).trim())) ?? []).filter((s) => s.startsWith(repo) && /^\d+$/.test(s.slice(repo.length))).map((s) => Number(s.slice(repo.length)));
+}
 // Is this comment a QA brief about this pull request? 'yes', 'maybe' (some of it, or another number), 'no'.
 export function isBrief(comment, { slug, pr }) {
   const lines = String(comment ?? '').split(/\r?\n/).map((l) => plain(l).trim()); const [what, steps] = BRIEF_PARTS.map((h) => lines.findIndex((l) => l.replace(/:$/, '').toLowerCase() === h.toLowerCase()));
   if (what < 0 && steps < 0) return 'no'; const filled = (from, to) => lines.slice(from + 1, to).some(Boolean);
   if (what < 0 || steps < what || !filled(what, steps) || !filled(steps, lines.length)) return 'maybe';
-  const first = lines.find(Boolean); const named = /^PR:/i.test(first) ? first.slice(3).split(',').map((s) => s.trim()) : null; const own = pr == null ? null : `${String(slug).split('/')[1]}#${pr}`;
+  const named = prLine(lines); const own = pr == null ? null : `${String(slug).split('/')[1]}#${pr}`;
   return own === null ? (named ? 'maybe' : 'yes') : named?.includes(own) ? 'yes' : 'maybe';
 }
 
