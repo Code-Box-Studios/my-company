@@ -22,6 +22,7 @@ import { FILES } from './handoff.mjs';
 import { papersOf } from './papers.mjs';
 import { room } from './capacity.mjs';
 import { LANDING } from './asks.mjs';
+import { isFull } from './solver.mjs';
 import * as realChat from './chat.mjs';
 import { INSTRUCTIONS_MAX } from './briefs.mjs';
 
@@ -95,7 +96,7 @@ export function createServer({ cfg, store, dispatcher, clickup, memory = null, l
     return {
       id: t.id, code: t.code, title: t.title, repo: t.repo, office: { company: room?.company ?? null, repo: room?.id ?? null }, stage: t.stage, step: t.step ?? null, team: t.team ?? null, kept: t.kept ?? null,
       waiting: t.waiting ?? null, pending: t.pending ?? null, why: t.why ?? null, moved: t.moved ? { from: t.moved.from, by: t.moved.by, why: t.moved.why ?? null, at: t.moved.at } : null, instructions: t.instructions ?? null, returning: t.returning ?? null, failures: t.failures ?? 0, rounds: t.rounds ?? {}, branch: t.branch ?? null, worktree: t.worktree ?? null,
-      land: t.land ? { state: t.land.state, why: t.land.why ?? null, nextAt: t.land.nextAt ?? null, card: t.land.card ?? null, sending: Boolean(t.land.writing), ...(t.land.state === 'solve' && t.land.solve ? { solve: { files: t.land.solve.files.length, checking: Boolean(t.land.solve.want) } } : {}) } : null, merged: t.merged ? { at: t.merged.at, by: t.merged.by, solved: t.merged.solved ?? 0 } : null,
+      land: t.land ? { state: t.land.state, why: t.land.why ?? null, nextAt: t.land.nextAt ?? null, card: t.land.card ?? null, sending: Boolean(t.land.writing), ...(t.land.state === 'ask' && isFull(t.land.solve) ? { full: true } : {}), ...(t.land.state === 'solve' && t.land.solve ? { solve: { files: t.land.solve.files.length, checking: Boolean(t.land.solve.want) } } : {}) } : null, merged: t.merged ? { at: t.merged.at, by: t.merged.by, solved: t.merged.solved ?? 0 } : null,
       turn: t.turn ? { bot: t.turn.bot, step: t.turn.step, startedAt: t.turn.startedAt ?? null } : null, queuedAt: t.queuedAt ?? null, builtAt: t.builtAt ?? null, costUsd: t.costUsd ?? 0,
     };
   }

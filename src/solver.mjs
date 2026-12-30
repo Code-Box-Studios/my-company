@@ -24,6 +24,8 @@ function saidOn(s) {
   const all = s?.said ?? []; const old = all.filter((x) => typeof x === 'string'); const asked = (x) => /^You asked: "[\s\S]*" My answer: /.test(x);
   return { said: [...old.filter((x) => !asked(x)).map((text) => ({ text, asked: false })), ...all.filter((x) => typeof x !== 'string')], past: [...(s?.past ?? []), ...old.filter(asked)] };
 }
+// Did it stop only because the disk has no room? Before this had a mark of its own, the reason said it.
+export const isFull = (s) => s?.full ?? /^The disk has /.test(s?.gaveUp ?? '');
 const wordsOf = (answer) => [answer?.choice ? `${answer.choice}.` : '', answer?.text ?? ''].filter(Boolean).join(' ');
 
 // The bot's result file. → { question, ask } | { summary, files: [{ file, how }], extra: [{ file, why }] } | null
@@ -71,7 +73,7 @@ export function createSolver({ cfg, store, dispatcher, merge, work, dir, ask, no
   async function look(t, at, { development, tip, v }) {
     const repo = repoOf(t); const l = t.land; const s = l.solve; const still = Boolean(s) && s.print === v.sides; let same = still && !s.stale && s.tip === tip; const published = repo.land.published ?? [];
     if (v.problems.length) return { why: null }; const not = await work.unsolvable(at, { preview: v, development, depFiles: repo.setup.depFiles ?? [] }); if (not) return { why: not };
-    if (same && s.gaveUp) return { why: s.gaveUp, retry: true };
+    if (same && s.gaveUp) return { why: s.gaveUp, retry: true, full: isFull(s) };
     if (l.solution && s) {
       const a = await merge.applied(at, { development, tip, solution: l.solution }); if (!a.ok && !a.stale) throw new Error(a.why);
       if (a.ok) {
@@ -86,7 +88,7 @@ export function createSolver({ cfg, store, dispatcher, merge, work, dir, ask, no
       // An answer to a bot's question was about the two sides as they were. Once they are others it is history.
       const { said, past } = saidOn(s); const old = still ? [] : said.filter((y) => y.asked).map((y) => y.text);
       const fresh = { id: crypto.randomUUID(), round: s?.round ?? 0, development, tip, print: v.sides, files: v.conflicts, types: v.types.filter((y) => y.type.startsWith('CONFLICT')).map((y) => `${y.type}: ${y.paths.join(', ')}`), attempt: null, session: null, said: said.filter((y) => still || !y.asked), past: [...past, ...old].slice(-20), wrong: s?.stale ? s.wrong : [] };
-      Object.assign(x, { state: 'solve', card: null, solution: null, why: null, nextAt: null, solve: same ? { ...x.solve, want: null } : { ...fresh, tries: 0, fails: 0, report: null, checks: null, want: null, spare: null, gaveUp: null } });
+      Object.assign(x, { state: 'solve', card: null, solution: null, why: null, nextAt: null, solve: same ? { ...x.solve, want: null } : { ...fresh, tries: 0, fails: 0, report: null, checks: null, want: null, spare: null, gaveUp: null, full: false } });
     });
     emit({ type: 'ticket', id: t.id }); return { go: true };
   }
@@ -101,6 +103,12 @@ export function createSolver({ cfg, store, dispatcher, merge, work, dir, ask, no
     if (s.want?.tree !== tree && !busy.has(s.id)) await change(t, s.id, (l) => want(l, repo, { development, tree, solution: l.approved.solution }));
     const n = store.get().tickets[t.id]?.land; if (fits(n?.solve?.checks, tree, repo)) return n.solve.checks; if (n?.solve?.want) aside(t, () => check(t, at)); return null;
   }
+  // A merge that stopped at a full disk: is there room now? It is looked at twice a minute.
+  const seen = new Map(); // solve id → when
+  async function roomy(t, where) {
+    const s = t.land.solve; if (!isFull(s) || now() - (seen.get(s.id) ?? 0) < 30_000) return false; seen.set(s.id, now());
+    const at = await where(); return Boolean(at) && !dir.room(repoOf(t), { git: at.dir, base: s.development });
+  }
   // The next piece of work for a ticket in the state `solve`. It never waits for it.
   function step(t, where) {
     const s = t.land.solve; if (busy.has(s.id)) return 'wait'; const rec = s.attempt ? store.get().attempts[s.attempt] : null; if (rec && !rec.receipt) return 'wait';
@@ -111,7 +119,7 @@ export function createSolver({ cfg, store, dispatcher, merge, work, dir, ask, no
   // the two sides are still the ones he was asked about, before a bot reads his answer.
   function told(l, answer, { question = null, anew = false } = {}) {
     const s = l.solve; const words = question ? `You asked: "${question}" My answer: ${wordsOf(answer)}` : answer?.text; const had = saidOn(s); s.past = had.past; s.said = [...had.said, ...(words ? [{ text: words, asked: Boolean(question) }] : [])].slice(-20);
-    if (anew) { if (s.checks?.list.some((c) => c.ok === false) && !current(l, l.seen)) s.stale = true; Object.assign(s, { round: s.round + 1, tries: 0, fails: 0, wrong: [], spare: null, gaveUp: null, want: null, checks: null }); l.solution = null; }
+    if (anew) { if (s.checks?.list.some((c) => c.ok === false) && !current(l, l.seen)) s.stale = true; Object.assign(s, { round: s.round + 1, tries: 0, fails: 0, wrong: [], spare: null, gaveUp: null, full: false, want: null, checks: null }); l.solution = null; }
     Object.assign(l, { state: 'look', card: null, approved: null, why: null, nextAt: null });
   }
 
@@ -144,7 +152,7 @@ export function createSolver({ cfg, store, dispatcher, merge, work, dir, ask, no
     if (r.busy) { await change(t, id, (l) => { if (!l.solve.attempt) return false; l.solve.attempt = null; }); return waits(t, id, r.why); }
     await change(t, id, (l) => {
       l.solve.attempt = null; if (r.made?.clean) { again(l); return; }
-      l.solve.fails += 1; if (full || (r.made && !r.made.retry) || l.solve.fails >= TRIES) { l.solve.gaveUp = full ?? `The folder for the merge could not be made ready: ${clean(r.why, 600)}`; again(l); } else { l.why = clean(r.why, 600); l.nextAt = now() + SOON * l.solve.fails; }
+      l.solve.fails += 1; if (full || (r.made && !r.made.retry) || l.solve.fails >= TRIES) { l.solve.full = Boolean(full); l.solve.gaveUp = full ?? `The folder for the merge could not be made ready: ${clean(r.why, 600)}`; again(l); } else { l.why = clean(r.why, 600); l.nextAt = now() + SOON * l.solve.fails; }
     });
     return true;
   }
@@ -197,6 +205,6 @@ export function createSolver({ cfg, store, dispatcher, merge, work, dir, ask, no
   const idle = async () => { while (busy.size) await Promise.all(busy.values()); };
   // What the company runs itself is ended. A turn of the bot ends with the company, and starts again with it.
   async function stop() { stopped = true; for (const id of [...busy.keys()]) await dispatcher.stopJob(id); await idle(); }
-  return { policyOf, look, checked, step, told, tidy, idle, stop, busy: () => busy.size > 0 };
+  return { policyOf, look, checked, roomy, step, told, tidy, idle, stop, busy: () => busy.size > 0 };
 }
 const clean20 = (v) => { const s = String(v ?? ''); return s.length > 20_000 ? `${s.slice(0, 20_000)}\n[cut]` : s; };

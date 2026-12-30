@@ -3,6 +3,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { ROOM, tooSmall } from '../src/disk.mjs';
 import { actOf, askFor, botAsk, landCard, upgraded, whyFailed, saidOf, MERGE, MERGE_MINE, SKIP_PICTURES, TAKE_PICTURES, FOLLOW_CHECK, KEEP_PLAN, ACCEPT_WORK, FIX_WORK, ASIDE } from '../src/asks.mjs';
 import { open } from '../src/door.mjs';
 import { world, plays, dirOf, cleanupWorlds } from './helpers/world.mjs';
@@ -235,4 +236,11 @@ test('the question of the bot that solves a merge: its options decide nothing by
 test('every card of the company with fixed choices takes a note for the bots', () => {
   for (const kind of ['setup', 'status', 'taken-away', 'held']) assert.equal(askFor({ kind, question: 'q', choices: ['Try again', 'Drop it'] }).ask.box, 'note', kind);
   const many = askFor({ kind: 'setup', question: 'q', left: { folder: '/w', files: ['a', 'b'], count: 70, own: '' } }); assert.match(many.ask.need, /^Its folder has 70 changes that nobody committed\. Set them aside and go on\?$/); assert.deepEqual([many.ask.files.length, many.ask.count, many.ask.own], [2, 70, false]);
+});
+test('the card of a merge says what it is about: a full disk, a bot that did not get it done, or a conflict no bot solves', () => {
+  const of = { solver: true }; const why = tooSmall(200_000, 50 * 1024 ** 2, 'an install and two copies'); const full = landCard('conflict', { of, conflicts: ['a', 'b'], why, retry: true, full: true }).ask;
+  assert.equal(full.run, ROOM); assert.ok(full.lines.some((l) => /50 MB left\. For an install and two copies of the packages it needs 260 MB\.$/.test(l)), full.lines.join('|')); assert.ok(!full.lines.join(' ').includes('sudo'), 'the command stands by itself'); assert.match(full.lines[0], /solves the 2 conflicts itself, and starts by itself/); assert.equal(full.options[0].words, undefined, 'there is nothing to say to it');
+  const gb = landCard('conflict', { of, conflicts: ['a'], why: 'The disk has 1.0 GB free, and solving a merge needs 3 GB.', retry: true, full: true }).ask; assert.equal(gb.run, undefined); assert.match(gb.lines[0], /solves the conflict itself/);
+  const again = landCard('conflict', { of, conflicts: ['a'], why: 'It tried 3 times.', retry: true }).ask; assert.match(again.need, /^The Development Claude did not get this merge done\./); assert.equal(again.recommended, 'Try again');
+  const his = landCard('conflict', { of, conflicts: ['a'], why: 'a was deleted.' }).ask; assert.match(his.need, /This one is yours to merge/); assert.equal(his.recommended, MERGE_MINE); for (const a of [full, again, his]) assert.doesNotMatch(a.need, /Who merges/);
 });

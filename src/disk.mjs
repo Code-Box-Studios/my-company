@@ -8,6 +8,8 @@ import path from 'node:path';
 const MB = 1024 ** 2;
 const EACH = 1024;      // what one entry takes, both rounded up: about 750 bytes were measured
 const LEAVE = 64 * MB;  // stays free for everything else on the disk
+export const ROOM = 'sudo btrfs balance start -dusage=75,limit=10 /home'; // what JB runs to make room
+export const HOW = ` "df" does not show this. In a terminal this makes room: ${ROOM}`;
 export const PACKAGES = 70_000; // entries in the packages of a big frontend, for a repository nothing was installed for yet
 
 // dir: a folder that is there. → bytes | null when the disk has no such limit, or does not say
@@ -31,5 +33,5 @@ export function smallRoom(dir, { sys = '/sys/fs/btrfs', mounts = '/proc/self/mou
 // Whether so many entries fit. → null | why not, for JB
 export function tooSmall(entries, left, what = 'a copy') {
   const needs = entries * EACH + LEAVE; if (left === null || left >= needs) return null; const mb = (n) => `${Math.ceil(n / MB)} MB`;
-  return `The disk has too little room for small files: ${mb(left)} left. For ${what} of the packages it needs ${mb(needs)}. "df" does not show this. In a terminal this makes room: sudo btrfs balance start -dusage=75,limit=10 /home`;
+  return `The disk has too little room for small files: ${mb(left)} left. For ${what} of the packages it needs ${mb(needs)}.${HOW}`;
 }

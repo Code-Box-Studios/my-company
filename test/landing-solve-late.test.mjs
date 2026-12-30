@@ -57,7 +57,7 @@ test('a commit made by hand after the card: the checks on the new card are of th
 });
 test('what a bot cannot decide is JB\'s from the start: a deleted file, a dependency file, too little disk', async () => {
   const w = await clash([], { waits: true }); w.theirs('package.json', '{"name":"theirs"}\n'); w.r.keep = true; await w.build(); assert.ok(w.card());
-  const v = await clash([], { waits: true }); v.free = 1; await v.build(); const card = v.card(); assert.deepEqual([card.kind, jobs(v).length], ['conflict', 0]); assert.match(card.ask.lines.join('\n'), /The disk has/); assert.ok(card.choices.includes('Try again'));
+  const v = await clash([], { waits: true }); v.free = 1; await v.build(); const card = v.card(); assert.deepEqual([card.kind, jobs(v).length], ['conflict', 0]); assert.match(card.ask.lines.join('\n'), /The disk has/); assert.ok(!/\?/.test(card.ask.need)); assert.ok(card.choices.includes('Try again'));
   const x = await rig({ solve: true, script: plays({ implement: [mine] }) }); git(x.dev, 'fetch', '-q'); git(x.dev, 'switch', '-q', '-C', 'tmp', 'origin/development'); git(x.dev, 'rm', '-q', F); git(x.dev, '-c', 'user.name=O', '-c', 'user.email=o@scratch.invalid', 'commit', '-q', '-m', 'gone'); git(x.dev, 'push', '-q', 'origin', 'tmp:development'); await x.build();
   assert.deepEqual([x.card().kind, x.card().choices, jobs(x).length], ['conflict', [MINE, BACK], 0]); assert.match(x.card().ask.lines.join('\n'), /README\.md/);
 });
@@ -107,4 +107,16 @@ test('an answer that was followed is history once the files change; what he said
 test('what he said is kept when it was saved in the form before this one', async () => {
   const w = await clash([good(), good()]); await w.store.update((st) => { st.tickets.t1.land.solve.said = ['You asked: "Which name stays?" My answer: Ours', 'You asked: "May the bar go?" Keep it.', 'Keep the blue line.']; delete st.tickets.t1.land.solve.past; }); await w.again(plays({ solve: [good()] })); await w.press(AGAIN, 'And the red one.');
   const { prompt } = jobs(w).at(-1); assert.match(prompt, past); assert.match(prompt, /What JB said about this merge\n[\s\S]*May the bar go\?" Keep it\.[\s\S]*Keep the blue line\.[\s\S]*And the red one\./); assert.ok(prompt.indexOf('My answer: Ours') > prompt.indexOf('earlier state of the two sides'), 'the old answer is history: it is not known which files it was about');
+});
+const FULL = /^Your disk is full\. The Development Claude/;
+test('too little room on the disk: JB is not asked who merges, and the bot begins by itself once there is room', async () => {
+  const w = await clash([good()], { waits: true }); w.free = 1; await w.build(); const first = w.card(); assert.match(first.ask.need, FULL); assert.deepEqual([first.ask.type, first.ask.full, first.ask.recommended, first.choices, jobs(w).length], ['room', true, null, ['Try again', MINE, BACK], 0]);
+  await w.rest(); assert.equal(w.card().id, first.id, 'the card stays while there is no room'); w.free = 1e12; w.later(1); await w.rest(); const card = w.card(); assert.deepEqual([card.kind, jobs(w).length], ['solved', 1]); assert.match(w.store.get().door.find((d) => d.id === first.id).answer.gone, /room/); await w.press(MERGE); assert.equal(onDev(w, F), 'mine and theirs');
+});
+test('too little room, and he presses before there is any: he is told the same again, and nothing is lost', async () => {
+  const w = await clash([good()], { waits: true }); w.free = 1; await w.build(); const first = w.card(); await w.press('Try again'); const card = w.card(); assert.notEqual(card.id, first.id); assert.match(card.ask.need, FULL); assert.equal(jobs(w).length, 0); w.free = 1e12; w.later(1); await w.rest(); assert.equal(w.card().kind, 'solved');
+  const v = await clash([good()], { waits: true }); v.free = 1; await v.build(); v.free = 1e12; v.later(1); await v.press(MINE); assert.equal(v.t().land.state, 'mine', 'his answer counts, also when there is room by then'); assert.equal(jobs(v).length, 0);
+});
+test('a card about the disk from before it had its own form is written anew', async () => {
+  const w = await clash([good()], { waits: true }); w.free = 1; await w.build(); await w.store.update((st) => { delete st.tickets.t1.land.solve.full; const d = st.door.find((x) => x.id === st.tickets.t1.land.card); delete d.ask.full; d.ask.need = 'This conflicts with development in 1 file. Who merges it?'; }); await w.rest(); assert.match(w.card().ask.need, FULL); assert.equal(w.cards().length, 1);
 });

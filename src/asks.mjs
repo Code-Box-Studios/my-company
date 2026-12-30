@@ -1,6 +1,7 @@
 // What JB is asked at his door, as a card that stands on its own: what is needed from him, why, what each answer
 // does, and which one is recommended. A bot writes the card for its own question; the company writes it for
 // everything else. Nothing here reads a file or changes the state.
+import { HOW, ROOM } from './disk.mjs';
 
 const text = (v, max) => { const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : ''; return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
 
@@ -172,7 +173,7 @@ export function askFor({ kind, question, step = null, facts = null, turn = null,
 // The card of a finished ticket. facts: { of, problems, conflicts, gain, proof, commits, why }. lines: why, one fact each.
 // → { kind, question, choices, ask }
 const some = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
-export function landCard(kind, { of = null, problems = [], conflicts = [], gain = null, proof = null, commits = 0, why = '', doubt = false, retry = false, solved = null, question = '', bot = null } = {}) {
+export function landCard(kind, { of = null, problems = [], conflicts = [], gain = null, proof = null, commits = 0, why = '', doubt = false, retry = false, full = false, solved = null, question = '', bot = null } = {}) {
   const back = { ...own(SEND_BACK, 'Write below what has to change. The same bots change it, check it again, and then ask you again.'), words: true };
   const mine = own(MERGE_MINE, ALONE);
   const card = (type, question, lines, options, recommended, because, more = {}) => ({ kind, question, choices: options.map((o) => o.label), ask: { v: CARD, type, need: question, why: lines.join(' '), lines, options, recommended, because, box: 'note', of, ...more } });
@@ -182,7 +183,14 @@ export function landCard(kind, { of = null, problems = [], conflicts = [], gain 
   const before = doubt ? ['You approved this before, and the company does not know what came of it. It is not in development now.'] : [];
   const checked = proof?.check === 'clean' ? 'The check found nothing open.' : proof?.check === 'accepted' ? `You took it with ${some(proof.points?.length ?? 0, 'open point')}.` : 'There is no proof of a check for this version.';
   const more = { files: conflicts.slice(0, 50), count: conflicts.length };
-  if (kind === 'conflict') return card('choose', `This conflicts with development in ${some(conflicts.length, 'file')}. Who merges it?`, [...before, ...problems, ...(why ? [why] : []), checked, 'Nothing was sent.'], [...(retry ? [{ label: 'Try again', means: 'The Development Claude starts on it once more. You can tell it what to do differently.', act: 'differently', words: 'may' }] : []), mine, back], MERGE_MINE, retry ? 'the bot did not get it done.' : 'this is a conflict the bots do not solve.', more);
+  if (kind === 'conflict') {
+    const facts = (...say) => [...before, ...problems, ...say.filter(Boolean), checked, 'Nothing was sent.']; const again = (means, o = {}) => ({ label: 'Try again', means, act: 'differently', ...o }); const n = conflicts.length;
+    // No room on the disk is no question of who merges: the Development Claude does, and the company starts it by itself.
+    if (full) return card('room', 'Your disk is full. The Development Claude cannot start on this merge yet.', facts(`It solves the ${n === 1 ? 'conflict' : `${n} conflicts`} itself, and starts by itself once there is room. You only make the room.`, why.replace(HOW, '.').replace(/\.\.$/, '.')),
+      [again('The company looks at the disk right away. It also does so by itself, twice a minute.'), mine, back], null, '', { ...more, full: true, ...(why.endsWith(HOW) ? { run: ROOM } : {}) });
+    if (retry) return card('choose', 'The Development Claude did not get this merge done. How does it go on?', facts(`It conflicts with development in ${some(n, 'file')}.`, why), [again('The Development Claude starts on it once more. You can tell it what to do differently.', { words: 'may' }), mine, back], 'Try again', 'a line from you on what to do differently helps most.', more);
+    return card('choose', `This one is yours to merge. It conflicts with development in ${some(n, 'file')}, in a way the bots do not solve.`, facts(why), [mine, back], MERGE_MINE, 'what is right here cannot be read from the files.', more);
+  }
   const unseen = proof?.pictures === 'waived'; const clean = proof?.check === 'clean';
   const lines = [...before, ...problems, checked,
     ...(gain ? [`It changes ${some(gain.files.length, 'file')} in development: ${gain.added} lines added, ${gain.removed} removed.${gain.more ? ` It also brings ${some(gain.more, 'commit')} from main that development does not have yet.` : ''}`] : []),

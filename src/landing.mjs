@@ -7,7 +7,7 @@ import * as realGit from './git.mjs';
 import { actOf, landCard } from './asks.mjs';
 import { find, raiseIn } from './door.mjs';
 import { TARGET, solutionId } from './merge.mjs';
-import { asGood, createSolver } from './solver.mjs';
+import { asGood, createSolver, isFull } from './solver.mjs';
 import { MERGED } from './status.mjs';
 
 const WAITS = [1, 2, 5, 15].map((m) => m * 60_000); // after GitHub or ClickUp did not answer
@@ -147,7 +147,7 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     const got = s?.solved ?? null; const kind = got ? 'solved' : v.kind; const commits = based ? await work.ownLine(at, { base: t.base, tip }) : []; const gain = based && kind !== 'conflict' ? await work.gainOf(at, { base: t.base, against: f.development, tip, tree: got?.tree ?? null }) : null;
     const known = proof.proofOf(t.id, tip) ?? dispatcher.prove?.(t.id) ?? null; // a ticket from before the company kept proofs gets it now, while its files are there
     const of = { repo: at.repo, url: at.url, branch: t.branch, work: tip, commits, gen: t.land.gen, base: t.base, against: f.development, trunk: f.trunk, ...(solver ? { solver: true } : {}), ...(got ? { solution: got.solution, sid: got.sid, tree: got.tree, checks: got.checks.list, policy: got.policy, report: got.report } : {}) };
-    return ask(t, landCard(kind, { of, problems: v.problems, conflicts: v.conflicts, gain, proof: known, commits: commits.length, doubt: Boolean(t.land.doubt), why: s?.why ?? '', retry: Boolean(s?.retry), solved: got }), got || s?.retry ? told : { ...told, solve: null, solution: null }); // nothing for the bot to do any more
+    return ask(t, landCard(kind, { of, problems: v.problems, conflicts: v.conflicts, gain, proof: known, commits: commits.length, doubt: Boolean(t.land.doubt), why: s?.why ?? '', retry: Boolean(s?.retry), full: Boolean(s?.full), solved: got }), got || s?.retry ? told : { ...told, solve: null, solution: null }); // nothing for the bot to do any more
   }
 
   async function answered(t, card) {
@@ -271,7 +271,8 @@ export function createLanding({ cfg, store, dispatcher, clickup, merge, work, pr
     if (l.state === 'done' || !due) return 'wait';
     if (l.state === 'ask') { const card = find(store.get(), l.card); if (!card) return anew(t); if (card.answer) return answered(t, card);
       if (solver && card.kind === 'solved' && card.ask?.of?.policy !== solver.policyOf(repoOf(t))) return anew(t);
-      if (solver && card.kind === 'conflict' && !card.ask?.of?.solver) return anew(t); } // from before there was a bot for it
+      if (solver && card.kind === 'conflict' && (!card.ask?.of?.solver || (isFull(l.solve) && !card.ask.full))) return anew(t); // from before there was a bot for it, or before a full disk had its own card
+      if (solver && card.ask?.full && await solver.roomy(t, () => where(t))) { await patch(id, l.gen, (x, st, y) => { if (y.card !== card.id || find(st, card.id)?.answer) return; away(st, x, 'there is room on the disk now', now()); solver.told(y, null, { anew: true }); }); return 'again'; } }
     if (l.state === 'look') return look(t); if (l.state === 'go') return go(t); if (l.state === 'end') return finish(t);
     if (readAt() > (l.readAt ?? 0)) return recheck(t); if (l.state !== 'solve') return 'wait'; return solver && l.solve ? solver.step(t, () => where(tk(id))) : anew(t);
   }
