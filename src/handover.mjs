@@ -166,7 +166,7 @@ export function createHandover({ cfg, store, dispatcher, clickup, pulls, merge, 
     }, { sure: true }); return ok;
   }
   // What came of it. `writing` goes in the same update.
-  async function end(t, outcome, fn = null) { let w = null; await patch(t, (q, x, st) => { if (!q.writing) return false; w = q.writing; q.writing = null; clear(q); fn?.(q, x, w, st); }); record('handover-sent', { ticket: t.id, what: w?.what, task: w?.task, outcome }); return 'again'; }
+  async function end(t, outcome, fn = null) { let w = null; await patch(t, (q, x, st) => { if (!q.writing) return false; w = q.writing; q.writing = null; clear(q); fn?.(q, x, w, st); }); record('handover-sent', { ticket: t.id, what: w?.what, task: w?.task, outcome }); if (w?.what === 'status') emit({ type: 'tickets' }); return 'again'; }
   const has = (q, p) => { q.pr = { number: p.number, url: p.url }; };
   const another = (t, p) => held(tk(t.id), `Pull request #${p.number} shows another commit than the one you approved: ${short(p.head)} and not ${short(t.qa.tip)}. Somebody pushed to its branch. Nothing was posted and nothing was moved.`);
 

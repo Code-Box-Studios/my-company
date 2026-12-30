@@ -23,6 +23,7 @@ test('a merged ticket gets its pull request, its brief and ready for qa; its tea
   assert.deepEqual(w.t().briefed, [{ tip, task: 't1', comment: c.id }]); assert.equal(w.t('t4').stage, 'built'); const [turn] = w.asked(); assert.deepEqual([w.asked().length, turn.bot.id, turn.resume], [1, 'senior-1', true]); assert.equal(fs.existsSync(path.join(w.stateDir, 'handover', q.id)), false); assert.equal(w.store.get().listener.rows.find((r) => r.id === 't1').status, 'ready for qa');
   await w.list(); await w.list(); complete(w); assert.equal(w.asked().length, 1); assert.deepEqual([w.t('t2').land.state, Object.keys(w.store.get().attempts).length], ['ask', 0]);
 });
+test('a move is told to the page, which then reads the list again', async () => { const w = await merged(); assert.equal(w.said.filter((x) => x === 'tickets').length, 1); });
 test('without `pr` in the settings nothing of this happens, and the status alone frees the team', async () => {
   const w = await merged({ off: true }); assert.deepEqual([w.t().land.state, w.t().kept, w.q(), w.fake.calls().length, w.cu.posted.length], ['done', 1, undefined, 0, 0]); w.cu.tasks.t1.status = 'ready for qa'; await w.list(); assert.equal(w.t().kept, null); await w.list(); assert.equal(w.q(), undefined);
   w.on(); await w.list(); assert.deepEqual([w.q(), w.fake.calls().length], [undefined, 0], 'a ticket that was through before this existed is left alone');

@@ -50,7 +50,7 @@ export async function handed(o = {}) {
     // GitHub's own side knows the branches of the made-up address, and an open pull request shows what its branch is at.
     const sync = () => { const branches = Object.fromEntries(git(x.r.remote, 'for-each-ref', '--format=%(refname:strip=2) %(objectname)', 'refs/heads').split('\n').map((l) => l.split(' '))); x.fake.set({ branches, pulls: x.fake.read().pulls.map((p) => (p.state === 'OPEN' && branches[p.headRefName] ? { ...p, headRefOid: branches[p.headRefName] } : p)) }); };
     const pulls = { labels: heard('labels', real.labels), find: heard('find', (...a) => { sync(); return real.find(...a); }), open: heard('open', (...a) => { sync(); return real.open(...a); }) };
-    const hand = createHandover({ cfg: x.cfg, store: x.store, dispatcher: x.d, clickup: { ...c, comment: heard('comment', c.comment), update: heard('update', c.update), commentsSince: heard('commentsSince', c.commentsSince), tasks: heard('tasks', c.tasks) }, pulls, merge: x.parts.merge, proof: x.parts.proof, now, log: (e) => { x.errors.push(e); } });
+    const hand = createHandover({ cfg: x.cfg, store: x.store, dispatcher: x.d, clickup: { ...c, comment: heard('comment', c.comment), update: heard('update', c.update), commentsSince: heard('commentsSince', c.commentsSince), tasks: heard('tasks', c.tasks) }, pulls, merge: x.parts.merge, proof: x.parts.proof, now, log: (e) => { x.errors.push(e); }, emit: (e) => { (x.said ??= []).push(e.type); } });
     x.hand = hand; return { tick: () => { land.tick(); hand.tick(); }, idle: async () => { await land.idle(); await hand.idle(); }, stop: async () => { await Promise.all([land.stop(), hand.stop()]); } };
   } });
   if (!o.off) w.cfg.repos[0].land.pr = PR; w.on = () => { w.cfg.repos[0].land.pr = PR; };
