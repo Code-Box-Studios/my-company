@@ -22,11 +22,13 @@ export function createPictures({ cfg, runBox = realBox, can = canBox, headOf, mo
   const dirOf = (attempt) => (typeof attempt === 'string' && ATTEMPT.test(attempt) ? path.join(root, attempt) : null);
   const isFile = (f) => { try { return fs.lstatSync(f).isFile(); } catch { return false; } }; const isDir = (f) => { try { return fs.statSync(f).isDirectory(); } catch { return false; } };
 
-  // ---------- the record of a turn: { attempt, head, scenes: sha256 | null, sheets: [id] } ----------
+  // ---------- the record of a turn: { attempt, head, scenes: sha256 | null, all: [id] | null, sheets: [id] } ----------
+  // all: every scene of that file, once a run has read it. One scene of several is a try, so nothing counts until each has a picture.
   const load = (attempt) => { const dir = dirOf(attempt); if (!dir) return null; try { const r = JSON.parse(fs.readFileSync(path.join(dir, 'record.json'), 'utf8')); return r?.attempt === attempt && Array.isArray(r.sheets) ? r : null; } catch { return null; } };
   const save = (r) => { const dir = dirOf(r.attempt); fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); const f = path.join(dir, `record.${crypto.randomUUID()}`); fs.writeFileSync(f, JSON.stringify(r), { mode: 0o600 }); fs.renameSync(f, path.join(dir, 'record.json')); };
   const sheetOf = (attempt, id) => path.join(dirOf(attempt), `${id}.png`);
-  const given = (r) => { const sheets = r.sheets.map((id) => ({ id, file: sheetOf(r.attempt, id) })).filter((s) => isFile(s.file)); return sheets.length ? { attempt: r.attempt, head: r.head, sheets } : null; };
+  const lacks = (r) => (r.all ?? []).filter((id) => !r.sheets.includes(id)); const whole = (r) => Boolean(r.all?.length) && !lacks(r).length;
+  const given = (r) => { if (!whole(r)) return null; const sheets = r.sheets.map((id) => ({ id, file: sheetOf(r.attempt, id) })).filter((s) => isFile(s.file)); return sheets.length === r.sheets.length ? { attempt: r.attempt, head: r.head, sheets } : null; };
 
   // Which pictures count: the one place that says it. attempt: the turn that is being ended, or null. A turn that asked for
   // pictures has its own and no others, and only while the scenes file is still the one they were taken with. One that did
@@ -58,24 +60,24 @@ export function createPictures({ cfg, runBox = realBox, can = canBox, headOf, mo
     const show = (sub, files) => use(sub, (p) => { for (const n of p.list()) p.remove(n); for (const f of files) p.write(f.name, f.data); return files.map((f) => `${sub}/${f.name}`); }, true) ?? [];
 
     async function serve(ask) {
-      const only = Array.isArray(ask.only) && ask.only.length ? [...new Set(ask.only.map(String))].slice(0, 40) : null; let r = load(attempt) ?? { attempt, head, scenes: null, sheets: [] };
+      const only = Array.isArray(ask.only) && ask.only.length ? [...new Set(ask.only.map(String))].slice(0, 40) : null; let r = load(attempt) ?? { attempt, head, scenes: null, all: null, sheets: [] };
       save(r); // from here on it is written down that this turn asked
-      const no = (why, more = {}) => ({ ok: false, why, said: '', pictures: [], failed: [], counts: r.sheets, missing: [], ...more });
-      if (runs >= RUNS) return no(`${RUNS} runs were taken in this turn. There are no more: go on with what there is.`);
+      const counts = () => ({ counts: whole(r) ? r.sheets : [], missing: lacks(r) }); const no = (why, more = {}) => ({ ok: false, why, said: '', pictures: [], failed: [], ...counts(), ...more });
+      if (runs >= RUNS) return no(`${RUNS} runs were taken in this turn. There are no more. ${whole(r) ? 'Go on with what there is.' : `What there is does not count${lacks(r).length ? `, because there is no picture of ${lacks(r).join(', ')}` : ''}.`}`);
       const f = use('', (p) => p.read('scenes.mjs', SCENES_MAX)); if (!f) return no(`There is no scenes file at ${rel}/scenes.mjs.`); if (f.clipped) return no(`The scenes file is larger than ${SCENES_MAX / 1000} KB.`);
       const drop = (ids) => { for (const id of ids) fs.rmSync(sheetOf(attempt, id), { force: true }); r = { ...r, sheets: r.sheets.filter((id) => !ids.includes(id)) }; save(r); };
-      const version = sha(f.data); if (r.scenes !== version) { const old = r.sheets; r = { ...r, scenes: version }; drop(old); show('out/contact', []); }
+      const version = sha(f.data); if (r.scenes !== version) { const old = r.sheets; r = { ...r, scenes: version, all: null }; drop(old); show('out/contact', []); }
       if (headOf(worktree) !== head) return no('The branch is at another commit now. Pictures are only taken of the one this turn is about.');
       const modules = modulesOf(repo, head); if (!modules) return no('The packages of this commit are not in the company\'s cache, so the app cannot be started. Nothing is installed for a picture.');
       const pc = await readPc(); if (closed) return null; const fits = room(pc, cfg.floors, { load: false }); if (!fits.ok) return no(`The PC has no room for it now: ${fits.why.join(', ')}. Ask again in some minutes.`);
       const scenes = path.join(dirOf(attempt), 'scenes.mjs'); fs.writeFileSync(scenes, f.data, { mode: 0o600 }); runs += 1;
       const x = await runBox({ repo: repo.path, head, tool: repo.pictures.tool, browsers, modules, scenes, only, attempt, env: repo.pictures.env ?? {}, onStart: (fn) => { kill = fn; } }); kill = null; if (closed) return null;
       if (headOf(worktree) !== head) { drop(r.sheets); show('out/contact', []); return no('A commit was made while the pictures were taken, so they are not of this one.', { said: x.said.slice(-SAID) }); }
-      const sheets = x.pictures.filter((p) => p.kind === 'sheet').map((p) => ({ id: p.name.slice(0, -4), ...p })); let failed = [];
+      const sheets = x.pictures.filter((p) => p.kind === 'sheet').map((p) => ({ id: p.name.slice(0, -4), ...p })); let failed = []; if (x.scenes.length) r = { ...r, all: [...x.scenes] };
       if (x.ok) { for (const p of sheets) fs.writeFileSync(sheetOf(attempt, p.id), p.data, { mode: 0o600 }); r = { ...r, sheets: [...new Set([...r.sheets, ...sheets.map((p) => p.id)])].sort() }; save(r); show('out/failed', []); }
       else { drop(only ?? r.sheets); failed = show('out/failed', x.pictures); }
       const pictures = show('out/contact', r.sheets.map((id) => ({ name: `${id}.png`, data: fs.readFileSync(sheetOf(attempt, id)) })));
-      return { ok: x.ok, why: x.why, said: x.said.slice(-SAID), pictures, failed, counts: r.sheets, missing: x.scenes.filter((id) => !r.sheets.includes(id)) };
+      return { ok: x.ok, why: x.why, said: x.said.slice(-SAID), pictures, failed, ...counts() };
     }
 
     // One request at a time, in the order they lie there.

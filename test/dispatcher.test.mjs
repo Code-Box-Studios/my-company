@@ -512,6 +512,8 @@ test('what a conversation has cost is counted once, however often it goes on', a
   // Claude says at the end of every turn what the whole conversation has cost so far.
   const w = await world({ script: plays({ plan: [{ costUsd: 1.5 }], 'review-plan': [{ verdict: 'CHANGES' }], 'revise-plan': [{ costUsd: 4 }], implement: [{ costUsd: 2 }], 'review-code': [{ costUsd: 4.25 }] }) }); await w.go();
   assert.equal(w.t().stage, 'built'); assert.equal(w.t().costUsd, 6.25);
+  // One that breaks off in it may say 0, or less than before: what was counted stays counted.
+  const x = await world({ script: plays({ plan: [{ costUsd: 1.5 }], 'review-plan': [{ verdict: 'CHANGES' }], 'revise-plan': [{ costUsd: 0, ok: false, error: 'API 529', noProof: true, events: [{ kind: 'say', text: 'I begin.' }] }, { costUsd: 2 }], implement: [{ costUsd: 1 }], 'review-code': [{ costUsd: 2 }] }) }); await x.go(); assert.equal(x.t().stage, 'built'); assert.equal(x.t().costUsd, 3);
 });
 test('a conversation from before that was written down starts to count from where it is', async () => {
   const w = await world({ script: plays({ plan: [{ costUsd: 1.5 }], 'review-plan': [{ verdict: 'CHANGES', after: () => w.store.update((st) => { delete st.tickets.t1.sessions.senior.cost; }) }], 'revise-plan': [{ costUsd: 4 }], 'review-code': [{ costUsd: 5 }] }) }); await w.go();

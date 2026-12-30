@@ -45,15 +45,23 @@ test('nothing is taken in before it is opened, and what an earlier turn asked is
 });
 test('two requests are answered one after the other, and the ninth run is refused', async () => {
   let at = 0; let most = 0; const w = rig({ box: async () => { at += 1; most = Math.max(most, at); await sleep(15); at -= 1; return {}; } }); const s = w.begin(); s.open(); w.write(scenes({ one: '', two: '' })); const [a, b] = await Promise.all([w.ask(['one']), w.ask(['two'])]); assert.deepEqual([a.ok, b.ok, most], [true, true, 1]);
-  for (let i = 0; i < 6; i++) assert.equal((await w.ask(['one'])).ok, true); const n = await w.ask(['one']); assert.equal(n.ok, false); assert.match(n.why, /8 runs/); assert.equal(w.runs.length, 8); await s.close();
+  for (let i = 0; i < 6; i++) assert.equal((await w.ask(['one'])).ok, true); const n = await w.ask(['one']); assert.equal(n.ok, false); assert.match(n.why, /8 runs/); assert.deepEqual([n.counts, n.missing], [['one', 'two'], []]); assert.equal(w.runs.length, 8); await s.close();
 });
 test('a run with a problem does not count, and takes the older picture of its scenes with it', async () => {
   const w = rig({ box: ({ n }) => (n === 2 ? { ok: false, why: 'The tool found a problem.', said: 'cut off' } : {}) }); const s = w.begin(); s.open(); w.write(scenes({ one: '', two: '' })); await w.ask(); const b = await w.ask(['two']);
-  assert.deepEqual([b.ok, b.why, b.said, b.failed, b.counts, b.missing], [false, 'The tool found a problem.', 'cut off', ['out/failed/two.png'], ['one'], ['two']]); assert.deepEqual([w.names('contact'), w.names('failed')], [['one.png'], ['two.png']]); await s.close(); assert.deepEqual(w.evidence('att-1'), ['one']);
+  assert.deepEqual([b.ok, b.why, b.said, b.failed, b.counts, b.missing], [false, 'The tool found a problem.', 'cut off', ['out/failed/two.png'], [], ['two']]); assert.deepEqual([w.names('contact'), w.names('failed')], [['one.png'], ['two.png']]); const c = await w.ask(['two']); assert.deepEqual([c.ok, c.counts, c.missing], [true, ['one', 'two'], []]); await s.close(); assert.deepEqual(w.evidence('att-1'), ['one', 'two']);
 });
 test('pictures belong to one version of the scenes file', async () => {
   const w = rig({ box: ({ n }) => (n === 3 ? { ok: false, why: 'It did not end.', names: [] } : {}) }); const s = w.begin(); s.open(); w.write(scenes({ one: '', two: '' }, 'const shared = 1;')); await w.ask(); w.write(scenes({ one: '', two: '' }, 'const shared = 2;')); const b = await w.ask(['one']);
-  assert.deepEqual([b.counts, b.missing], [['one'], ['two']]); assert.deepEqual(w.names('contact'), ['one.png']); w.write(scenes({ one: '', two: '' }, 'const shared = 3;')); const c = await w.ask(['one']); assert.deepEqual([c.ok, c.counts], [false, []]); assert.deepEqual(w.names('contact'), []); await s.close(); assert.equal(w.evidence('att-1'), null);
+  assert.deepEqual([b.counts, b.missing], [[], ['two']]); assert.deepEqual(w.names('contact'), ['one.png']); w.write(scenes({ one: '', two: '' }, 'const shared = 3;')); const c = await w.ask(['one']); assert.deepEqual([c.ok, c.counts], [false, []]); assert.deepEqual(w.names('contact'), []); await s.close(); assert.equal(w.evidence('att-1'), null);
+});
+test('one scene of several is a try: nothing counts until every scene of the file has a picture', async () => {
+  const w = rig(fine); const s = w.begin(); s.open(); w.write(scenes({ one: '', two: '' })); const a = await w.ask(['one']); assert.deepEqual([a.ok, a.pictures, a.counts, a.missing], [true, ['out/contact/one.png'], [], ['two']]); assert.equal(w.evidence('att-1'), null);
+  const pc = w.pc; w.pc = { availGb: 2, pressure: 0 }; const b = await w.ask(); assert.deepEqual([b.ok, b.counts, b.missing], [false, [], ['two']]); assert.match(b.why, /only 2 GB of memory/); assert.equal(w.evidence('att-1'), null); assert.equal(w.evidence(null, { shots: { attempt: 'att-1', head: w.head } }), null);
+  w.pc = pc; const c = await w.ask(['two']); assert.deepEqual([c.counts, c.missing], [['one', 'two'], []]); await s.close(); assert.deepEqual(w.evidence('att-1'), ['one', 'two']);
+});
+test('the last run is gone and a scene has no picture: it says that none count', async () => {
+  const w = rig(fine); const s = w.begin(); s.open(); w.write(scenes({ one: '', two: '' })); for (let i = 0; i < 8; i++) await w.ask(['one']); const n = await w.ask(['two']); assert.deepEqual([n.ok, n.counts, n.missing], [false, [], ['two']]); assert.match(n.why, /8 runs.*does not count.*no picture of two/); await s.close(); assert.equal(w.evidence('att-1'), null);
 });
 test('a scenes file that was changed after the last run voids what was taken', async () => {
   const w = rig(fine); const s = w.begin(); s.open(); w.write(scenes({ one: '' })); await w.ask(); await s.close(); assert.deepEqual(w.evidence('att-1'), ['one']); w.write(scenes({ one: '' }, '// a word')); assert.equal(w.evidence('att-1'), null); w.write(scenes({ one: '' })); assert.deepEqual(w.evidence('att-1'), ['one']); fs.rmSync(path.join(w.dir, 'scenes.mjs')); assert.equal(w.evidence('att-1'), null);

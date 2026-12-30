@@ -20,14 +20,16 @@ export function createProof({ stateDir, now = Date.now }) {
   const proofOf = (id, work) => { const dir = dirOf(id, work); if (!dir) return null; try { return JSON.parse(fs.readFileSync(path.join(dir, 'proof.json'), 'utf8')); } catch { return null; } };
 
   // facts: readFacts of the ticket as it stands now (visible). Made once for a commit: a later turn changes nothing in
-  // it, except that a commit nobody had checked gets its check. evidence: as in readFacts; its pictures are the company's own.
+  // it, except that a commit nobody had checked gets its check, and that the pictures are the ones that count now.
+  // evidence: as in readFacts; its pictures are the company's own, of the turn that t.shots names.
   function keepProof(t, facts = {}, evidence = undefined) {
     const g = worktreeGit(t.worktree, ['log', '-1', '--format=%H %ct']); const [work, ct] = g.ok ? g.out.split(' ') : []; const dir = dirOf(t.id, work); if (!dir) return null;
-    const there = proofOf(t.id, work); if (there && there.check !== 'missing') return there;
+    const there = proofOf(t.id, work); const source = evidence !== undefined && t.shots?.head === work ? t.shots.attempt : null; const moved = Boolean(there) && evidence !== undefined && (there.source ?? null) !== source;
+    if (there && there.check !== 'missing' && !moved) return there;
     const from = ticketDir(t.worktree, t.code); const read = (name, max = 400_000) => readCapped(t.worktree, path.join(from, name), max);
     const cv = object(read(FILES.check)); const about = cv?.head === work; const recorded = t.attempts?.check ?? null;
     const check = about && cv.verdict === 'clean' && recorded && cv.attempt === recorded ? 'clean' : t.taken?.work === work ? 'accepted' : 'missing';
-    if (there && check === 'missing') return there; const said = about && check !== 'missing' && Boolean(recorded) && cv.attempt === recorded; // what the TA/QA wrote is about the commit it checked, in the turn the company took
+    if (there && check === 'missing' && !moved) return there; const said = about && check !== 'missing' && Boolean(recorded) && cv.attempt === recorded; // what the TA/QA wrote is about the commit it checked, in the turn the company took
     fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 }); for (const n of fs.readdirSync(path.dirname(dir))) if (n.endsWith('.new')) rmNoFollow(path.join(path.dirname(dir), n)); // what a stop left half done
     const fresh = `${dir}.${crypto.randomUUID()}.new`; fs.mkdirSync(path.join(fresh, 'pictures'), { recursive: true, mode: 0o700 });
     const names = []; let size = 0; const shots = path.join(from, FILES.pictures); let list = []; if (insideWorktree(t.worktree, shots)) try { list = fs.readdirSync(shots).filter((n) => PICTURE.test(n)).sort(); } catch { /* it took none */ }
@@ -40,7 +42,8 @@ export function createProof({ stateDir, now = Date.now }) {
       } catch { /* a link, or gone */ } finally { if (fd != null) fs.closeSync(fd); }
     }
     const proof = { work, attempt: check === 'clean' ? recorded : null, check, points: said ? pointsOf(cv.points) : [], summary: said && t.checked?.attempt === recorded ? words(t.checked.summary, 4000) : '', // not from its file: a later turn that stopped writes that anew
-      pictures: names.length ? 'taken' : facts.visible ? 'waived' : 'not needed', why: said ? words(cv.noPictures, 500) : '', names, at: now() };
+      pictures: names.length ? 'taken' : facts.visible ? 'waived' : 'not needed', why: said ? words(cv.noPictures, 500) : '', names, source, at: now() };
+    if (moved && check === 'missing') for (const k of ['attempt', 'check', 'points', 'summary', 'why']) proof[k] = there[k]; // only the pictures are other ones
     fs.writeFileSync(path.join(fresh, 'proof.json'), JSON.stringify(proof), { mode: 0o600 }); if (there) rmNoFollow(dir); fs.renameSync(fresh, dir); keep(t.id, KEEP);
     return proof;
   }

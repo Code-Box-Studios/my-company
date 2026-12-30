@@ -67,6 +67,10 @@ test('only what is a picture comes out, and only so much of it', { skip }, async
   const [a, b] = await Promise.all([box(scenes({ one: "() => ({ picture: 'no picture at all' })", two: '' })), box(scenes({ big: `({ picture }) => ({ picture: Buffer.concat([picture, Buffer.alloc(300000)]) })` }), { maxBytes: 20_000 })]);
   assert.equal(a.ok, false); assert.deepEqual(names(a), ['sheet two.png']); assert.match(a.why, /one\.png is no picture/); assert.equal(b.ok, false); assert.match(b.why, /^More came out of the box than/); assert.deepEqual(b.pictures, []);
 });
+test('a picture that breaks off, was changed or shows nothing is none', { skip }, async () => {
+  const cut = (how) => `({ picture }) => ({ picture: ${how} })`; const x = await box(scenes({ whole: '', head: cut('picture.subarray(0, 33)'), tail: cut('picture.subarray(0, picture.length - 4)'), bit: cut('Buffer.from(picture.map((b, i) => (i === picture.length - 20 ? b ^ 1 : b)))'), more: cut("Buffer.concat([picture, Buffer.from('more')])"), empty: cut('Buffer.concat([picture.subarray(0, 33), picture.subarray(picture.length - 12)])') }));
+  assert.equal(x.ok, false); assert.deepEqual(names(x), ['sheet whole.png']); for (const n of ['head', 'tail', 'bit', 'more', 'empty']) assert.ok(x.why.includes(`${n}.png`), `${n}: ${x.why}`); assert.match(x.why, /is no picture|are no pictures/);
+});
 test('a box that does not end, fills its folder or needs too much memory is ended, with a reason', { skip }, async () => {
   const t = Date.now(); const [a, b, c, d, e] = await Promise.all([
     box(scenes({ hang: '() => new Promise((r) => setTimeout(r, 60000))' }), { limitMs: 2500 }), box('await new Promise((r) => setTimeout(r, 60000)); export default {};', { limitMs: 2500 }),
@@ -83,3 +87,13 @@ test('ending it from outside leaves nothing behind', { skip }, async () => {
   const left = fs.readdirSync('/proc').filter((p) => /^\d+$/.test(p)).filter((p) => { try { return fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').includes('/pictures-box.mjs') && fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').includes(root); } catch { return false; } }); assert.deepEqual(left, []);
 });
 test('a commit that is not there says so', { skip }, async () => { const x = await box(scenes({ one: '' }), { head: 'f'.repeat(40) }); assert.equal(x.ok, false); assert.match(x.why, /files of the commit could not be read/); });
+// The outer bwrap forks the inner one, which only then asks to die with it. Killed in between, the inner one lived on, and held the pipe its end is read from.
+test('ended in the moment the box forks, it still ends, and nothing of it is left', { skip }, async () => {
+  const children = (pid) => { try { return fs.readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').trim().split(' ').filter(Boolean); } catch { return []; } }; const nameOf = (pid) => { try { return fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim(); } catch { return ''; } };
+  for (let i = 0; i < 8; i++) {
+    const before = new Set(children(process.pid)); let stop; const done = box(scenes({ hang: '() => new Promise((r) => setTimeout(r, 20000))' }), { onStart: (s) => { stop = s; } }); let forked = null; const until = Date.now() + 8000;
+    while (!forked && Date.now() < until) { const pid = children(process.pid).find((p) => !before.has(p) && nameOf(p) === 'bwrap'); if (pid && children(pid).length) forked = pid; else await new Promise((res) => setImmediate(res)); }
+    assert.ok(forked, 'the box was seen to fork'); stop(); const x = await Promise.race([done, new Promise((res) => setTimeout(res, 5000, null))]); assert.ok(x, `it ended, at try ${i + 1}`); assert.match(x.why, /was stopped/);
+  }
+  const left = fs.readdirSync('/proc').filter((p) => /^\d+$/.test(p)).filter((p) => { try { const c = fs.readFileSync(`/proc/${p}/cmdline`, 'utf8'); return c.includes('/pictures-box.mjs') && c.includes(root); } catch { return false; } }); assert.deepEqual(left, []);
+});

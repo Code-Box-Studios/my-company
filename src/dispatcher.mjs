@@ -741,10 +741,11 @@ export function createDispatcher({ cfg, store, admission, runner, clickup, git =
     // The conversation of this turn: the one it went on in, or the one that named itself in it.
     const own = (x) => { const s = x.sessions?.[role]; return s && (s.attempt === a || (t.turn.session != null && s.id === t.turn.session)) ? s : null; };
     // A CLI says what the whole conversation has cost, every time it goes on: what is new since the last time is counted.
-    // One that went on before this was written down begins where it is.
+    // One that went on before this was written down begins where it is. A turn that failed early may say less than the
+    // one before it: the highest is kept, or the next one would count all of it again.
     const spent = (x, end) => {
       if (typeof end?.costUsd !== 'number') return; const s = own(x); const more = s ? (typeof s.cost === 'number' ? Math.max(0, end.costUsd - s.cost) : 0) : end.costUsd;
-      if (s) s.cost = end.costUsd; x.costUsd = Number(((x.costUsd ?? 0) + more).toFixed(4));
+      if (s && end.costUsd > 0) s.cost = Math.max(s.cost ?? 0, end.costUsd); x.costUsd = Number(((x.costUsd ?? 0) + more).toFixed(4));
     };
     const heard = (x, st, end) => {
       const s = own(x); if (!s || !(end?.ok || end?.spoke)) return;

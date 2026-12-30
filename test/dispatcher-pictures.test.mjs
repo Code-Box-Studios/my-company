@@ -62,6 +62,7 @@ test('a second check of the same commit that asks for none stands on the first; 
   const twice = async (second, box) => { const w = await shop(plays({ implement: [page], 'double-check': [asks(), second] }), { box }); await w.go(); assert.equal(w.t().stage, 'built'); assert.ok(w.t().shots); await recheck(w); await w.drain(); assert.equal(checks(w).length, 2); return w; };
   const a = await twice({}); assert.equal(a.t().stage, 'built'); assert.equal(a.t().shots.attempt, checks(a)[0].attempt); assert.equal(a.runs.length, 1);
   const b = await twice(asks(), ({ n }) => (n === 2 ? { ok: false, why: 'it broke', names: [] } : {})); assert.equal(card(b), 'pictures'); assert.equal(b.t().shots, null); assert.deepEqual(b.d.sheets('t1'), []);
+  assert.deepEqual(proof(b).names, ['one.png']); await reply(b, { choice: SKIP_PICTURES }); assert.equal(b.t().stage, 'built'); assert.deepEqual([proof(b).pictures, proof(b).names, proof(b).check], ['waived', [], 'clean']); // what JB approves next shows no picture that does not count
 });
 test('a turn that asked and ends in a new try, at the door or cut off leaves none of the older pictures behind', async () => {
   const got = async (o) => { write(o); o.got = await hear(send(o)); assert.ok(o.got.ok); };
@@ -70,6 +71,9 @@ test('a turn that asked and ends in a new try, at the door or cut off leaves non
     if (then === 'question') { await w.drain(); assert.equal(card(w), 'question'); assert.equal(w.t().shots, null); continue; }
     for (let i = 0; i < 8 && checks(w).length < 3; i++) await w.step(); assert.equal(checks(w).length, 3); assert.equal(w.t().shots, null); await w.d.stopBot('taqa-1');
   }
+});
+test('a TA/QA that takes one scene of two and calls it done has no pictures', async () => {
+  const w = await shop(plays({ implement: [page], 'double-check': [{ before: async (o) => { write(o, scenes({ one: '', two: '' })); o.got = await hear(send(o, ['one'])); assert.ok(o.got.ok); }, after: (o) => verdict(o, { noPictures: 'only one was taken' }) }] })); await w.go(); assert.equal(card(w), 'pictures'); assert.equal(w.t().shots, null);
 });
 test('scenes that were changed after the last run void the pictures of the turn', async () => {
   const w = await shop(plays({ implement: [page], 'double-check': [asks({ after: (o) => { write(o, scenes({ one: '' }, '// later')); verdict(o, { noPictures: 'none' }); } })] })); await w.go(); assert.equal(w.runs.length, 1); assert.equal(card(w), 'pictures'); assert.equal(w.t().shots, null);

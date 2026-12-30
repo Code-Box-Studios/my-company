@@ -1,7 +1,7 @@
 // Asks the company for pictures and waits for them. It takes some minutes.
 //   node take.mjs            every scene of scenes.mjs, which lies beside this file
 //   node take.mjs one,two    only these
-// The pictures of the last run of every scene count, and only for the scenes file as it is then.
+// They count once every scene of the file has a picture, and only for the scenes file as it is then.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -17,7 +17,7 @@ for (;;) {
   let a = null; try { a = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* not there yet */ }
   if (a) {
     if (a.said) console.log(`\n${a.said.trim()}\n`); console.log(a.ok ? 'Taken.' : `Not taken: ${a.why}`);
-    if (a.pictures.length) console.log(`Look at each of these, they count:\n${a.pictures.map((p) => `  ${path.join(dir, p)}`).join('\n')}`);
+    if (a.pictures.length) console.log(`Look at each of these. ${a.counts.length ? 'They count' : 'They do not count yet: every scene of the file has to have one'}.\n${a.pictures.map((p) => `  ${path.join(dir, p)}`).join('\n')}`);
     if (a.failed.length) console.log(`These do not count, they show what went wrong:\n${a.failed.map((p) => `  ${path.join(dir, p)}`).join('\n')}`);
     if (a.missing.length) console.log(`Not taken yet: ${a.missing.join(', ')}`);
     process.exit(a.ok ? 0 : 1);
