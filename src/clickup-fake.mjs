@@ -25,6 +25,9 @@ export function stream(calls) {
   return `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`;
 }
 
+// A posted text as ClickUp gives it back later.
+const asRead = (text) => { const who = []; const lines = text.replace(/\[(@[^\]]+)\]\(#user_mention#\d+\)/g, (_, n) => { who.push(n); return ''; }).split('\n').map((l) => l.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\s*(#{1,6}\s+|[-*]\s+|\d+\.\s+)/, '').replace(/[*`]/g, '')); return lines.join('\n') + (who.length ? `\n${who.join('')}` : ''); };
+
 const dirs = [];
 export const cleanup = () => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); };
 
@@ -37,6 +40,8 @@ export const cleanup = () => { for (const d of dirs) fs.rmSync(d, { recursive: t
 // For the reads of a snapshot (runs held to a list of calls): attachments { id: [{ id, title, extension, size }] },
 // links { id: [other id] }, replies { commentId: [comment] }. A task's comments are newest first and come 25 a page.
 // w.guarded lists those runs. w.tries(listed, spec) → the calls the made-up model makes instead of the listed ones;
+// w.posted lists the comments that went out; each is then read as ClickUp gives it back, without its marks. w.hide(comment) →
+// true keeps one from being read. w.mute: a comment is posted and no answer comes. w.breaksLate: the run fails after its calls.
 // w.breaks(spec) → true makes the run fail; w.beforeAnswer(spec) is awaited before a guarded run answers.
 export async function fakeWorld(statuses = {}, opts = {}) {
   let store = opts.store; let admission = opts.admission;
@@ -49,7 +54,8 @@ export async function fakeWorld(statuses = {}, opts = {}) {
   w.afterRead = opts.afterRead ?? null; w.onMutation = null;
   w.attachments = opts.attachments ?? {}; w.links = opts.links ?? {}; w.replies = opts.replies ?? {}; w.guarded = []; w.tries = null; w.breaks = null; w.beforeAnswer = null;
   const short = (name) => String(name).slice(tool('').length);
-  const saidOf = (id) => (typeof w.comments === 'function' ? w.comments(id) : w.comments) ?? [];
+  w.posted = []; w.hide = null; w.mute = false; w.breaksLate = false; w.now = opts.now ?? Date.now; let nextComment = 700000;
+  const saidOf = (id) => [...w.posted.filter((c) => c.task === id && !w.hide?.(c)).map((c) => ({ id: c.id, comment_text: asRead(c.text), user: { id: ME.id, username: ME.username }, date: String(c.at) })).reverse(), ...((typeof w.comments === 'function' ? w.comments(id) : w.comments) ?? [])];
   // What the connector answers to one call of a snapshot read. Nothing: the call comes back empty.
   const answer = (name, input) => {
     if (name === 'clickup_get_task') {
@@ -67,6 +73,7 @@ export async function fakeWorld(statuses = {}, opts = {}) {
       const all = saidOf(input.task_id); const from = input.start_id != null ? all.findIndex((c) => String(c.id) === String(input.start_id)) + 1 : 0;
       const page = all.slice(from, from + 25); return { comments: page, count: page.length };
     }
+    if (name === 'clickup_create_comment') { const id = String(nextComment += 1); w.posted.push({ id, task: input.entity_id, text: input.comment_text, at: w.now() }); w.onPost?.(w.posted.at(-1)); return w.mute ? undefined : { success: true, comment_id: id }; }
     if (name === 'clickup_get_threaded_comments') return { comments: w.replies[input.comment_id] ?? [] };
     if (name === 'clickup_download_task_attachment') {
       const has = (w.attachments[input.task_id] ?? []).some((a) => String(a.id) === String(input.attachment_id));
@@ -88,12 +95,12 @@ export async function fakeWorld(statuses = {}, opts = {}) {
         const d = readGuard({ tool_name: k.tool, tool_input: k.input }, listed, used);
         lines.push(JSON.stringify({ tool_name: k.tool, allow: d.allow, reason: d.reason ?? null }));
         if (!d.allow) { calls.push({ tool: short(k.tool), input: k.input, error: d.reason }); continue; }
-        if (d.index != null) used.push(d.index);
+        if (d.index != null) { used.push(d.index); try { fs.writeFileSync(path.join(dir, `used-${d.index}`), ''); } catch { /* as below */ } }
         const data = answer(short(k.tool), k.input ?? {});
         if (data !== undefined) calls.push({ tool: short(k.tool), input: k.input, data });
       }
       try { fs.appendFileSync(path.join(dir, 'decisions.jsonl'), lines.map((l) => `${l}\n`).join('')); } catch { /* the folder is gone: the run was given up */ }
-      return { out: stream(calls), code: 0 };
+      if (w.breaksLate) throw new Error('the made-up run broke'); return { out: stream(calls), code: 0 };
     })();
     return { done, stop: () => {} };
   };

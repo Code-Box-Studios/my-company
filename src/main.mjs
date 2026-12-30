@@ -148,7 +148,7 @@ export async function realParts(given) {
   const startRun = ({ kind, tools, prompt, env, attempt, model, effort, guarded = false, secret = false }) => {
     fs.mkdirSync(emptyDir, { recursive: true, mode: 0o700 });
     const logFile = path.join(cfg.stateDir, 'logs', 'clickup', `${attempt}.jsonl`);
-    const ctx = { ...(kind === 'clickup-read' ? { readTools: tools, calls: guarded } : { clickup: {} }), tools: cfg.tools };
+    const ctx = { ...(kind === 'clickup-read' || kind === 'clickup-comment' ? { readTools: tools, calls: guarded } : { clickup: {} }), tools: cfg.tools };
     const turn = startTurn({ kind, ctx, cwd: emptyDir, prompt, attempt, model, effort, usd: 1, minutes: 5, ...(secret ? { keepOut: 2_000_000 } : { logFile }), env }, { stateDir: cfg.stateDir, bin });
     const done = turn.done.then((res) => {
       if (secret) { if (!res.ok) throw new Error('the run failed'); return { out: res.out ?? '', code: 0 }; }

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 export const DENY = ['Bash(git push:*)', 'Bash(gh pr merge:*)', 'Bash(gh api:*)', 'Bash(herdr:*)'];
 export const UPDATE_TOOL = 'mcp__claude_ai_ClickUp__clickup_update_task';
+const COMMENT_TOOL = 'mcp__claude_ai_ClickUp__clickup_create_comment';
 const GUARD = fileURLToPath(new URL('../hooks/clickup-guard.mjs', import.meta.url));
 const ALLOW = fileURLToPath(new URL('../hooks/tool-allow.mjs', import.meta.url));
 const READ_GUARD = fileURLToPath(new URL('../hooks/read-guard.mjs', import.meta.url));
@@ -107,6 +108,10 @@ export function profile(kind, ctx) {
   if (kind === 'reader') return reader(ctx);
   if (kind === 'taqa') return taqa(ctx);
   if (kind === 'clickup-read') return clickupRead(ctx);
+  if (kind === 'clickup-comment') { // one tool, and only the call the Dispatcher wrote down
+    if (ctx.calls !== true) throw new Error('clickup-comment: only with a list of calls'); if (String(ctx.readTools) !== COMMENT_TOOL) throw new Error(`clickup-comment: one tool, ${COMMENT_TOOL}`);
+    return clickupRead(ctx);
+  }
   if (kind === 'clickup-status') return clickupStatus(ctx);
   throw new Error(`unknown profile kind: ${kind}`);
 }

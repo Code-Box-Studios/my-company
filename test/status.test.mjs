@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decide, reached, owned, setStatus } from '../src/status.mjs';
+import { decide, family, mayWrite, MERGED, needsQa, owned, reached, setStatus, toQa, withQa } from '../src/status.mjs';
 import { fakeWorld, cleanup, CFG } from './helpers/fake-clickup.mjs';
 
 test.after(cleanup);
@@ -56,3 +56,37 @@ test('a parent on a list no repo names keeps its status', async () => { const c 
 test('a parent QA already has is left where it is', async () => { const c = await fake({ a: 'in progress', p: 'ready for qa' }, { parent: { a: 'p' } }); const r = await setStatus('a', 'dev review', c, CFG); assert.equal(r.ok, true); assert.deepEqual(c.mutations, [{ task_id: 'a', status: 'dev review' }]); assert.equal(c.world.tasks.p.status, 'ready for qa'); });
 test('every call of a move names the ticket it is for', async () => { const c = await fake({ a: 'backlog', p: 'backlog' }, { parent: { a: 'p' } }); const seen = []; const start = c.world.admission.start; c.world.admission.start = (req, spawn) => { seen.push(req.ticket); return start(req, spawn); }; await setStatus('a', 'in progress', c, CFG); assert.ok(seen.length >= 5); assert.deepEqual([...new Set(seen.slice(1))], ['a']); assert.equal(seen[0], null); /* who JB is names no ticket */ });
 test('the status run never sees ticket text', async () => { const c = await fake({ a: 'in progress' }); await setStatus('a', 'dev review', c, CFG); assert.ok(c.prompts.length >= 3); assert.ok(c.prompts.every((p) => !p.includes(c.description('a')))); });
+
+// ---------- ready for qa, and the family of a ticket ----------
+const ME_ = { id: '7' }; const REPO = CFG.repos[0];
+test('with QA or past it, by one rule, and by the closed statuses of the task\'s own list', () => {
+  for (const s of ['ready for qa', 'Ready for QA ', 'approved', 'deployed on qa', 'qa in progress', 'ready for release', 'done', 'closed']) assert.equal(withQa(s), true, s); for (const s of ['dev review', 'qa failed', 'in progress', 'backlog', 'shipped', '', null]) assert.equal(withQa(s), false, String(s)); assert.equal(withQa('Shipped', ['shipped']), true);
+  assert.equal(reached('dev review', 'ready for qa'), false); assert.equal(reached('qa failed', 'ready for qa'), false); assert.equal(reached('deployed on qa', 'ready for qa'), true); assert.deepEqual(MERGED, ['ready for qa', 'approved', 'deployed on qa', 'qa in progress', 'ready for release', 'done', 'closed']);
+});
+test('a task is moved to ready for qa from where work ends, and never away from QA', async () => {
+  for (const s of ['backlog', 'selected for development', 'paused', 'in progress', 'dev review', 'qa failed']) { const c = await fake({ a: s }); const r = await toQa((await c.ticket('a')).ticket, c, 'a'); assert.deepEqual(r, { ok: true, moved: { from: s, to: 'ready for qa' }, left: null }, s); }
+  for (const s of ['ready for qa', 'deployed on qa', 'qa in progress', 'ready for release', 'done']) { const c = await fake({ a: s }); const r = await toQa((await c.ticket('a')).ticket, c, 'a'); assert.deepEqual(r, { ok: true, moved: null, left: null }, s); assert.equal(c.world.mutations.length, 0); }
+  const own = await fake({ a: 'Shipped' }); assert.deepEqual(await toQa({ ...(await own.ticket('a')).ticket, closedStatuses: ['shipped'] }, own, 'a'), { ok: true, moved: null, left: null }); assert.equal(own.world.mutations.length, 0);
+});
+test('a list without the status, a status nobody moves from, and an update that did not take', async () => {
+  const c = await fake({ a: 'dev review' }, { statuses: ['dev review', 'done'] }); const r = await toQa((await c.ticket('a')).ticket, c, 'a'); assert.equal(r.ok, true); assert.match(r.left, /no status "ready for qa"/); assert.equal(c.world.mutations.length, 0);
+  const b = await fake({ a: 'blocked' }, { statuses: ['blocked', 'ready for qa'] }); assert.match((await toQa((await b.ticket('a')).ticket, b, 'a')).left, /blocked/);
+  const n = await fake({ a: 'dev review' }, { updateDoesNothing: true }); const x = await toQa((await n.ticket('a')).ticket, n, 'a'); assert.equal(x.ok, false); assert.match(x.why, /still "dev review"/);
+});
+test('the family of a ticket is read at every level, whatever the status in between', async () => {
+  const c = await fake({ r: 'dev review', a: 'ready for qa', b: 'backlog', g: 'backlog' }, { parent: { a: 'r', b: 'r', g: 'a' }, assignees: { b: ['someone-else'] } }); const f = await family('r', c, ME_, CFG); assert.equal(f.ok, true); assert.equal(f.whole, true);
+  assert.deepEqual(f.tasks.map((t) => [t.id, t.own, t.line, needsQa(t)]), [['r', true, [], true], ['a', true, ['r'], false], ['b', false, ['r'], false], ['g', true, ['a', 'r'], true]]); assert.deepEqual(f.tasks[0].closed, ['done']);
+});
+test('a family that cannot be read to its end says so', async () => {
+  const many = Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`s${i}`, 'backlog'])); const parent = Object.fromEntries(Object.keys(many).map((k) => [k, 'r'])); const c = await fake({ r: 'dev review', ...many }, { parent }); const f = await family('r', c, ME_, CFG); assert.equal(f.whole, false); assert.equal(f.tasks.length, 60);
+  const d = await fake({ r: 'dev review', a: 'backlog' }, { parent: { a: 'r' } }); const real = d.tasks; d.tasks = async (ids, ...more) => { const x = await real(ids, ...more); delete x.tickets.a; return x; }; const g = await family('r', d, ME_, CFG); assert.equal(g.whole, false); assert.deepEqual(g.missing, ['a']); assert.equal((await family('zz', c, ME_, CFG)).ok, false);
+  const e = await fake({ r: 'dev review', a: 'backlog' }, { parent: { a: 'r', r: 'a' } }); assert.equal((await family('r', e, ME_, CFG)).tasks.length, 2); await c.world.admission.admit({ kind: 'clickup' }); assert.equal((await family('r', c, ME_, CFG)).busy, true);
+});
+test('a write is let through only for a task that is JB\'s, on a known list, in this very ticket', async () => {
+  const at = { me: ME_, cfg: CFG, repo: REPO, forTicket: 'r' }; const set = () => fake({ r: 'dev review', a: 'dev review', g: 'dev review', z: 'dev review' }, { parent: { a: 'r', g: 'a' } }); const c = await set(); const may = (id, line, x = c) => mayWrite(id, { line, clickup: x, ...at });
+  for (const [id, line] of [['r', []], ['a', ['r']], ['g', ['a', 'r']]]) { const r = await may(id, line); assert.equal(r.ok, true, id); assert.equal(r.task.id, id); assert.ok(r.task.statuses.includes('ready for qa')); }
+  const no = async (change, re, id = 'g', line = ['a', 'r']) => { const x = await set(); change(x.world.tasks); const r = await may(id, line, x); assert.equal(r.ok, false); assert.equal(r.unread, undefined); assert.match(r.why, re); };
+  await no((t) => { t.g.assignees = [{ id: 9 }]; }, /no longer JB's/); await no((t) => { t.g.list = { id: 'L9' }; }, /configured list/); await no((t) => { t.g.parent = 'z'; }, /another parent/); await no((t) => { t.a.parent = 'z'; }, /another parent/); await no((t) => { t.r.status = 'qa failed'; }, /qa failed/); await no((t) => { t.r.assignees = []; }, /no longer JB's/);
+  await no((t) => { t.r.list = { id: 'L2' }; }, /another repository/); await no((t) => { t.r.list = { id: 'L2' }; }, /another repository/, 'r', []); await no((t) => { t.r.status = 'qa failed'; }, /qa failed/, 'r', []);
+  const x = await set(); delete x.world.tasks.a; const r = await may('g', ['a', 'r'], x); assert.deepEqual([r.ok, r.unread], [false, true]); await c.world.admission.admit({ kind: 'clickup' }); assert.deepEqual([(await may('r', [])).busy, (await may('r', [])).unread], [true, true]);
+});

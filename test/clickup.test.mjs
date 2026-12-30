@@ -148,3 +148,33 @@ test('a link run that breaks says only that it failed', async () => {
   assert.deepEqual(await c.attachmentUrl('t100', 'a.md', 't100'), { ok: false, why: 'the run failed' });
   const t = await c.tasks(['a1'], 'T'); assert.deepEqual(t.failed, { a1: 'the ClickUp run failed' });
 });
+
+// ---------- the comment ----------
+const words = 'PR: [app#1](https://example.invalid/1)\n\n## QA manual testing steps\n\n1. Open it.';
+test('a comment is one listed call with exactly these three fields, and its id comes back', async () => {
+  const w = await fakeWorld({ a: 'dev review' }); const r = await w.clickup.comment('a', `${words}\n \n`, 'a'); assert.equal(r.ok, true); assert.match(r.id, /^\d+$/); const input = { entity_type: 'task', entity_id: 'a', comment_text: words };
+  assert.deepEqual(w.guarded[0].calls, [{ tool: tool('clickup_create_comment'), input }]); assert.deepEqual(w.posted.map(({ task, text }) => ({ task, text })), [{ task: 'a', text: words }]); assert.equal(w.specs[0].kind, 'clickup-comment'); assert.ok(w.prompts[0].includes(JSON.stringify(input)));
+});
+test('the guard lets no other task, word, field or second time through', async () => {
+  const w = await fakeWorld({ a: 'dev review', b: 'dev review' }); const input = { entity_type: 'task', entity_id: 'a', comment_text: words }; const t = tool('clickup_create_comment');
+  const bad = [{ ...input, entity_id: 'b' }, { ...input, comment_text: words.replace('Open', 'Close') }, { ...input, notify_all: true }, { ...input, assignee: 'me' }, { ...input, reply_to_id: '1' }, { ...input, workspace_id: '1' }, { entity_id: 'a', comment_text: words }];
+  w.tries = () => [...bad.map((i) => ({ tool: t, input: i })), { tool: tool('clickup_update_task'), input: { task_id: 'a', status: 'done' } }, { tool: t, input }, { tool: t, input }]; assert.equal((await w.clickup.comment('a', words, 'a')).ok, true); assert.equal(w.posted.length, 1); assert.equal(w.posted[0].task, 'a');
+});
+test('whether a comment went out: not let through is a sure no, let through without an answer is not known', async () => {
+  const w = await fakeWorld({ a: 'dev review' }); w.tries = () => []; const none = await w.clickup.comment('a', words, 'a'); assert.deepEqual([none.ok, none.sent], [false, false]); assert.equal(w.posted.length, 0);
+  w.tries = null; w.mute = true; const mute = await w.clickup.comment('a', words, 'a'); assert.deepEqual([mute.ok, mute.sent], [false, true]); assert.equal(w.posted.length, 1);
+  w.mute = false; w.breaksLate = true; const late = await w.clickup.comment('a', words, 'a'); assert.deepEqual([late.ok, late.sent], [false, true]);
+  await w.admission.admit({ kind: 'clickup' }); const busy = await w.clickup.comment('a', words, 'a'); assert.deepEqual([busy.ok, busy.busy, busy.sent], [false, true, false]);
+});
+test('an empty comment, one that is too long and one for no task are refused before a run', async () => { const w = await fakeWorld({ a: 'dev review' }); for (const [id, text] of [['a', ' \n'], ['a', 'x'.repeat(20001)], ['a b', words]]) { const r = await w.clickup.comment(id, text, 'a'); assert.deepEqual([r.ok, r.sent], [false, false]); } assert.equal(w.specs.length, 0); });
+test('the comments of one person since a time, page after page', async () => {
+  const all = Array.from({ length: 60 }, (_, i) => ({ id: String(1000 - i), comment_text: `c${i}`, user: { id: i % 2 ? 9 : 7, username: 'x' }, date: String(100000 - i * 100) })); const w = await fakeWorld({ a: 'dev review' }, { commentsData: () => all });
+  const r = await w.clickup.commentsSince('a', { since: 100000 - 2700, by: '7' }, 'a'); assert.equal(r.whole, true); assert.deepEqual(r.comments.map((c) => c.text), Array.from({ length: 14 }, (_, i) => `c${i * 2}`)); assert.equal(w.guarded.length, 2); assert.deepEqual(Object.keys(r.comments[0]).sort(), ['at', 'id', 'text']);
+  assert.equal((await w.clickup.commentsSince('a', { since: 0, by: '7' }, 'a')).comments.length, 30); assert.equal((await w.clickup.commentsSince('a', { since: 99900, by: '7' }, 'a')).comments.length, 1);
+});
+test('a page that does not come, or comments that do not: nobody knows', async () => {
+  const all = Array.from({ length: 30 }, (_, i) => ({ id: String(1000 - i), comment_text: `c${i}`, user: { id: 7 }, date: String(100000 - i) })); const w = await fakeWorld({ a: 'dev review' }, { commentsData: () => all }); let n = 0; w.breaks = () => (n += 1) === 2;
+  const r = await w.clickup.commentsSince('a', { since: 0, by: '7' }, 'a'); assert.equal(r.whole, false); assert.equal(r.comments.length, 25); const none = await fakeWorld({ a: 'dev review' }, { comments: false }); assert.deepEqual(await none.clickup.commentsSince('a', { since: 0, by: '7' }, 'a'), { ok: true, comments: [], whole: false });
+  await w.admission.admit({ kind: 'clickup' }); assert.equal((await w.clickup.commentsSince('a', { since: 0, by: '7' }, 'a')).busy, true);
+});
+test('tasks can be read with the statuses of their lists', async () => { const w = await fakeWorld({ a: 'dev review' }); assert.equal((await w.clickup.tasks(['a'], 'a')).tickets.a.statuses, null); const r = await w.clickup.tasks(['a'], 'a', { statuses: true }); assert.deepEqual(r.tickets.a.closedStatuses, ['done']); assert.equal(w.guarded[1].calls[0].input.expand_statuses, true); });

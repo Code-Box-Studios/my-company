@@ -86,3 +86,8 @@ test('a read run held to a list of calls gets the guard that knows the list, ano
   assert.match(names(listed), /read-guard\.mjs$/); assert.equal(listed.settings.hooks.PreToolUse[0].hooks[0].onFailure, 'block'); assert.ok(listed.fresh.includes('--allowedTools'));
   assert.match(names(profile('clickup-read', { ...ctx, readTools: ['mcp__claude_ai_ClickUp__clickup_get_task'] })), /tool-allow\.mjs /);
 });
+
+test('the comment run may use one tool, and has the guard that knows the list in front of every tool', () => {
+  const p = profile('clickup-comment', { ...ctx, readTools: ['mcp__claude_ai_ClickUp__clickup_create_comment'], calls: true }); const at = p.fresh.indexOf('--allowedTools'); assert.deepEqual(p.fresh.slice(at + 1), ['ToolSearch', 'mcp__claude_ai_ClickUp__clickup_create_comment']); assert.match(JSON.stringify(p.settings), /read-guard\.mjs/);
+  assert.throws(() => profile('clickup-comment', { ...ctx, readTools: ['mcp__claude_ai_ClickUp__clickup_create_comment'] }), /list of calls/); assert.throws(() => profile('clickup-comment', { ...ctx, readTools: ['mcp__claude_ai_ClickUp__clickup_update_task'], calls: true }), /one tool/);
+});
