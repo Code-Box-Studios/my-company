@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-Version 4, written anew after Codex's review of v3 (`.superpowers/plan-approval/codex-plan-review.md`). Since v3 every card at JB's door has its own talk ("Send" asks, only a button decides), its papers, and a place to go back to after a hold (`waiting.under`). So this plan has no view of its own any more, no `answer-plan` step and no thread of its own: the plan is one more card.
+Version 5, after Codex's review of v4 (`.superpowers/plan-approval/codex-plan-review.md`): the company never guesses who changed a file, nothing is committed before the approval on any path, a card and its wait are written together, and an answer counts only for the card the ticket waits on. Version 4 was written anew after the review of v3. Since v3 every card at JB's door has its own talk ("Send" asks, only a button decides), its papers, and a place to go back to after a hold (`waiting.under`). So this plan has no view of its own any more, no `answer-plan` step and no thread of its own: the plan is one more card.
 
 **Goal:** No code is written for a ticket until JB has approved a summary of its plan in "Needs you". He can ask about it, and he can have it changed.
 
@@ -30,7 +30,7 @@ Version 4, written anew after Codex's review of v3 (`.superpowers/plan-approval/
 1. The plan changes behind an approval: edited or removed while the card is open, or after the approval while the code turn waits for room. Expected: no code turn starts, and the ticket goes where the gate says. Tests: Tasks 1 and 3.
 2. A summary nobody earned: the turn fails and leaves its file, and the retry writes nothing. Expected: no card. Tests: Tasks 1 and 3.
 3. JB asks a question on the card. Expected: it is answered on the card, the plan stays, the card stays open, and no turn of the pipeline runs. Tests: Task 3.
-4. Project files changed before the approval, also by a turn that was cut off by a restart. Expected: what the turn itself changed is set aside in git's stash, what may be JB's is not touched and he is asked, nothing is lost, nothing is committed. Tests: Task 3.
+4. Project files changed before the approval, by a bot or by JB, also around a restart. Expected: nothing is committed, set aside or lost by itself; JB is asked when a turn ended with other files than it began with. Tests: Task 3.
 5. A ticket from before this rule. Expected: one that is past `implement` goes on; one at `implement` or before gets the card. Tests: Task 3.
 
 ---
@@ -63,25 +63,30 @@ Version 4, written anew after Codex's review of v3 (`.superpowers/plan-approval/
 - `brief('plan', c)` for a gated ticket: ask at the door only for what cannot be planned without; settle the rest, and list it under `## Left to decide`.
 - `brief('revise-plan', c)` with JB's words and no open point of the TA/QA says that he read the summary and wants the plan changed.
 - `askFor({ kind: 'plan', facts })` → need: "OK to build this plan?"; why: the problem; options: `Approve the plan` ("The Junior starts on the code.", act `approve-plan`), `Change the plan` ("Write below what has to change. The Senior changes the plan, the TA/QA checks it, and you get it again.", act `change-plan`, `words: true`), `Drop it`; recommended: `Approve the plan` when `decide` is empty, because "nothing was left open.", else none; box `note`; `of: { plan }`. Both labels join the company's own names, so a bot's option cannot carry them.
-- `papersOf` for a `plan` card: "How it is solved", "What changes on screen" (or "Nothing people can see changes."), "Left to decide" (each with what the plan does), "The whole plan". The first three come from the state, the last from `planFile()`.
+- `papersOf` for a `plan` card: "How it is solved", "What changes on screen" (or "Nothing people can see changes."), "Left to decide" (each with what the plan does), "The whole plan". The first three come from `ticket.planBrief`, the last from `planFile()`, and each only when its hash is `ask.of.plan`. Is it another one, the card shows for that part: "The plan has changed since this was asked. You get a new card.", and the text is left out. The papers a bot gets for a question on the card are made by the same function, so it never explains another plan.
 
-- [ ] **Step 1:** Failing tests for each line above; one more that a summary with `<script>` in it stays text. **Step 2:** run them. Expected: FAIL. **Step 3:** Implement. **Step 4:** run them. Expected: PASS.
+- [ ] **Step 1:** Failing tests for each line above; one more that a summary with `<script>` in it stays text; and with a plan that was edited after the card was raised, no word of the new plan is in the papers, for JB and for a question. **Step 2:** run them. Expected: FAIL. **Step 3:** Implement. **Step 4:** run them. Expected: PASS.
 - [ ] **Step 5:** Commit `feat: the Senior summarizes its plan, and JB gets it as a card`.
 
 ### Task 3: The Dispatcher
 
-**Files:** Modify `src/dispatcher.mjs`, `test/helpers/world.mjs`; test `test/dispatcher-plan.test.mjs` (new).
+**Files:** Modify `src/dispatcher.mjs`, `src/door.mjs`, `src/server.mjs`, `src/asks.mjs` (the kind `early`), `test/helpers/world.mjs`; tests `test/dispatcher-plan.test.mjs` (new), `test/door.test.mjs`, `test/server.test.mjs`.
 
 **Interfaces:**
 - The ticket's state: `planBrief: { sha, attempt, problem, solution, design, decide } | null`, written only in the update that ends the good `summarize-plan` turn that wrote it; `planFree: true` for a ticket from before. Both are `null` for a new ticket and for a rework, whose `taken` is emptied as today.
-- `unit()`: at the step `approve-plan` it asks the gate. `approve-plan` → the card is raised through the way every card of a step is raised, once. Any other answer → that step, `again`.
+- `unit()`: at the step `approve-plan` it asks the gate. `approve-plan` → the card is raised with `raiseFor()`, once. Any other answer → that step, `again`.
+- `raiseFor(t, card, still)`: the card and the ticket's wait in one update, with `raiseIn()`. In that update `still(x)` looks at the ticket as it is then: its stage, step and candidate are the ones the card was made from, it has a team, no turn and no `waiting` of any kind. If not, no card is made and the ticket is looked at again. `toDoor()` stays as it is for the other kinds.
+- **What JB presses** on a card of the kinds `plan` and `early` counts only for the card the ticket waits on. `answer()` in `src/door.mjs` gets `guard(state, item)`, which runs in the update that saves the answer, and what it throws is the refusal. For these kinds `POST /api/door/answer` gives one that asks: `waiting.door` is this item and there is no hold and no take-over (409 "The ticket is on hold. Answer that card first."), `outdated()` says no (409 "What this was about has changed. The company asks you again in a moment."), and an option with `words` has words (400 "Write what has to change"). A refused press leaves the card open. The Dispatcher looks once more when it takes the answer, for what changed after it.
 - `answered()`: `approve-plan` → `taken = { ...t.taken, approval: of.plan }` and the ticket is placed by its facts, in the branch where `keep-plan` is handled today; a card whose plan is not the one in the folder approves nothing (`stale`). `change-plan` → the step `revise-plan`, `rounds.plan` 0, his words as the answer.
 - A question ("Send") is the card's own talk (`ask()`, `runTalk()`), unchanged.
 - `startStep()` for a gated ticket and a step that writes or judges code: the gate is read inside the admission's start function, before the runner starts. Not `ok` → nothing starts, the step becomes the gate's, no failure is counted.
-- **Files changed too early.** `startStep()` keeps with a turn of a plan step, and of a chat before the approval, whether the worktree was clean when it began: `turn.clean`, `false` when git cannot say. When such a turn ends (`finalize()`) or was cut off (`recover()`), `x.tidy = { step, clean: turn.clean }` is set in the update that ends it, before the attempt is thrown away. `unit()` looks at `tidy` before anything else it would start; while it is set no turn starts and no commit is made, also not by a retry, a chat or a give-back.
-  - The worktree is clean now → `tidy` is cleared.
-  - It was clean when the turn began and is not now → the changes are that turn's. They go into git's stash by the way of `setAside()`, under the name `<CODE>: written before the plan was approved`. Nothing is deleted. The event `early` holds the file names, and the Senior's next brief says it.
-  - Anything else (it was not clean before, HEAD moved, git cannot say, the stash failed) → the company cannot tell whose changes they are, and touches nothing. JB gets a card of the kind `early` with the file names: `Set them aside and go on` (what `setAside()` does), `Keep them` (`tidy` is cleared, they stay uncommitted until the code is written), `Drop it`. Recommended: none.
+- **Nothing is committed before the approval.** `mayCommit(t, step)`: for a gated ticket, a code step's own turn may (the gate let it start); everything else may only when the gate, read then, says `ok` and `early` is not set. The five places that commit ask it: `commitStray()`, the end of a chat that was cut off, the end of a step or a chat, the change during a step that must not make one, and `replace()`, so also a give-back and a withdrawn card. Without leave they place the ticket and leave the files as they are. What JB changed by hand before the approval stays uncommitted and goes in with the first code turn after it.
+- **Files changed too early.** A turn of a plan step, and of a chat before the approval, keeps the HEAD and the tree print it began with, as every turn does today. When it ends (`finalize()`) or was cut off (`recover()`, before the attempt is thrown away), both are read again. Git answered and both are the same → nothing. Else `x.early = { step, head, tree }`, what it began with, is set in the update that ends the turn. The company cannot tell whether the bot or JB made the change, so it touches nothing and asks.
+  - `unit()` looks at `early` before anything else it would start; no turn of a step starts while it is set. HEAD and tree are as in `early` again → it is cleared.
+  - Else JB gets a card of the kind `early`, bound to what he sees: `of: { early: { head, tree } }`, as they are now; `outdated()` knows this form, so another change makes a new card. It says that files changed while the plan was not approved yet, during which step, and up to ten file names, or that a commit was made.
+  - `Set them aside and go on`: only when HEAD is where it was. The changed files go into git's stash (`setAside()`), under the name `<CODE>: changed before the plan was approved`. They are read once more right before: other than on the card, and it is asked again. A stash that fails is asked again with the reason.
+  - `Keep them`: `early` is cleared. The files, or the commit, stay and are reviewed with the rest of the code. The next turn begins with them, so it is not asked again about the same change.
+  - `Drop it`. Recommended: none. A chat about it is the card's own talk.
 - **Tickets from before.** `recover()` gives each ticket without the key `planFree` its value once: `true` when it is `built` or in `finish`, or its step (of `answer-junior`: the step it returns to) comes after `implement`; else `false`. A ticket at `implement` gets the card, also when code is there already: after the approval it is placed by its facts.
 - The deadlock's "Keep the Senior's plan" says for a gated ticket: "The plan is taken as it is. You then get its summary to approve."
 
@@ -93,10 +98,14 @@ Version 4, written anew after Codex's review of v3 (`.superpowers/plan-approval/
   - A `summarize-plan` that fails and leaves its file, then a retry that writes nothing: no card of the kind `plan`.
   - A hold on the open card, let go again: the same card. The plan edited during the hold: the card goes, and the plan is reviewed.
   - A restart at the card: the same card, and it works.
-  - A chat turn, a `plan` turn, and a `plan` turn cut off by a restart, each with a changed project file: the file is as before, the stash holds the change, no commit was made. The worktree had a change of JB's before the turn, a turn that made a commit, a stash that fails, and git that cannot say: the card, and every file as the turn left it; a retry, a chat and a give-back commit nothing; each of its three answers.
+  - A chat turn, a `plan` turn, and a `plan` turn cut off by a restart, each with a changed project file, and one that made a commit and left a clean tree: the card, no commit, no stash, every file as it was left. The same when JB changed the file during the turn. A turn that changed only `plan.md`: no card.
+  - Each answer of that card: the stash holds the files and the tree is as before; "Keep them" goes on to the summary with the files there and no commit; a file changed again after the card was raised: the press is refused and a new card names it; a stash that fails; no "Set them aside" when a commit was made.
+  - JB takes over before the approval, edits a file and gives back; and the plan card is withdrawn after "Keep them": no commit on either path. After the approval the first code turn's commit has the files.
+  - A hold and "Drop it" that land between the reading of the gate and the card: no card, and the hold or the drop stands.
+  - Over HTTP: a press on the plan card during a hold, on a card whose plan was edited, and "Change the plan" without words: each is refused, and the card is still open. After the hold is let go the press works.
   - The tickets from before: at `implement` with and without code, at `review-code`, built, and one that is sent back.
   - `planApproval: false` and `codexReview: false`, each as the gate says.
-- [ ] **Step 2:** `node --test test/dispatcher-plan.test.mjs`. Expected: FAIL. **Step 3:** Implement. **Step 4:** the same, then the whole suite. Expected: PASS.
+- [ ] **Step 2:** `node --test test/dispatcher-plan.test.mjs test/door.test.mjs test/server.test.mjs`. Expected: FAIL. **Step 3:** Implement. **Step 4:** the same, then the whole suite. Expected: PASS.
 - [ ] **Step 5:** Commit `feat: a plan waits for JB before any code is written`.
 
 ### Task 4: The office, the demo, the documents
@@ -115,9 +124,9 @@ Version 4, written anew after Codex's review of v3 (`.superpowers/plan-approval/
 ## What became of the review of v3
 
 1. The question that repeats: there is no answer step any more. A question is the card's talk, and each message is answered once there.
-2. The baseline that recovery threw away: whether the worktree was clean before the turn is kept on the ticket in the update that ends the turn, also for one that was cut off. Not clean, or not known, and JB decides.
+2. The baseline that recovery threw away: the HEAD and the tree print from before the turn are kept in `early`, in the update that ends the turn, also for one that was cut off.
 3. The legacy ticket at `implement`: it is always gated, so no reading of git decides it.
-4. The card a hold left behind: `waiting.under` brings the ticket back to it, and `outdated()` takes it away when the plan changed. A press while the hold is open is refused by the door, as for every card.
+4. The card a hold left behind: `waiting.under` brings the ticket back to it, and `outdated()` takes it away when the plan changed. A press while the hold is open is refused by the guard of the answer.
 Suggestion: `planFile()` is used for the chat's test and for the papers of the deadlock card too.
 
 ## Not proven here
